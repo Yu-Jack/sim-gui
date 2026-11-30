@@ -1,0 +1,40 @@
+# sim-gui Diagnostics API & AI Skill Integration
+
+`sim-gui` exposes a structured Diagnostics API designed to work alongside troubleshooting Skills (such as [harvester/harvester-support](https://github.com/harvester/harvester-support)).
+
+Instead of having an AI agent run 10–15 sequential `kubectl` commands and parse noisy YAML, the agent can call one `sim-gui` endpoint for fast, denoised triage and then drill into specific resources or raw logs under `bundleContext.extractedDir`.
+
+## Endpoints
+
+### 1. Discover Available Diagnostic Modules
+```bash
+curl -s http://localhost:8080/api/diagnostics/schema
+```
+Returns the available/planned modules, parameters, supported formats (`json`, `markdown`), and recommended workflow.
+
+### 2. List Workspaces & Versions
+```bash
+curl -s http://localhost:8080/api/workspaces
+```
+
+### 3. Cluster Health Overview (Triage)
+JSON (structured data + findings + `bundleContext.extractedDir`):
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/overview"
+```
+
+Markdown (concise, LLM-ready format):
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/overview?format=markdown"
+```
+You can also pass `Accept: text/markdown` instead of `?format=markdown`.
+
+## Recommended Skill Workflow
+
+1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.
+2. Call `GET /api/workspaces/<workspace>/versions/<versionID>/diagnostics/overview?format=markdown` (or JSON if you need `bundleContext.extractedDir` programmatically).
+3. Review `findings` (sorted `critical` → `warning` → `info`) and `next step` hints.
+4. For deep log analysis, search directly under `bundleContext.extractedDir`:
+   - Pod logs: `<extractedDir>/logs/<namespace>/`
+   - Node logs: `<extractedDir>/nodes/<node>/logs/` (`kernel.log`, `kubelet.log`, `rke2-server.log`, `containerd.log`)
+5. Combine with `harvester-support` skills (`harvester-vm-failure`, `harvester-longhorn-failure`, `harvester-upgrade-failures`, `harvester-raw-bundle`) for root cause analysis.

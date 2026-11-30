@@ -49,6 +49,13 @@ Run the server without serving static UI files (for frontend development):
 go run main.go server --dev
 ```
 
+Or use [air](https://github.com/air-verse/air) for automatic rebuild and reload on `.go` file changes (configured in `.air.toml`):
+
+```bash
+go install github.com/air-verse/air@latest
+air
+```
+
 Options:
 - `--addr`: Server address (default: `:8080`)
 - `--data-dir`: Directory to store data (default: `./data`)

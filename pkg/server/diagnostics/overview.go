@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
-	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 const (
@@ -113,14 +110,7 @@ type OverviewData struct {
 // RunOverview runs concurrent kubectl queries plus bundle metadata inspection
 // to produce a fast, structured cluster health triage report.
 func RunOverview(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "overview",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("overview", workspaceName, version)
 
 	data := &OverviewData{
 		Nodes:               []NodeOverview{},
@@ -135,12 +125,6 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		data.KubernetesVersion = report.BundleContext.Metadata.KubernetesVersion
 	}
 
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
-	}
-
 	var (
 		nodesRes      kubectlResult
 		namespacesRes kubectlResult
@@ -152,24 +136,16 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		settingRes    kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&nodesRes, "get", "nodes", "-o", "json")
-	run(&namespacesRes, "get", "namespaces", "-o", "json")
-	run(&podsRes, "get", "pods", "-A", "-o", "json")
-	run(&volumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&vmsRes, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
-	run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
-	run(&eventsRes, "get", "events", "-A", "--field-selector", "type=Warning", "-o", "json")
-	run(&settingRes, "get", "settings.harvesterhci.io", "server-version", "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
+	batch.Run(&namespacesRes, "get", "namespaces", "-o", "json")
+	batch.Run(&podsRes, "get", "pods", "-A", "-o", "json")
+	batch.Run(&volumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&vmsRes, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
+	batch.Run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
+	batch.Run(&eventsRes, "get", "events", "-A", "--field-selector", "type=Warning", "-o", "json")
+	batch.Run(&settingRes, "get", "settings.harvesterhci.io", "server-version", "-o", "json")
+	batch.Wait()
 
 	// If even `kubectl get nodes` fails completely, the cluster/simulator is unreachable.
 	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
@@ -183,7 +159,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 
 	// 1b. Compare cluster namespaces vs collected bundle namespaces
 	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
-		clusterNS := parseNodeNames(namespacesRes.stdout)
+		clusterNS := parseMetadataNames(namespacesRes.stdout)
 		report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
 		if len(report.BundleContext.UncollectedNamespaces) > 0 {
 			report.Findings = append(report.Findings, Finding{
@@ -255,13 +231,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		})
 	}
 
-	// Sort findings: critical -> warning -> info, then by category & resource
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = buildOverviewSummaryText(data, report.Counts)
-
+	finalizeReport(report, data, buildOverviewSummaryText(data, countFindings(report.Findings)))
 	return report, nil
 }
 
@@ -593,15 +563,6 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 	}
 
 	return nil
-}
-
-func isCriticalPodReason(reason string) bool {
-	switch reason {
-	case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError", "OOMKilled", "RunContainerError":
-		return true
-	default:
-		return false
-	}
 }
 
 func analyzeLonghornVolumes(raw string, data *OverviewData, report *DiagnosticReport) error {
@@ -978,54 +939,6 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *DiagnosticRepo
 	return nil
 }
 
-func sortFindings(findings []Finding) {
-	rank := func(s Severity) int {
-		switch s {
-		case SeverityCritical:
-			return 0
-		case SeverityWarning:
-			return 1
-		default:
-			return 2
-		}
-	}
-	sort.SliceStable(findings, func(i, j int) bool {
-		ri, rj := rank(findings[i].Severity), rank(findings[j].Severity)
-		if ri != rj {
-			return ri < rj
-		}
-		if findings[i].Category != findings[j].Category {
-			return findings[i].Category < findings[j].Category
-		}
-		return findings[i].Resource < findings[j].Resource
-	})
-}
-
-func countFindings(findings []Finding) FindingCounts {
-	var c FindingCounts
-	for _, f := range findings {
-		switch f.Severity {
-		case SeverityCritical:
-			c.Critical++
-		case SeverityWarning:
-			c.Warning++
-		default:
-			c.Info++
-		}
-	}
-	return c
-}
-
-func computeHealthStatus(counts FindingCounts) HealthStatus {
-	if counts.Critical > 0 {
-		return HealthStatusCritical
-	}
-	if counts.Warning > 0 {
-		return HealthStatusDegraded
-	}
-	return HealthStatusHealthy
-}
-
 func buildOverviewSummaryText(data *OverviewData, counts FindingCounts) string {
 	return fmt.Sprintf(
 		"Nodes %d/%d ready, %d/%d pods unhealthy, %d degraded / %d faulted Longhorn volumes, %d/%d VMs abnormal, %d warning events (%d critical, %d warning findings).",
@@ -1036,32 +949,4 @@ func buildOverviewSummaryText(data *OverviewData, counts FindingCounts) string {
 		data.Summary.WarningEventsTotal,
 		counts.Critical, counts.Warning,
 	)
-}
-
-func defaultString(val, fallback string) string {
-	if strings.TrimSpace(val) != "" {
-		return val
-	}
-	return fallback
-}
-
-func formatKubectlErr(err error, stderr string) string {
-	s := strings.TrimSpace(stderr)
-	if s != "" {
-		return s
-	}
-	if err != nil {
-		return err.Error()
-	}
-	return "unknown error"
-}
-
-func isMissingResourceErr(stderr string, err error) bool {
-	combined := strings.ToLower(stderr)
-	if err != nil {
-		combined += " " + strings.ToLower(err.Error())
-	}
-	return strings.Contains(combined, "the server doesn't have a resource type") ||
-		strings.Contains(combined, "could not find the requested resource") ||
-		strings.Contains(combined, "no matches for kind")
 }

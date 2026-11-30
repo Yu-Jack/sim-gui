@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
-	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type StorageSummary struct {
@@ -97,26 +94,13 @@ type StorageDiagnosticsData struct {
 
 // RunStorageDiagnostics inspects Longhorn nodes, disks, volumes, replicas, and K8s PVCs/PVs.
 func RunStorageDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "storage",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("storage", workspaceName, version)
 
 	data := &StorageDiagnosticsData{
 		Nodes:          []LonghornNodeInfo{},
 		Volumes:        []StorageVolumeInfo{},
 		FailedReplicas: []FailedReplicaInfo{},
 		UnboundPVCs:    []UnboundPVCInfo{},
-	}
-
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
 	}
 
 	var (
@@ -128,22 +112,14 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 		scsRes        kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&lhNodesRes, "get", "nodes.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&lhVolumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&lhReplicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
-	run(&pvsRes, "get", "pv", "-o", "json")
-	run(&scsRes, "get", "storageclass", "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&lhNodesRes, "get", "nodes.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&lhVolumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&lhReplicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
+	batch.Run(&pvsRes, "get", "pv", "-o", "json")
+	batch.Run(&scsRes, "get", "storageclass", "-o", "json")
+	batch.Wait()
 
 	// If even PVCs fail and Longhorn fails, cluster is likely unreachable.
 	if pvcsRes.err != nil && strings.TrimSpace(pvcsRes.stdout) == "" && lhVolumesRes.err != nil && strings.TrimSpace(lhVolumesRes.stdout) == "" {
@@ -195,17 +171,13 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 		}
 	}
 
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = fmt.Sprintf(
+	finalizeReport(report, data, fmt.Sprintf(
 		"Longhorn nodes %d/%d ready, %d/%d disks unhealthy, %d volumes (%d healthy, %d degraded, %d faulted), %d failed replicas, %d unbound PVCs.",
 		data.Summary.LonghornNodesReady, data.Summary.LonghornNodesTotal,
 		data.Summary.DisksUnhealthy, data.Summary.DisksTotal,
 		data.Summary.VolumesTotal, data.Summary.VolumesHealthy, data.Summary.VolumesDegraded, data.Summary.VolumesFaulted,
 		data.Summary.ReplicasFailed, data.Summary.PVCsUnbound,
-	)
+	))
 
 	return report, nil
 }

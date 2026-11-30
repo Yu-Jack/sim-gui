@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
-	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type NetworkSummary struct {
@@ -71,26 +68,13 @@ type NetworkDiagnosticsData struct {
 // RunNetworkDiagnostics inspects Harvester ClusterNetworks, VlanConfigs, VlanStatuses,
 // and Multus NetworkAttachmentDefinitions, checking node coverage and config consistency.
 func RunNetworkDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "network",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("network", workspaceName, version)
 
 	data := &NetworkDiagnosticsData{
 		ClusterNetworks: []ClusterNetworkInfo{},
 		VlanConfigs:     []VlanConfigInfo{},
 		VlanStatuses:    []VlanStatusInfo{},
 		NADs:            []NADInfo{},
-	}
-
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
 	}
 
 	var (
@@ -102,32 +86,24 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 		nadsRes       kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&nodesRes, "get", "nodes", "-o", "json")
-	run(&namespacesRes, "get", "namespaces", "-o", "json")
-	run(&cnRes, "get", "clusternetworks.network.harvesterhci.io", "-o", "json")
-	run(&vcRes, "get", "vlanconfigs.network.harvesterhci.io", "-o", "json")
-	run(&vsRes, "get", "vlanstatuses.network.harvesterhci.io", "-o", "json")
-	run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
+	batch.Run(&namespacesRes, "get", "namespaces", "-o", "json")
+	batch.Run(&cnRes, "get", "clusternetworks.network.harvesterhci.io", "-o", "json")
+	batch.Run(&vcRes, "get", "vlanconfigs.network.harvesterhci.io", "-o", "json")
+	batch.Run(&vsRes, "get", "vlanstatuses.network.harvesterhci.io", "-o", "json")
+	batch.Run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
+	batch.Wait()
 
 	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
 		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
 	}
 
 	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
-		report.BundleContext.PopulateUncollectedNamespaces(parseNodeNames(namespacesRes.stdout))
+		report.BundleContext.PopulateUncollectedNamespaces(parseMetadataNames(namespacesRes.stdout))
 	}
 
-	nodeNames := parseNodeNames(nodesRes.stdout)
+	nodeNames := parseMetadataNames(nodesRes.stdout)
 	data.Summary.NodesTotal = len(nodeNames)
 
 	cnSet := map[string]bool{}
@@ -163,37 +139,14 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 		report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %v", err))
 	}
 
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = fmt.Sprintf(
+	finalizeReport(report, data, fmt.Sprintf(
 		"%d ClusterNetworks, %d VlanConfigs, %d VlanStatuses (%d not ready), %d NADs (%d invalid) across %d nodes.",
 		data.Summary.ClusterNetworksTotal, data.Summary.VlanConfigsTotal,
 		data.Summary.VlanStatusesTotal, data.Summary.VlanStatusesNotReady,
 		data.Summary.NADsTotal, data.Summary.NADsInvalid, data.Summary.NodesTotal,
-	)
+	))
 
 	return report, nil
-}
-
-func parseNodeNames(raw string) []string {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil
-	}
-	names := make([]string, 0, len(list.Items))
-	for _, item := range list.Items {
-		names = append(names, item.Metadata.Name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 func analyzeClusterNetworks(raw string, data *NetworkDiagnosticsData, report *DiagnosticReport, cnSet map[string]bool) error {

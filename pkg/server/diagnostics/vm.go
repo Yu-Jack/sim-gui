@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
@@ -199,14 +197,7 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		return nil, fmt.Errorf("namespace and vmName are required")
 	}
 
-	report := &DiagnosticReport{
-		Module:        "vm",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("vm", workspaceName, version)
 
 	data := &VMInspectorData{
 		VM:         VMSummaryInfo{Name: vmName, Namespace: namespace, Conditions: []VMCondition{}},
@@ -216,12 +207,6 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		Volumes:    []VMVolumeChain{},
 		Networks:   []VMNetworkInfo{},
 		Events:     []VMEventInfo{},
-	}
-
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
 	}
 
 	var (
@@ -237,26 +222,18 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		eventsRes     kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&vmRes, "get", "virtualmachine.kubevirt.io", vmName, "-n", namespace, "-o", "json")
-	run(&vmiRes, "get", "virtualmachineinstance.kubevirt.io", vmName, "-n", namespace, "-o", "json")
-	run(&kvConfigRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
-	run(&podsHarvRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("harvesterhci.io/vmName=%s", vmName), "-o", "json")
-	run(&podsKVRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("vm.kubevirt.io/name=%s", vmName), "-o", "json")
-	run(&migrationsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-n", namespace, "-o", "json")
-	run(&pvcsRes, "get", "pvc", "-n", namespace, "-o", "json")
-	run(&lhVolsRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
-	run(&eventsRes, "get", "events", "-n", namespace, "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&vmRes, "get", "virtualmachine.kubevirt.io", vmName, "-n", namespace, "-o", "json")
+	batch.Run(&vmiRes, "get", "virtualmachineinstance.kubevirt.io", vmName, "-n", namespace, "-o", "json")
+	batch.Run(&kvConfigRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
+	batch.Run(&podsHarvRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("harvesterhci.io/vmName=%s", vmName), "-o", "json")
+	batch.Run(&podsKVRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("vm.kubevirt.io/name=%s", vmName), "-o", "json")
+	batch.Run(&migrationsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-n", namespace, "-o", "json")
+	batch.Run(&pvcsRes, "get", "pvc", "-n", namespace, "-o", "json")
+	batch.Run(&lhVolsRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
+	batch.Run(&eventsRes, "get", "events", "-n", namespace, "-o", "json")
+	batch.Wait()
 
 	if vmRes.err != nil || strings.TrimSpace(vmRes.stdout) == "" {
 		return nil, fmt.Errorf("VirtualMachine %s/%s not found: %s", namespace, vmName, formatKubectlErr(vmRes.err, vmRes.stderr))
@@ -323,12 +300,7 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		}
 	}
 
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = buildVMSummaryText(data, report.Counts)
-
+	finalizeReport(report, data, buildVMSummaryText(data, countFindings(report.Findings)))
 	return report, nil
 }
 

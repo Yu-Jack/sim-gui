@@ -7,12 +7,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
-	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type UpgradeCondition struct {
@@ -108,14 +105,7 @@ type UpgradeDiagnosticsData struct {
 // RunUpgradeDiagnostics inspects Harvester Upgrade CRs, per-node upgrade/draining states,
 // system-upgrade-controller Plans, upgrade Jobs, and local bundle upgrade log files.
 func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "upgrade",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("upgrade", workspaceName, version)
 
 	data := &UpgradeDiagnosticsData{
 		Upgrades:        []UpgradeDetail{},
@@ -124,12 +114,6 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 		Plans:           []UpgradePlanInfo{},
 		Jobs:            []UpgradeJobInfo{},
 		UpgradeLogFiles: []string{},
-	}
-
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
 	}
 
 	var (
@@ -141,22 +125,14 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 		harvJobsRes   kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
-	run(&upgradeV2Res, "get", "upgradeplans.management.harvesterhci.io", "-A", "-o", "json")
-	run(&chartsRes, "get", "managedcharts.management.cattle.io", "-n", "fleet-local", "-o", "json")
-	run(&plansRes, "get", "plans.upgrade.cattle.io", "-n", "cattle-system", "-o", "json")
-	run(&cattleJobsRes, "get", "jobs", "-n", "cattle-system", "-o", "json")
-	run(&harvJobsRes, "get", "jobs", "-n", "harvester-system", "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
+	batch.Run(&upgradeV2Res, "get", "upgradeplans.management.harvesterhci.io", "-A", "-o", "json")
+	batch.Run(&chartsRes, "get", "managedcharts.management.cattle.io", "-n", "fleet-local", "-o", "json")
+	batch.Run(&plansRes, "get", "plans.upgrade.cattle.io", "-n", "cattle-system", "-o", "json")
+	batch.Run(&cattleJobsRes, "get", "jobs", "-n", "cattle-system", "-o", "json")
+	batch.Run(&harvJobsRes, "get", "jobs", "-n", "harvester-system", "-o", "json")
+	batch.Wait()
 
 	if upgradesRes.err != nil && strings.TrimSpace(upgradesRes.stdout) == "" &&
 		cattleJobsRes.err != nil && strings.TrimSpace(cattleJobsRes.stdout) == "" &&
@@ -206,16 +182,12 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 		data.Summary.LogFilesFound = len(data.UpgradeLogFiles)
 	}
 
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = fmt.Sprintf(
+	finalizeReport(report, data, fmt.Sprintf(
 		"%d Harvester upgrades (%d failed, %d active), %d V2 plans, %d/%d ManagedCharts not ready, %d upgrade jobs (%d failed).",
 		data.Summary.UpgradesTotal, data.Summary.UpgradesFailed, data.Summary.UpgradesActive,
 		data.Summary.UpgradeV2PlansTotal, data.Summary.ManagedChartsNotReady, data.Summary.ManagedChartsTotal,
 		data.Summary.JobsTotal, data.Summary.JobsFailed,
-	)
+	))
 
 	return report, nil
 }

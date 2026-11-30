@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
@@ -72,14 +71,7 @@ type LogScanOptions struct {
 // RunLogScanner scans extracted support bundle node logs (kernel, kubelet, rke2-server, containerd)
 // and optionally pod logs for error signatures or a custom keyword query.
 func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "logs",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("logs", workspaceName, version)
 
 	scope := strings.ToLower(strings.TrimSpace(opts.Scope))
 	if scope != "nodes" && scope != "pods" && scope != "all" {
@@ -259,13 +251,10 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 		})
 	}
 
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = fmt.Sprintf(
+	finalizeReport(report, data, fmt.Sprintf(
 		"Scanned %d log files (scope=%s): %d matches in %d files.",
 		data.Summary.FilesScanned, data.Scope, data.Summary.TotalMatches, data.Summary.FilesMatched,
-	)
+	))
 
 	return report, nil
 }

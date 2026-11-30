@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
-	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type DrainNodeStatus struct {
@@ -81,14 +78,7 @@ type DrainDiagnosticsData struct {
 // cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs,
 // stuck VMIMs, and un-evicted non-DaemonSet pods.
 func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspaceName, targetNode string) (*DiagnosticReport, error) {
-	report := &DiagnosticReport{
-		Module:        "drain",
-		Workspace:     workspaceName,
-		VersionID:     version.ID,
-		GeneratedAt:   time.Now().UTC(),
-		Findings:      []Finding{},
-		BundleContext: InspectBundleContext(version),
-	}
+	report := newReport("drain", workspaceName, version)
 
 	data := &DrainDiagnosticsData{
 		TargetNode:          targetNode,
@@ -97,12 +87,6 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 		BlockingPDBs:        []BlockingPDB{},
 		StuckMigrations:     []StuckMigrationInfo{},
 		UnevictedPods:       []DrainBlockingPod{},
-	}
-
-	type kubectlResult struct {
-		stdout string
-		stderr string
-		err    error
 	}
 
 	var (
@@ -116,24 +100,16 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 		kvRes       kubectlResult
 	)
 
-	var wg sync.WaitGroup
-	run := func(dst *kubectlResult, args ...string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(exec, args...)
-		}()
-	}
-
-	run(&nodesRes, "get", "nodes", "-o", "json")
-	run(&podsRes, "get", "pods", "-A", "-o", "json")
-	run(&vmisRes, "get", "virtualmachineinstances.kubevirt.io", "-A", "-o", "json")
-	run(&vmimsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-A", "-o", "json")
-	run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
-	run(&replicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
-	run(&pdbsRes, "get", "pdb", "-A", "-o", "json")
-	run(&kvRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
-	wg.Wait()
+	batch := newKubectlBatch(exec)
+	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
+	batch.Run(&podsRes, "get", "pods", "-A", "-o", "json")
+	batch.Run(&vmisRes, "get", "virtualmachineinstances.kubevirt.io", "-A", "-o", "json")
+	batch.Run(&vmimsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-A", "-o", "json")
+	batch.Run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
+	batch.Run(&replicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&pdbsRes, "get", "pdb", "-A", "-o", "json")
+	batch.Run(&kvRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
+	batch.Wait()
 
 	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
 		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
@@ -170,15 +146,11 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 		analyzeStuckMigrations(vmimsRes.stdout, targetNode, data, report)
 	}
 
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
-	report.Data = data
-	report.Summary = fmt.Sprintf(
+	finalizeReport(report, data, fmt.Sprintf(
 		"%d cordoned/draining nodes, %d last-healthy-replica blockers, %d zero-disruption PDBs, %d active/stuck migrations, %d un-evicted pods.",
 		data.Summary.NodesDrainingOrCordoned, data.Summary.LastReplicaBlockers,
 		data.Summary.BlockingPDBs, data.Summary.StuckMigrations, data.Summary.UnevictedPods,
-	)
+	))
 
 	return report, nil
 }

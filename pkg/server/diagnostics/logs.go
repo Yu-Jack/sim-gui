@@ -178,10 +178,10 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 					})
 				}
 			}
-			// Also include other .log files in nodes/<node>/logs/
+			// Also include other .log and rotated .log.<N> files in nodes/<node>/logs/
 			if entries, err := os.ReadDir(logDir); err == nil {
 				for _, e := range entries {
-					if e.IsDir() || seen[e.Name()] || !strings.HasSuffix(e.Name(), ".log") {
+					if e.IsDir() || seen[e.Name()] || !isLogFileName(e.Name()) {
 						continue
 					}
 					targets = append(targets, targetFile{
@@ -333,12 +333,14 @@ scan_file() {
   REL="$4"
   SCANNED=$((SCANNED + 1))
 
+  TMPF=$(mktemp)
   if [ -n "$QUERY" ]; then
-    CNT=$(grep -i -F -c -- "$QUERY" "$FPATH" 2>/dev/null || true)
+    grep -a -n -i -F -- "$QUERY" "$FPATH" > "$TMPF" 2>/dev/null || true
   else
-    CNT=$(grep -i -E -c -- "$DEFAULT_PAT" "$FPATH" 2>/dev/null || true)
+    grep -a -n -i -E -- "$DEFAULT_PAT" "$FPATH" > "$TMPF" 2>/dev/null || true
   fi
 
+  CNT=$(wc -l < "$TMPF" | tr -d ' ')
   case "$CNT" in
     ''|*[!0-9]*) CNT=0 ;;
   esac
@@ -347,13 +349,10 @@ scan_file() {
     MATCHED_FILES=$((MATCHED_FILES + 1))
     if [ "$MATCHED_FILES" -le "$MAX_FILES" ]; then
       echo "FILE:$SRC|$OWNER|$REL|$CNT"
-      if [ -n "$QUERY" ]; then
-        grep -n -i -F -- "$QUERY" "$FPATH" 2>/dev/null | tail -n "$MAX_LINES" | cut -c1-420 | sed 's/^/LINE:/'
-      else
-        grep -n -i -E -- "$DEFAULT_PAT" "$FPATH" 2>/dev/null | tail -n "$MAX_LINES" | cut -c1-420 | sed 's/^/LINE:/'
-      fi
+      tail -n "$MAX_LINES" "$TMPF" | cut -c1-420 | sed 's/^/LINE:/'
     fi
   fi
+  rm -f "$TMPF"
 }
 
 if [ "$SCOPE" = "nodes" ] || [ "$SCOPE" = "all" ]; then
@@ -366,7 +365,7 @@ if [ "$SCOPE" = "nodes" ] || [ "$SCOPE" = "all" ]; then
       fi
       LDIR="$nd/logs"
       [ -d "$LDIR" ] || continue
-      for f in "$LDIR"/*.log; do
+      for f in "$LDIR"/*.log "$LDIR"/*.log.[0-9]*; do
         [ -f "$f" ] || continue
         FNAME=$(basename "$f")
         scan_file "node" "$NNAME" "$f" "nodes/$NNAME/logs/$FNAME"
@@ -474,6 +473,26 @@ func scanLogsInContainer(exec executor.Executor, containerBaseDir string, data *
 	}
 	sort.Strings(data.AvailableNodes)
 	return foundRoot, nil
+}
+
+func isLogFileName(name string) bool {
+	if strings.HasSuffix(name, ".log") {
+		return true
+	}
+	if idx := strings.LastIndex(name, ".log."); idx > 0 {
+		suffix := name[idx+len(".log."):]
+		if suffix != "" {
+			allDigits := true
+			for _, r := range suffix {
+				if r < '0' || r > '9' {
+					allDigits = false
+					break
+				}
+			}
+			return allDigits
+		}
+	}
+	return false
 }
 
 // scanLogFile scans a single log file and keeps the LAST maxPerFile matching lines (most recent errors).

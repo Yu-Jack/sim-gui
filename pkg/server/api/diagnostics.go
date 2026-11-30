@@ -7,16 +7,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
-func (s *Server) handleGetDiagnosticsSchema(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(diagnostics.BuildSchema())
-}
+type diagnosticRunner func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error)
 
-func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Request) {
+func (s *Server) runDiagnosticHandler(w http.ResponseWriter, r *http.Request, run diagnosticRunner) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
@@ -32,13 +30,22 @@ func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	report, err := diagnostics.RunOverview(exec, *version, name)
+	report, err := run(exec, *version, name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	writeDiagnosticResponse(w, r, report)
+}
+
+func (s *Server) handleGetDiagnosticsSchema(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(diagnostics.BuildSchema())
+}
+
+func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Request) {
+	s.runDiagnosticHandler(w, r, diagnostics.RunOverview)
 }
 
 func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request) {
@@ -67,139 +74,38 @@ func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	versionID := r.PathValue("versionID")
 	namespace := strings.TrimSpace(r.URL.Query().Get("namespace"))
 	vmName := strings.TrimSpace(r.URL.Query().Get("vmName"))
 	if vmName == "" {
 		vmName = strings.TrimSpace(r.URL.Query().Get("name"))
 	}
-
 	if namespace == "" || vmName == "" {
 		http.Error(w, "namespace and vmName query parameters are required", http.StatusBadRequest)
 		return
 	}
 
-	version, err := s.getVersion(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	exec, err := s.GetExecutor(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	report, err := diagnostics.RunVMInspector(exec, *version, name, namespace, vmName)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	writeDiagnosticResponse(w, r, report)
+	s.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
+		return diagnostics.RunVMInspector(exec, version, workspaceName, namespace, vmName)
+	})
 }
 
 func (s *Server) handleGetDiagnosticsStorage(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	versionID := r.PathValue("versionID")
-
-	version, err := s.getVersion(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	exec, err := s.GetExecutor(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	report, err := diagnostics.RunStorageDiagnostics(exec, *version, name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	writeDiagnosticResponse(w, r, report)
+	s.runDiagnosticHandler(w, r, diagnostics.RunStorageDiagnostics)
 }
 
 func (s *Server) handleGetDiagnosticsUpgrade(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	versionID := r.PathValue("versionID")
-
-	version, err := s.getVersion(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	exec, err := s.GetExecutor(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	report, err := diagnostics.RunUpgradeDiagnostics(exec, *version, name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	writeDiagnosticResponse(w, r, report)
+	s.runDiagnosticHandler(w, r, diagnostics.RunUpgradeDiagnostics)
 }
 
 func (s *Server) handleGetDiagnosticsNetwork(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	versionID := r.PathValue("versionID")
-
-	version, err := s.getVersion(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	exec, err := s.GetExecutor(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	report, err := diagnostics.RunNetworkDiagnostics(exec, *version, name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	writeDiagnosticResponse(w, r, report)
+	s.runDiagnosticHandler(w, r, diagnostics.RunNetworkDiagnostics)
 }
 
 func (s *Server) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	versionID := r.PathValue("versionID")
 	targetNode := strings.TrimSpace(r.URL.Query().Get("node"))
-
-	version, err := s.getVersion(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	exec, err := s.GetExecutor(name, versionID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	report, err := diagnostics.RunDrainDiagnostics(exec, *version, name, targetNode)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	writeDiagnosticResponse(w, r, report)
+	s.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
+		return diagnostics.RunDrainDiagnostics(exec, version, workspaceName, targetNode)
+	})
 }
 
 func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request) {

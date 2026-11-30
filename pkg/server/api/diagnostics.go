@@ -125,6 +125,31 @@ func (s *Server) handleGetDiagnosticsUpgrade(w http.ResponseWriter, r *http.Requ
 	writeDiagnosticResponse(w, r, report)
 }
 
+func (s *Server) handleGetDiagnosticsNetwork(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	report, err := diagnostics.RunNetworkDiagnostics(exec, *version, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
 func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {

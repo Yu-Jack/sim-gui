@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/bndr/gotabulate"
@@ -53,20 +54,24 @@ func (c *Client) RunContainer(instanceName, bundlePath string) error {
 	return nil
 }
 
+func exactContainerNameFilter(instanceName string) filters.Args {
+	return filters.NewArgs(filters.KeyValuePair{
+		Key:   "name",
+		Value: fmt.Sprintf("^/%s$", regexp.QuoteMeta(instanceName)),
+	})
+}
+
 // FindRunningContainer attempts to find instance of simulator associated with the instanceName
 func (c *Client) FindRunningContainer(instanceName string) ([]types.Container, error) {
-	filters := filters.NewArgs(filters.KeyValuePair{Key: "name", Value: instanceName})
 	return c.APIClient.ContainerList(c.ctx, container.ListOptions{
-		Filters: filters,
+		Filters: exactContainerNameFilter(instanceName),
 	})
-
 }
 
 // FindContainer attempts to find instance of simulator associated with the instanceName (running or stopped)
 func (c *Client) FindContainer(instanceName string) ([]types.Container, error) {
-	filters := filters.NewArgs(filters.KeyValuePair{Key: "name", Value: instanceName})
 	return c.APIClient.ContainerList(c.ctx, container.ListOptions{
-		Filters: filters,
+		Filters: exactContainerNameFilter(instanceName),
 		All:     true,
 	})
 }
@@ -193,12 +198,7 @@ func (c *Client) ReadFile(name string, path string) ([]byte, error) {
 
 // RemoveContainer attempts to find and remove a container associated with given instanceName
 func (c *Client) RemoveContainer(instanceName string) error {
-	// Also check for stopped containers
-	filters := filters.NewArgs(filters.KeyValuePair{Key: "name", Value: instanceName})
-	allContainers, err := c.APIClient.ContainerList(c.ctx, container.ListOptions{
-		Filters: filters,
-		All:     true,
-	})
+	allContainers, err := c.FindContainer(instanceName)
 	if err != nil {
 		return fmt.Errorf("error listing all containers matching name %s: %w", instanceName, err)
 	}

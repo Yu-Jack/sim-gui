@@ -59,13 +59,22 @@ func (s *JSONStore) save() error {
 	return os.WriteFile(s.filePath, data, 0644)
 }
 
+func cloneWorkspace(ws model.Workspace) model.Workspace {
+	cloned := ws
+	if ws.Versions != nil {
+		cloned.Versions = make([]model.Version, len(ws.Versions))
+		copy(cloned.Versions, ws.Versions)
+	}
+	return cloned
+}
+
 func (s *JSONStore) CreateWorkspace(ws model.Workspace) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.data[ws.Name]; exists {
 		return os.ErrExist
 	}
-	s.data[ws.Name] = ws
+	s.data[ws.Name] = cloneWorkspace(ws)
 	return s.save()
 }
 
@@ -75,7 +84,7 @@ func (s *JSONStore) ListWorkspaces() ([]model.Workspace, error) {
 
 	list := make([]model.Workspace, 0, len(s.data))
 	for _, ws := range s.data {
-		list = append(list, ws)
+		list = append(list, cloneWorkspace(ws))
 	}
 	return list, nil
 }
@@ -88,7 +97,8 @@ func (s *JSONStore) GetWorkspace(name string) (*model.Workspace, error) {
 	if !exists {
 		return nil, os.ErrNotExist
 	}
-	return &ws, nil
+	cloned := cloneWorkspace(ws)
+	return &cloned, nil
 }
 
 func (s *JSONStore) UpdateWorkspace(ws model.Workspace) error {
@@ -97,7 +107,7 @@ func (s *JSONStore) UpdateWorkspace(ws model.Workspace) error {
 	if _, exists := s.data[ws.Name]; !exists {
 		return os.ErrNotExist
 	}
-	s.data[ws.Name] = ws
+	s.data[ws.Name] = cloneWorkspace(ws)
 	return s.save()
 }
 

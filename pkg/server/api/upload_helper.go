@@ -133,6 +133,7 @@ func processSupportBundleUpload(files []*multipart.FileHeader, versionPath, vers
 		Name:              versionID,
 		Type:              model.VersionTypeSupportBundle,
 		CreatedAt:         time.Now(),
+		Path:              extractPath,
 		SupportBundleName: bundleName,
 		BundlePath:        bundlePath,
 	}, nil

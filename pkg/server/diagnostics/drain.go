@@ -126,23 +126,35 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	analyzeDrainNodes(nodesRes.stdout, targetNode, data, report, drainingNodes)
 
 	// 2. Un-evicted non-DaemonSet pods on draining/target nodes
-	if podsRes.err == nil && strings.TrimSpace(podsRes.stdout) != "" {
+	if podsRes.err != nil && strings.TrimSpace(podsRes.stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", formatKubectlErr(podsRes.err, podsRes.stderr)))
+	} else if strings.TrimSpace(podsRes.stdout) != "" {
 		analyzeDrainPods(podsRes.stdout, targetNode, drainingNodes, data)
 	}
 
 	// 3. Last Healthy Replica check (VMI -> PVC -> PV -> Longhorn Replicas)
+	if vmisRes.err != nil && strings.TrimSpace(vmisRes.stdout) == "" && !isMissingResourceErr(vmisRes.stderr, vmisRes.err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("vmis: %s", formatKubectlErr(vmisRes.err, vmisRes.stderr)))
+	}
+	if replicasRes.err != nil && strings.TrimSpace(replicasRes.stdout) == "" && !isMissingResourceErr(replicasRes.stderr, replicasRes.err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("replicas: %s", formatKubectlErr(replicasRes.err, replicasRes.stderr)))
+	}
 	if vmisRes.err == nil && strings.TrimSpace(vmisRes.stdout) != "" &&
 		replicasRes.err == nil && strings.TrimSpace(replicasRes.stdout) != "" {
 		analyzeLastHealthyReplicas(vmisRes.stdout, pvcsRes.stdout, replicasRes.stdout, targetNode, drainingNodes, data, report)
 	}
 
 	// 4. Blocking PDBs (disruptionsAllowed == 0)
-	if pdbsRes.err == nil && strings.TrimSpace(pdbsRes.stdout) != "" {
+	if pdbsRes.err != nil && strings.TrimSpace(pdbsRes.stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pdbs: %s", formatKubectlErr(pdbsRes.err, pdbsRes.stderr)))
+	} else if strings.TrimSpace(pdbsRes.stdout) != "" {
 		analyzeBlockingPDBs(pdbsRes.stdout, data, report)
 	}
 
 	// 5. Stuck VM Migrations
-	if vmimsRes.err == nil && strings.TrimSpace(vmimsRes.stdout) != "" {
+	if vmimsRes.err != nil && strings.TrimSpace(vmimsRes.stdout) == "" && !isMissingResourceErr(vmimsRes.stderr, vmimsRes.err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("vmims: %s", formatKubectlErr(vmimsRes.err, vmimsRes.stderr)))
+	} else if vmimsRes.err == nil && strings.TrimSpace(vmimsRes.stdout) != "" {
 		analyzeStuckMigrations(vmimsRes.stdout, targetNode, data, report)
 	}
 

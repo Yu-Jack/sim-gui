@@ -32,6 +32,9 @@ func InspectBundleContext(version model.Version) *BundleContext {
 	}
 
 	extractedRoot := findExtractedBundleRoot(version.Path)
+	if extractedRoot == "" && version.BundlePath != "" {
+		extractedRoot = findExtractedBundleRoot(filepath.Join(filepath.Dir(version.BundlePath), "extracted"))
+	}
 	if extractedRoot != "" {
 		ctx.ExtractedDir = extractedRoot
 		ctx.HasExtractedFiles = true

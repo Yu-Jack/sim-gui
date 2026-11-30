@@ -55,6 +55,9 @@ func finalizeReport(report *DiagnosticReport, data any, summary string) {
 	sortFindings(report.Findings)
 	report.Counts = countFindings(report.Findings)
 	report.Status = computeHealthStatus(report.Counts)
+	if report.Status == HealthStatusHealthy && len(report.Warnings) > 0 {
+		report.Status = HealthStatusUnknown
+	}
 	report.Data = data
 	report.Summary = summary
 }

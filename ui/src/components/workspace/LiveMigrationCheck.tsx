@@ -23,6 +23,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [onlyWithMigrations, setOnlyWithMigrations] = useState(true);
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
+  const [migrationCountsByVersion, setMigrationCountsByVersion] = useState<Record<string, number>>({});
   const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
   const { showError } = useToast();
@@ -33,6 +34,37 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
       setSelectedVersion(versions[versions.length - 1].id);
     }
   }, [versions, selectedVersion]);
+
+  // Fetch VMIM counts per version to display in the Version dropdown
+  useEffect(() => {
+    if (versions.length === 0) return;
+    let cancelled = false;
+    const loadCounts = async () => {
+      const entries = await Promise.all(
+        versions.map(async (v) => {
+          try {
+            const inv = await getDiagnosticsMigrationVMInventory(workspaceName, v.id);
+            return [v.id, inv.totalMigrations ?? 0] as const;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (!cancelled) {
+        const counts: Record<string, number> = {};
+        for (const entry of entries) {
+          if (entry) {
+            counts[entry[0]] = entry[1];
+          }
+        }
+        setMigrationCountsByVersion(counts);
+      }
+    };
+    loadCounts();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, versions]);
 
   useEffect(() => {
     if (!selectedVersion) return;
@@ -153,11 +185,14 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
                 className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
               >
                 <option value="" disabled>Select a version</option>
-                {versions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.id}
-                  </option>
-                ))}
+                {versions.map((v) => {
+                  const count = migrationCountsByVersion[v.id];
+                  return (
+                    <option key={v.id} value={v.id}>
+                      {v.id}{count && count > 0 ? ` (${count} VMIM${count > 1 ? 's' : ''})` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <label className="inline-flex items-center gap-2 text-xs text-gray-700 pb-2.5 cursor-pointer select-none">

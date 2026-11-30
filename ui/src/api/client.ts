@@ -473,6 +473,7 @@ export interface VMInspectorData {
 export interface VMInventory {
   namespaces: string[];
   vmsByNamespace: Record<string, string[]>;
+  totalMigrations?: number;
 }
 
 export const getDiagnosticsVMInventory = async (workspaceName: string, versionID: string) => {

@@ -283,6 +283,9 @@ func TestListMigrationVMInventory_DeduplicatesFromVMIMs(t *testing.T) {
 	if len(inv.VMsByNamespace["prod"]) != 2 || inv.VMsByNamespace["prod"][0] != "vm-a" || inv.VMsByNamespace["prod"][1] != "vm-b" {
 		t.Fatalf("unexpected deduplicated prod VMs: %v", inv.VMsByNamespace["prod"])
 	}
+	if inv.TotalMigrations != 4 {
+		t.Fatalf("expected totalMigrations=4, got %d", inv.TotalMigrations)
+	}
 }
 
 func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {

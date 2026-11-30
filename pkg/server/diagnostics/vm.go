@@ -139,8 +139,9 @@ type VMInspectorData struct {
 }
 
 type VMInventory struct {
-	Namespaces     []string            `json:"namespaces"`
-	VMsByNamespace map[string][]string `json:"vmsByNamespace"`
+	Namespaces      []string            `json:"namespaces"`
+	VMsByNamespace  map[string][]string `json:"vmsByNamespace"`
+	TotalMigrations int                 `json:"totalMigrations,omitempty"`
 }
 
 // ListVMInventory queries all VirtualMachines across all namespaces in a single kubectl call
@@ -245,8 +246,9 @@ func ListMigrationVMInventory(exec executor.Executor) (*VMInventory, error) {
 	sort.Strings(namespaces)
 
 	return &VMInventory{
-		Namespaces:     namespaces,
-		VMsByNamespace: vmsByNS,
+		Namespaces:      namespaces,
+		VMsByNamespace:  vmsByNS,
+		TotalMigrations: len(list.Items),
 	}, nil
 }
 

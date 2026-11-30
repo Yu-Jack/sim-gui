@@ -86,7 +86,7 @@ func enableCors(next http.Handler) http.Handler {
 		// Allow all origins for development
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept")
 
 		// Handle preflight requests
 		if r.Method == "OPTIONS" {

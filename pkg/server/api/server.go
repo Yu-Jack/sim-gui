@@ -60,6 +60,10 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{name}/vm-pods", s.handleGetVMPods)
 	mux.HandleFunc("POST /api/workspaces/{name}/live-migration-check", s.handleCheckLiveMigration)
 
+	// Diagnostics Suite API (UI + AI Skill integration)
+	mux.HandleFunc("GET /api/diagnostics/schema", s.handleGetDiagnosticsSchema)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/overview", s.handleGetDiagnosticsOverview)
+
 	mux.HandleFunc("POST /api/workspaces/{name}/versions", s.handleUploadVersion)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/start", s.handleStartSimulator)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/stop", s.handleStopSimulator)

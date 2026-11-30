@@ -1,0 +1,76 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+)
+
+func (s *Server) handleGetDiagnosticsSchema(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(diagnostics.BuildSchema())
+}
+
+func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	report, err := diagnostics.RunOverview(exec, *version, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
+func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
+	ws, err := s.store.GetWorkspace(workspaceName)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ws.Versions {
+		if ws.Versions[i].ID == versionID {
+			return &ws.Versions[i], nil
+		}
+	}
+	return nil, fmt.Errorf("version %s not found in workspace %s", versionID, workspaceName)
+}
+
+func wantsMarkdown(r *http.Request) bool {
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "markdown" || format == "md" {
+		return true
+	}
+	if format == "json" {
+		return false
+	}
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/markdown")
+}
+
+func writeDiagnosticResponse(w http.ResponseWriter, r *http.Request, report *diagnostics.DiagnosticReport) {
+	if wantsMarkdown(r) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Write([]byte(diagnostics.FormatMarkdown(report)))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(report)
+}

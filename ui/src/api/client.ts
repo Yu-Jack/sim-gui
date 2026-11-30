@@ -494,3 +494,105 @@ export const getDiagnosticsVMApiUrl = (
   const params = new URLSearchParams({ namespace, vmName, format });
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm?${params.toString()}`;
 };
+
+export interface StorageSummary {
+  longhornNodesTotal: number;
+  longhornNodesReady: number;
+  disksTotal: number;
+  disksUnhealthy: number;
+  volumesTotal: number;
+  volumesHealthy: number;
+  volumesDegraded: number;
+  volumesFaulted: number;
+  volumesDetached: number;
+  replicasTotal: number;
+  replicasFailed: number;
+  pvcsTotal: number;
+  pvcsUnbound: number;
+  pvsFailed: number;
+}
+
+export interface LonghornDiskInfo {
+  nodeName: string;
+  diskName: string;
+  path: string;
+  allowScheduling: boolean;
+  ready: boolean;
+  schedulable: boolean;
+  storageMaximum: number;
+  storageAvailable: number;
+  storageScheduled: number;
+  usedPercent: number;
+  message?: string;
+}
+
+export interface LonghornNodeInfo {
+  name: string;
+  allowScheduling: boolean;
+  ready: boolean;
+  schedulable: boolean;
+  readyMessage?: string;
+  disks: LonghornDiskInfo[];
+}
+
+export interface StorageVolumeInfo {
+  name: string;
+  state: string;
+  robustness: string;
+  currentNodeID?: string;
+  numberOfReplicas: number;
+  runningReplicas: number;
+  failedReplicas: number;
+  size?: string;
+  pvcNamespace?: string;
+  pvcName?: string;
+  pvName?: string;
+}
+
+export interface FailedReplicaInfo {
+  name: string;
+  volumeName: string;
+  nodeID?: string;
+  diskID?: string;
+  currentState: string;
+  failedAt?: string;
+}
+
+export interface UnboundPVCInfo {
+  namespace: string;
+  name: string;
+  phase: string;
+  storageClass?: string;
+  volumeName?: string;
+}
+
+export interface StorageDiagnosticsData {
+  summary: StorageSummary;
+  nodes: LonghornNodeInfo[];
+  volumes: StorageVolumeInfo[];
+  failedReplicas: FailedReplicaInfo[];
+  unboundPVCs: UnboundPVCInfo[];
+}
+
+export const getDiagnosticsStorage = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<DiagnosticReport<StorageDiagnosticsData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage`
+  );
+  return response.data;
+};
+
+export const getDiagnosticsStorageMarkdown = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage`,
+    { params: { format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsStorageApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage?format=${format}`;
+};

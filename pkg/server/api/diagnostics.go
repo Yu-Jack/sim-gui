@@ -73,6 +73,31 @@ func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(inv)
 }
 
+func (s *Server) handleGetDiagnosticsMigrationVMs(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	if _, err := s.getVersion(name, versionID); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	inv, err := diagnostics.ListMigrationVMInventory(exec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(inv)
+}
+
 func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
 	namespace := strings.TrimSpace(r.URL.Query().Get("namespace"))
 	vmName := strings.TrimSpace(r.URL.Query().Get("vmName"))

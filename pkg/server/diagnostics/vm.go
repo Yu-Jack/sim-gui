@@ -190,6 +190,66 @@ func ListVMInventory(exec executor.Executor) (*VMInventory, error) {
 	}, nil
 }
 
+// ListMigrationVMInventory queries all VirtualMachineInstanceMigrations across all namespaces
+// and returns only namespaces and VM names that have at least one migration record.
+func ListMigrationVMInventory(exec executor.Executor) (*VMInventory, error) {
+	stdout, stderr, err := utils.ExecKubectl(exec, "get", "virtualmachineinstancemigrations.kubevirt.io", "-A", "-o", "json")
+	if err != nil && strings.TrimSpace(stdout) == "" {
+		if isMissingResourceErr(stderr, err) {
+			return &VMInventory{
+				Namespaces:     []string{},
+				VMsByNamespace: map[string][]string{},
+			}, nil
+		}
+		return nil, fmt.Errorf("failed to list VirtualMachineInstanceMigrations: %s", formatKubectlErr(err, stderr))
+	}
+
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+			Spec struct {
+				VMIName string `json:"vmiName"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		return nil, fmt.Errorf("failed to parse VirtualMachineInstanceMigration list: %w", err)
+	}
+
+	seen := map[string]map[string]struct{}{}
+	for _, item := range list.Items {
+		ns := item.Metadata.Namespace
+		vm := item.Spec.VMIName
+		if ns == "" || vm == "" {
+			continue
+		}
+		if seen[ns] == nil {
+			seen[ns] = map[string]struct{}{}
+		}
+		seen[ns][vm] = struct{}{}
+	}
+
+	namespaces := make([]string, 0, len(seen))
+	vmsByNS := make(map[string][]string, len(seen))
+	for ns, vmSet := range seen {
+		namespaces = append(namespaces, ns)
+		vms := make([]string, 0, len(vmSet))
+		for vm := range vmSet {
+			vms = append(vms, vm)
+		}
+		sort.Strings(vms)
+		vmsByNS[ns] = vms
+	}
+	sort.Strings(namespaces)
+
+	return &VMInventory{
+		Namespaces:     namespaces,
+		VMsByNamespace: vmsByNS,
+	}, nil
+}
+
 // RunVMInspector inspects a single VirtualMachine end-to-end across VM, VMI,
 // virt-launcher pods, migrations, PVC -> PV -> Longhorn Volume chain, NAD networks, and events.
 func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*DiagnosticReport, error) {

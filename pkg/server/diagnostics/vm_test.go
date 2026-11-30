@@ -253,6 +253,38 @@ func TestListVMInventory_OnlyNamespacesWithVMs(t *testing.T) {
 	}
 }
 
+func TestListMigrationVMInventory_DeduplicatesFromVMIMs(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -A -o json": {
+				stdout: `{
+					"items": [
+						{"metadata": {"namespace": "prod"}, "spec": {"vmiName": "vm-b"}},
+						{"metadata": {"namespace": "prod"}, "spec": {"vmiName": "vm-b"}},
+						{"metadata": {"namespace": "default"}, "spec": {"vmiName": "vm-1"}},
+						{"metadata": {"namespace": "prod"}, "spec": {"vmiName": "vm-a"}}
+					]
+				}`,
+			},
+		},
+	}
+
+	inv, err := ListMigrationVMInventory(exec)
+	if err != nil {
+		t.Fatalf("ListMigrationVMInventory failed: %v", err)
+	}
+	if len(inv.Namespaces) != 2 || inv.Namespaces[0] != "default" || inv.Namespaces[1] != "prod" {
+		t.Fatalf("unexpected namespaces: %v", inv.Namespaces)
+	}
+	if len(inv.VMsByNamespace["prod"]) != 2 || inv.VMsByNamespace["prod"][0] != "vm-a" || inv.VMsByNamespace["prod"][1] != "vm-b" {
+		t.Fatalf("unexpected deduplicated prod VMs: %v", inv.VMsByNamespace["prod"])
+	}
+}
+
 func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
 	tmpDir := t.TempDir()
 	// Simulate a support bundle that collected "default" and "app-ns", NOT "infrastructure"

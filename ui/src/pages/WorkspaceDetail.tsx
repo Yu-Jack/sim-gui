@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { Upload, List, Search, Pencil, Folder, Trash2, Loader2, Download, Copy, ChevronDown, Activity } from 'lucide-react';
-import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl } from '../api/client';
+import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../api/client';
 import type { Workspace } from '../types';
 import { UploadArea } from '../components/workspace/UploadArea';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/workspace';
@@ -126,7 +126,7 @@ export const WorkspaceDetail: React.FC = () => {
 
   const handleCopyK9sCommand = () => {
     if (!name) return;
-    const command = `curl -s -o /tmp/sim-${name}.kubeconfig http://localhost:8080${getWorkspaceKubeconfigUrl(name)} && k9s --kubeconfig /tmp/sim-${name}.kubeconfig`;
+    const command = `curl -s -o /tmp/sim-${name}.kubeconfig ${getApiOrigin()}${getWorkspaceKubeconfigUrl(name)} && k9s --kubeconfig /tmp/sim-${name}.kubeconfig`;
     navigator.clipboard.writeText(command);
     showSuccess('Copied k9s command to clipboard!');
     setShowCopyMenu(false);
@@ -134,7 +134,7 @@ export const WorkspaceDetail: React.FC = () => {
 
   const handleCopyExportCommand = () => {
     if (!name) return;
-    const command = `curl -s -o /tmp/sim-${name}.kubeconfig http://localhost:8080${getWorkspaceKubeconfigUrl(name)} && export KUBECONFIG=/tmp/sim-${name}.kubeconfig`;
+    const command = `curl -s -o /tmp/sim-${name}.kubeconfig ${getApiOrigin()}${getWorkspaceKubeconfigUrl(name)} && export KUBECONFIG=/tmp/sim-${name}.kubeconfig`;
     navigator.clipboard.writeText(command);
     showSuccess('Copied export command to clipboard!');
     setShowCopyMenu(false);

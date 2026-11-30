@@ -7,7 +7,7 @@ const client = axios.create({
   baseURL: API_BASE,
 });
 
-const getApiOrigin = () => {
+export const getApiOrigin = () => {
   if (typeof window !== 'undefined' && window.location?.origin) {
     // When running Vite dev server on 5173, copied cURL commands should still target the Go backend
     if (window.location.port === '5173') {

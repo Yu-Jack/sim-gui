@@ -64,12 +64,18 @@ export const WorkspaceList: React.FC = () => {
   }, [workspaces]);
 
   useEffect(() => {
-    loadWorkspaces();
+    const run = async () => {
+      await loadWorkspaces();
+    };
+    run();
   }, [loadWorkspaces]);
 
   useEffect(() => {
     if (workspaces.length > 0) {
-      loadStatuses();
+      const run = async () => {
+        await loadStatuses();
+      };
+      run();
       const interval = setInterval(loadStatuses, 5000); // Poll every 5 seconds
       return () => clearInterval(interval);
     }

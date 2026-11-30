@@ -42,25 +42,26 @@ export function useAutoDiagnostic<T>(
 
   useEffect(() => {
     if (!selectedVersion) return;
+    let cancelled = false;
     const reqId = ++requestIdRef.current;
     const load = async () => {
       setLoading(true);
       setError(null);
       try {
         const data = await fetcher(workspaceName, selectedVersion);
-        if (requestIdRef.current === reqId) setReport(data);
+        if (!cancelled && requestIdRef.current === reqId) setReport(data);
       } catch (err: unknown) {
-        if (requestIdRef.current === reqId) {
+        if (!cancelled && requestIdRef.current === reqId) {
           setError(extractApiError(err, fallbackError));
           setReport(null);
         }
       } finally {
-        if (requestIdRef.current === reqId) setLoading(false);
+        if (!cancelled && requestIdRef.current === reqId) setLoading(false);
       }
     };
     load();
     return () => {
-      requestIdRef.current++;
+      cancelled = true;
     };
   }, [workspaceName, selectedVersion, fetcher, fallbackError]);
 

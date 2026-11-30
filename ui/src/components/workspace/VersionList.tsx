@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileArchive, Play, Square, Download, Trash2, Circle, Loader2, Eraser, ChevronDown, Copy } from 'lucide-react';
-import { getKubeconfigUrl, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api/client';
+import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api/client';
 import type { Workspace } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -107,7 +107,7 @@ export const VersionList: React.FC<VersionListProps> = ({
 
   const handleCopyK9sCommand = (versionID: string) => {
     const kubeconfigPath = `/tmp/sim-${workspace.name}-${versionID}.kubeconfig`;
-    const cmd = `curl -s -o ${kubeconfigPath} http://localhost:8080${getKubeconfigUrl(workspace.name, versionID)} && k9s --kubeconfig ${kubeconfigPath}`;
+    const cmd = `curl -s -o ${kubeconfigPath} ${getApiOrigin()}${getKubeconfigUrl(workspace.name, versionID)} && k9s --kubeconfig ${kubeconfigPath}`;
     navigator.clipboard.writeText(cmd);
     showSuccess('Copied k9s command to clipboard!');
     setOpenCopyMenu(null);
@@ -115,7 +115,7 @@ export const VersionList: React.FC<VersionListProps> = ({
 
   const handleCopyExportCommand = (versionID: string) => {
     const kubeconfigPath = `/tmp/sim-${workspace.name}-${versionID}.kubeconfig`;
-    const cmd = `curl -s -o ${kubeconfigPath} http://localhost:8080${getKubeconfigUrl(workspace.name, versionID)} && export KUBECONFIG=${kubeconfigPath}`;
+    const cmd = `curl -s -o ${kubeconfigPath} ${getApiOrigin()}${getKubeconfigUrl(workspace.name, versionID)} && export KUBECONFIG=${kubeconfigPath}`;
     navigator.clipboard.writeText(cmd);
     showSuccess('Copied export command to clipboard!');
     setOpenCopyMenu(null);

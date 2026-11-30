@@ -12,6 +12,7 @@ interface Props {
 
 export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions }) => {
   const [selectedVersion, setSelectedVersion] = useState<string>('');
+  const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
   const [namespace, setNamespace] = useState('');
   const [vmName, setVmName] = useState('');
   const [loading, setLoading] = useState(false);
@@ -27,13 +28,6 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
   const { showError } = useToast();
-
-  // Set default version to the latest one
-  useEffect(() => {
-    if (versions.length > 0 && !selectedVersion) {
-      setSelectedVersion(versions[versions.length - 1].id);
-    }
-  }, [versions, selectedVersion]);
 
   // Fetch VMIM counts per version to display in the Version dropdown
   useEffect(() => {
@@ -67,14 +61,14 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   }, [workspaceName, versions]);
 
   useEffect(() => {
-    if (!selectedVersion) return;
+    if (!effectiveVersion) return;
     let cancelled = false;
     const load = async () => {
       setLoadingInventory(true);
       try {
         const inv = onlyWithMigrations
-          ? await getDiagnosticsMigrationVMInventory(workspaceName, selectedVersion)
-          : await getDiagnosticsVMInventory(workspaceName, selectedVersion);
+          ? await getDiagnosticsMigrationVMInventory(workspaceName, effectiveVersion)
+          : await getDiagnosticsVMInventory(workspaceName, effectiveVersion);
         if (!cancelled) {
           setAvailableNamespaces(inv.namespaces || []);
           setVmsByNamespace(inv.vmsByNamespace || {});
@@ -95,14 +89,14 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
     return () => {
       cancelled = true;
     };
-  }, [workspaceName, selectedVersion, onlyWithMigrations]);
+  }, [workspaceName, effectiveVersion, onlyWithMigrations]);
 
   const availableVMs = namespace ? (vmsByNamespace[namespace] || []) : [];
 
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedVersion || !namespace || !vmName) return;
+    if (!effectiveVersion || !namespace || !vmName) return;
 
     setLoading(true);
     setVmPods([]);
@@ -111,7 +105,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
     setSelectedMigrationYaml(null);
     setResult(null);
     try {
-      const data = await getVirtualMachinePods(workspaceName, selectedVersion, namespace, vmName);
+      const data = await getVirtualMachinePods(workspaceName, effectiveVersion, namespace, vmName);
       if (data.error) {
         showError(data.error);
       } else {
@@ -128,13 +122,13 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   };
 
   const handlePodCheck = async (podName: string) => {
-    if (!selectedVersion || !namespace) return;
+    if (!effectiveVersion || !namespace) return;
 
     setSelectedPod(podName);
     setSelectedMigrationYaml(null);
     setResult(null);
     try {
-      const data = await checkLiveMigration(workspaceName, selectedVersion, namespace, podName);
+      const data = await checkLiveMigration(workspaceName, effectiveVersion, namespace, podName);
       setResult(data);
     } catch (error) {
       console.error('Failed to check live migration', error);
@@ -176,7 +170,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
                 Version
               </label>
               <select
-                value={selectedVersion}
+                value={effectiveVersion}
                 onChange={(e) => {
                   setSelectedVersion(e.target.value);
                   setNamespace('');
@@ -242,7 +236,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
 
           <button
             type="submit"
-            disabled={loading || !selectedVersion || !namespace || !vmName}
+            disabled={loading || !effectiveVersion || !namespace || !vmName}
             className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <AlertCircle className="h-4 w-4 mr-2" />}

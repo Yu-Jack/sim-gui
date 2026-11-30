@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { startCodeServer } from '../../api/client';
 
 interface NodeExplorerProps {
@@ -7,52 +7,53 @@ interface NodeExplorerProps {
 }
 
 const NodeExplorer: React.FC<NodeExplorerProps> = ({ workspaceName, versions }) => {
-  const [selectedVersion, setSelectedVersion] = useState<string>(versions.length > 0 ? versions[versions.length - 1].id : '');
+  const [selectedVersion, setSelectedVersion] = useState<string>('');
+  const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
   const [codeServerUrl, setCodeServerUrl] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
-  const activeRequestRef = useRef<number>(0);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  const handleReload = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    if (versions.length > 0 && !selectedVersion) {
-        setSelectedVersion(versions[versions.length - 1].id);
-    }
-  }, [versions]);
+    if (!effectiveVersion) return;
+    let cancelled = false;
 
-  const loadCodeServer = useCallback(async () => {
-    if (!selectedVersion) return;
-    
-    const requestId = ++activeRequestRef.current;
-    setLoading(true);
-    setError('');
-    setCodeServerUrl('');
-    
-    try {
-      const data = await startCodeServer(workspaceName, selectedVersion);
-      if (requestId === activeRequestRef.current) {
-        setCodeServerUrl(data.url);
+    const load = async () => {
+      setLoading(true);
+      setError('');
+      setCodeServerUrl('');
+      try {
+        const data = await startCodeServer(workspaceName, effectiveVersion);
+        if (!cancelled) {
+          setCodeServerUrl(data.url);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          console.error('Failed to start code-server:', err);
+          setError(err instanceof Error ? err.message : 'Failed to start code-server');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-    } catch (err: any) {
-      if (requestId === activeRequestRef.current) {
-        console.error('Failed to start code-server:', err);
-        setError(err.message || 'Failed to start code-server');
-      }
-    } finally {
-      if (requestId === activeRequestRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [workspaceName, selectedVersion]);
+    };
 
-  useEffect(() => {
-    loadCodeServer();
-  }, [loadCodeServer]);
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, effectiveVersion, reloadNonce]);
 
   return (
     <div className="h-full flex flex-col">
       <div className="p-4 border-b flex items-center gap-4 bg-white">
         <select
-          value={selectedVersion}
+          value={effectiveVersion}
           onChange={(e) => setSelectedVersion(e.target.value)}
           className="border rounded px-2 py-1"
         >
@@ -63,7 +64,7 @@ const NodeExplorer: React.FC<NodeExplorerProps> = ({ workspaceName, versions }) 
           ))}
         </select>
         <button 
-            onClick={loadCodeServer}
+            onClick={handleReload}
             className="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600"
         >
             Reload Editor

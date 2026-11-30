@@ -24,17 +24,20 @@ Example `.vscode/mcp.json`:
 }
 ```
 
-Available MCP tools:
-- `sim_list_workspaces`
+Available MCP tools (14 read-only tools):
+- `sim_list_workspaces` (includes bundle collection time and description)
 - `sim_list_vms`
+- `sim_list_resources`
 - `sim_diagnostics_overview`
 - `sim_diagnostics_vm`
 - `sim_diagnostics_storage`
 - `sim_diagnostics_upgrade`
 - `sim_diagnostics_network`
 - `sim_diagnostics_drain`
+- `sim_live_migration_check`
 - `sim_diagnostics_logs`
-- `sim_resource_history`
+- `sim_read_log_tail`
+- `sim_resource_history` (supports `section` and `diffOnly` unified diffs)
 - `sim_get_kubeconfig`
 
 ## Option 2: REST API (`curl` Fallback)

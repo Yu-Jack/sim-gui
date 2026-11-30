@@ -259,9 +259,37 @@ func (s *Server) newMCPHandler() http.Handler {
 		if verID != "" {
 			fileName = fmt.Sprintf("sim-%s-%s.kubeconfig", safeName, sanitizeFileToken(verID))
 		}
-		outPath := filepath.Join(os.TempDir(), fileName)
-		if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		baseDir := filepath.Join(s.dataDir, "kubeconfigs")
+		if s.dataDir == "" {
+			baseDir = os.TempDir()
+		}
+		if err := os.MkdirAll(baseDir, 0o700); err != nil {
+			return nil, nil, fmt.Errorf("failed to create kubeconfig dir: %w", err)
+		}
+		// Write via O_EXCL temp file + atomic rename to prevent symlink/permission races
+		tmpFile, err := os.CreateTemp(baseDir, "sim-*.kubeconfig.tmp")
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to create temp kubeconfig file: %w", err)
+		}
+		tmpPath := tmpFile.Name()
+		if err := tmpFile.Chmod(0o600); err != nil {
+			tmpFile.Close()
+			os.Remove(tmpPath)
+			return nil, nil, fmt.Errorf("failed to set kubeconfig permissions: %w", err)
+		}
+		if _, err := tmpFile.Write(data); err != nil {
+			tmpFile.Close()
+			os.Remove(tmpPath)
 			return nil, nil, fmt.Errorf("failed to write kubeconfig file: %w", err)
+		}
+		tmpFile.Close()
+		outPath := filepath.Join(baseDir, fileName)
+		if err := os.Rename(tmpPath, outPath); err != nil {
+			os.Remove(tmpPath)
+			return nil, nil, fmt.Errorf("failed to finalize kubeconfig file: %w", err)
+		}
+		if absPath, err := filepath.Abs(outPath); err == nil {
+			outPath = absPath
 		}
 
 		var b strings.Builder
@@ -340,6 +368,14 @@ func (s *Server) newMCPHandler() http.Handler {
 		if wsName == "" || verID == "" || resType == "" {
 			return nil, nil, fmt.Errorf("workspace, versionID, and resourceType are required")
 		}
+		if err := utils.ValidateK8sName("resourceType", resType); err != nil {
+			return nil, nil, err
+		}
+		if ns != "" {
+			if err := utils.ValidateK8sName("namespace", ns); err != nil {
+				return nil, nil, err
+			}
+		}
 		if _, err := s.getVersion(wsName, verID); err != nil {
 			return nil, nil, err
 		}
@@ -350,9 +386,9 @@ func (s *Server) newMCPHandler() http.Handler {
 
 		var args []string
 		if ns != "" {
-			args = []string{"get", resType, "-n", ns, "-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}"}
+			args = []string{"get", "-n", ns, "-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}", "--", resType}
 		} else {
-			args = []string{"get", resType, "-A", "-o", "jsonpath={range .items[*]}{.metadata.namespace}{\"/\"}{.metadata.name}{\"\\n\"}{end}"}
+			args = []string{"get", "-A", "-o", "jsonpath={range .items[*]}{.metadata.namespace}{\"/\"}{.metadata.name}{\"\\n\"}{end}", "--", resType}
 		}
 		stdout, stderr, err := utils.ExecKubectl(exec, args...)
 		if err != nil {

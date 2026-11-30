@@ -68,6 +68,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/storage", s.handleGetDiagnosticsStorage)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/upgrade", s.handleGetDiagnosticsUpgrade)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/network", s.handleGetDiagnosticsNetwork)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/drain", s.handleGetDiagnosticsDrain)
 
 	mux.HandleFunc("POST /api/workspaces/{name}/versions", s.handleUploadVersion)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/start", s.handleStartSimulator)

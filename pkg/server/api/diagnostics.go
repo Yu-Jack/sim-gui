@@ -175,6 +175,32 @@ func (s *Server) handleGetDiagnosticsNetwork(w http.ResponseWriter, r *http.Requ
 	writeDiagnosticResponse(w, r, report)
 }
 
+func (s *Server) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+	targetNode := strings.TrimSpace(r.URL.Query().Get("node"))
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	report, err := diagnostics.RunDrainDiagnostics(exec, *version, name, targetNode)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
 func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {

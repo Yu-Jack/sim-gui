@@ -19,6 +19,7 @@ import {
 } from '../../../api/client';
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
+import { BundleNamespaceCoverage } from './BundleNamespaceCoverage';
 
 interface NetworkDiagnosticsProps {
   workspaceName: string;
@@ -235,6 +236,8 @@ export const NetworkDiagnostics: React.FC<NetworkDiagnosticsProps> = ({
               </div>
             </div>
           </div>
+
+          <BundleNamespaceCoverage bundleContext={report.bundleContext} />
 
           {/* Findings */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">

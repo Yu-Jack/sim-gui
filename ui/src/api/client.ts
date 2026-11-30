@@ -215,6 +215,7 @@ export interface BundleContext {
   hasPodLogs: boolean;
   metadata?: BundleMetadata;
   collectedNamespaces?: string[];
+  uncollectedNamespaces?: string[];
   bundleErrorCount?: number;
   actionableErrorLogs?: string[];
 }

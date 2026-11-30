@@ -26,6 +26,7 @@ import {
 } from '../../../api/client';
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
+import { BundleNamespaceCoverage } from './BundleNamespaceCoverage';
 
 interface ClusterOverviewProps {
   workspaceName: string;
@@ -307,6 +308,8 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
               )}
             </div>
           </div>
+
+          <BundleNamespaceCoverage bundleContext={report.bundleContext} />
 
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">

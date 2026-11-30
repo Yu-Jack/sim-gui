@@ -30,6 +30,31 @@ interface LogScannerProps {
   onVersionChange: (versionID: string) => void;
 }
 
+const DEFAULT_ERROR_HIGHLIGHT_PATTERN =
+  /(pleg is not healthy|killed process|i\/o error|call trace|timed out|segfault|error|fatal|panic|oom)/gi;
+
+const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const renderHighlightedText = (text: string, query?: string): React.ReactNode => {
+  const trimmed = query?.trim();
+  const regex = trimmed
+    ? new RegExp(`(${escapeRegExp(trimmed)})`, 'gi')
+    : DEFAULT_ERROR_HIGHLIGHT_PATTERN;
+
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="bg-amber-400/30 text-amber-200 rounded px-0.5 font-semibold">
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+};
+
 export const LogScanner: React.FC<LogScannerProps> = ({
   workspaceName,
   versions,
@@ -303,7 +328,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
                       {m.lines.map((line, i) => (
                         <div key={i} className="whitespace-pre-wrap break-all">
                           <span className="text-gray-500 select-none mr-2">L{line.lineNumber}</span>
-                          <span>{line.text}</span>
+                          <span>{renderHighlightedText(line.text, data.query)}</span>
                         </div>
                       ))}
                     </div>

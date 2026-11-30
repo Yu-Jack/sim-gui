@@ -1,0 +1,123 @@
+package diagnostics
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+)
+
+func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get nodes.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "node-1"},
+						"spec": {
+							"allowScheduling": true,
+							"disks": {"default-disk": {"path": "/var/lib/harvester/defaultdisk", "allowScheduling": true}}
+						},
+						"status": {
+							"conditions": {
+								"Ready": {"status": "True"},
+								"Schedulable": {"status": "True"}
+							},
+							"diskStatus": {
+								"default-disk": {
+									"storageMaximum": 1000,
+									"storageAvailable": 40,
+									"storageScheduled": 900,
+									"conditions": {
+										"Ready": {"status": "True"},
+										"Schedulable": {"status": "False", "message": "disk space below minimal available"}
+									}
+								}
+							}
+						}
+					}]
+				}`,
+			},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "pvc-ok"},
+							"spec": {"size": "10737418240", "numberOfReplicas": 3},
+							"status": {"state": "attached", "robustness": "healthy", "currentNodeID": "node-1"}
+						},
+						{
+							"metadata": {"name": "pvc-bad"},
+							"spec": {"size": "10737418240", "numberOfReplicas": 3},
+							"status": {
+								"state": "attached",
+								"robustness": "faulted",
+								"currentNodeID": "node-1",
+								"kubernetesStatus": {"namespace": "default", "pvcName": "db-data"}
+							}
+						}
+					]
+				}`,
+			},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "pvc-ok-r-1"},
+							"spec": {"volumeName": "pvc-ok", "nodeID": "node-1"},
+							"status": {"currentState": "running"}
+						},
+						{
+							"metadata": {"name": "pvc-bad-r-1"},
+							"spec": {"volumeName": "pvc-bad", "nodeID": "node-1", "failedAt": "2026-09-24T11:30:00Z"},
+							"status": {"currentState": "stopped"}
+						}
+					]
+				}`,
+			},
+			"kubectl get pvc -A -o json": {
+				stdout: `{
+					"items": [
+						{"metadata": {"name": "db-data", "namespace": "default"}, "spec": {"storageClassName": "harvester-longhorn"}, "status": {"phase": "Bound"}},
+						{"metadata": {"name": "new-disk", "namespace": "default"}, "spec": {"storageClassName": "harvester-longhorn"}, "status": {"phase": "Pending"}}
+					]
+				}`,
+			},
+			"kubectl get pv -o json": {
+				stdout: `{"items": []}`,
+			},
+		},
+	}
+
+	report, err := RunStorageDiagnostics(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "sample-ws")
+	if err != nil {
+		t.Fatalf("RunStorageDiagnostics failed: %v", err)
+	}
+
+	if report.Status != HealthStatusCritical {
+		t.Errorf("expected critical status, got %q", report.Status)
+	}
+
+	st, ok := report.Data.(*StorageDiagnosticsData)
+	if !ok {
+		t.Fatalf("expected *StorageDiagnosticsData, got %T", report.Data)
+	}
+	if st.Summary.DisksUnhealthy != 1 || st.Summary.VolumesFaulted != 1 || st.Summary.ReplicasFailed != 1 || st.Summary.PVCsUnbound != 1 {
+		t.Errorf("unexpected storage summary: %+v", st.Summary)
+	}
+	// Faulted volume should be sorted first
+	if len(st.Volumes) != 2 || st.Volumes[0].Name != "pvc-bad" {
+		t.Errorf("expected faulted volume first, got %+v", st.Volumes)
+	}
+
+	md := FormatMarkdown(report)
+	for _, needle := range []string{"# Harvester Diagnostics: storage", "pvc-bad", "pvc-bad-r-1", "new-disk", "96.0%"} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q", needle)
+		}
+	}
+}

@@ -137,7 +137,7 @@ func BuildSchema() DiagnosticsSchema {
 			{
 				ID:          "storage",
 				Name:        "Storage / Longhorn Diagnostics",
-				Status:      "planned",
+				Status:      "available",
 				Method:      "GET",
 				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/storage",
 				Description: "Longhorn node disks, volumes, replicas, and PVC/PV binding health.",

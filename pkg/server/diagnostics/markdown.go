@@ -50,6 +50,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if vmData, ok := report.Data.(*VMInspectorData); ok && vmData != nil {
 		writeVMInspectorMarkdown(&b, vmData)
 	}
+	if stData, ok := report.Data.(*StorageDiagnosticsData); ok && stData != nil {
+		writeStorageMarkdown(&b, stData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -255,6 +258,63 @@ func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
 		for _, e := range vmData.Events[:limit] {
 			fmt.Fprintf(b, "- `%s` [%s] **%s** `%s/%s` (x%d): %s\n",
 				e.LastTimestamp, e.Type, e.Reason, e.InvolvedKind, e.InvolvedName, e.Count, e.Message)
+		}
+	}
+}
+
+func writeStorageMarkdown(b *strings.Builder, st *StorageDiagnosticsData) {
+	b.WriteString("\n## Storage / Longhorn Summary\n\n")
+	fmt.Fprintf(b, "- **Longhorn Nodes**: %d/%d ready\n", st.Summary.LonghornNodesReady, st.Summary.LonghornNodesTotal)
+	fmt.Fprintf(b, "- **Disks**: %d total (%d unhealthy/high-usage)\n", st.Summary.DisksTotal, st.Summary.DisksUnhealthy)
+	fmt.Fprintf(b, "- **Volumes**: %d total (%d healthy, %d degraded, %d faulted, %d detached)\n",
+		st.Summary.VolumesTotal, st.Summary.VolumesHealthy, st.Summary.VolumesDegraded, st.Summary.VolumesFaulted, st.Summary.VolumesDetached)
+	fmt.Fprintf(b, "- **Replicas**: %d total (%d failed)\n", st.Summary.ReplicasTotal, st.Summary.ReplicasFailed)
+	fmt.Fprintf(b, "- **PVCs**: %d total (%d unbound)\n", st.Summary.PVCsTotal, st.Summary.PVCsUnbound)
+
+	if len(st.Nodes) > 0 {
+		b.WriteString("\n### Longhorn Node Disks\n\n")
+		b.WriteString("| Node | Disk | Path | Ready | Schedulable | Used % |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | ---: |\n")
+		for _, n := range st.Nodes {
+			for _, d := range n.Disks {
+				fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %v | %v | %.1f%% |\n",
+					n.Name, d.DiskName, d.Path, d.Ready, d.Schedulable, d.UsedPercent)
+			}
+		}
+	}
+
+	if len(st.Volumes) > 0 {
+		b.WriteString("\n### Longhorn Volumes (Top 30)\n\n")
+		b.WriteString("| Volume | State | Robustness | Replicas (Run/Spec) | Node | PVC |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		limit := min(30, len(st.Volumes))
+		for _, v := range st.Volumes[:limit] {
+			pvc := "-"
+			if v.PVCName != "" {
+				pvc = fmt.Sprintf("%s/%s", v.PVCNamespace, v.PVCName)
+			}
+			fmt.Fprintf(b, "| `%s` | %s | %s | %d/%d | `%s` | `%s` |\n",
+				v.Name, v.State, v.Robustness, v.RunningReplicas, v.NumberOfReplicas, defaultString(v.CurrentNodeID, "-"), pvc)
+		}
+	}
+
+	if len(st.FailedReplicas) > 0 {
+		b.WriteString("\n### Failed Replicas\n\n")
+		b.WriteString("| Replica | Volume | Node | State | Failed At |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, r := range st.FailedReplicas {
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %s | `%s` |\n",
+				r.Name, r.VolumeName, defaultString(r.NodeID, "-"), r.CurrentState, defaultString(r.FailedAt, "-"))
+		}
+	}
+
+	if len(st.UnboundPVCs) > 0 {
+		b.WriteString("\n### Unbound PVCs\n\n")
+		b.WriteString("| Namespace | PVC | Phase | StorageClass |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, p := range st.UnboundPVCs {
+			fmt.Fprintf(b, "| `%s` | `%s` | %s | `%s` |\n",
+				p.Namespace, p.Name, p.Phase, defaultString(p.StorageClass, "-"))
 		}
 	}
 }

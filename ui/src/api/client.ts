@@ -680,3 +680,81 @@ export const getDiagnosticsUpgradeApiUrl = (
 ) => {
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade?format=${format}`;
 };
+
+export interface NetworkSummary {
+  nodesTotal: number;
+  clusterNetworksTotal: number;
+  vlanConfigsTotal: number;
+  vlanStatusesTotal: number;
+  vlanStatusesNotReady: number;
+  nadsTotal: number;
+  nadsInvalid: number;
+}
+
+export interface ClusterNetworkInfo {
+  name: string;
+  ready: boolean;
+  message?: string;
+  description?: string;
+}
+
+export interface VlanConfigInfo {
+  name: string;
+  clusterNetwork: string;
+  nodeSelector?: Record<string, string>;
+  uplinkNICs?: string[];
+  bondMode?: string;
+  mtu?: number;
+  applied: boolean;
+  message?: string;
+}
+
+export interface VlanStatusInfo {
+  name: string;
+  node: string;
+  clusterNetwork: string;
+  vlanConfig?: string;
+  ready: boolean;
+  message?: string;
+}
+
+export interface NADInfo {
+  namespace: string;
+  name: string;
+  clusterNetwork?: string;
+  cniType?: string;
+  bridge?: string;
+  vlanID?: number;
+  validConfig: boolean;
+}
+
+export interface NetworkDiagnosticsData {
+  summary: NetworkSummary;
+  clusterNetworks: ClusterNetworkInfo[];
+  vlanConfigs: VlanConfigInfo[];
+  vlanStatuses: VlanStatusInfo[];
+  nads: NADInfo[];
+}
+
+export const getDiagnosticsNetwork = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<DiagnosticReport<NetworkDiagnosticsData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network`
+  );
+  return response.data;
+};
+
+export const getDiagnosticsNetworkMarkdown = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network`,
+    { params: { format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsNetworkApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network?format=${format}`;
+};

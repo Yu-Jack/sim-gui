@@ -413,7 +413,7 @@ func analyzeUpgradeJobs(raw, namespace string, data *UpgradeDiagnosticsData, rep
 }
 
 func findBundleUpgradeLogFiles(extractedDir string) []string {
-	var files []string
+	files := []string{}
 	for _, sub := range []string{"logs/harvester-system", "logs/cattle-system"} {
 		dir := filepath.Join(extractedDir, sub)
 		entries, err := os.ReadDir(dir)

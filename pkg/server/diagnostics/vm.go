@@ -953,7 +953,7 @@ func parseVMEvents(
 		return err
 	}
 
-	var matched []VMEventInfo
+	matched := []VMEventInfo{}
 	warningCount := 0
 	for _, item := range list.Items {
 		objName := item.InvolvedObject.Name

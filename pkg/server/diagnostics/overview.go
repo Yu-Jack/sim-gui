@@ -372,7 +372,7 @@ func analyzeNodes(raw string, data *OverviewData, report *DiagnosticReport) erro
 }
 
 func extractNodeRoles(labels map[string]string) []string {
-	var roles []string
+	roles := []string{}
 	for k := range labels {
 		if strings.HasPrefix(k, "node-role.kubernetes.io/") {
 			role := strings.TrimPrefix(k, "node-role.kubernetes.io/")

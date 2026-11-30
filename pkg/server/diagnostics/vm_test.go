@@ -214,4 +214,8 @@ func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
 	if report.Status != HealthStatusHealthy {
 		t.Errorf("expected stopped VM to be healthy, got %q (findings=%+v)", report.Status, report.Findings)
 	}
+	vmData := report.Data.(*VMInspectorData)
+	if vmData.Events == nil {
+		t.Errorf("expected non-nil empty Events slice so JSON encodes as [] instead of null")
+	}
 }

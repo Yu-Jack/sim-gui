@@ -2,6 +2,8 @@ package diagnostics
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -248,5 +250,65 @@ func TestListVMInventory_OnlyNamespacesWithVMs(t *testing.T) {
 	}
 	if len(inv.VMsByNamespace["prod"]) != 2 || inv.VMsByNamespace["prod"][0] != "vm-a" {
 		t.Fatalf("unexpected prod VMs: %v", inv.VMsByNamespace["prod"])
+	}
+}
+
+func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
+	tmpDir := t.TempDir()
+	// Simulate a support bundle that collected "default" and "app-ns", NOT "infrastructure"
+	for _, ns := range []string{"default", "app-ns"} {
+		if err := os.MkdirAll(filepath.Join(tmpDir, "supportbundle_1", "yamls", "namespaced", ns), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get virtualmachine.kubevirt.io vm-1 -n app-ns -o json": {
+				stdout: `{
+					"metadata": {"name": "vm-1", "namespace": "app-ns"},
+					"spec": {
+						"runStrategy": "RerunOnFailure",
+						"template": {
+							"spec": {
+								"volumes": [],
+								"networks": [{"name": "nic-0", "multus": {"networkName": "net-ns/vlan-10"}}]
+							}
+						}
+					},
+					"status": {"printableStatus": "Running", "ready": true}
+				}`,
+			},
+			"kubectl get virtualmachineinstance.kubevirt.io vm-1 -n app-ns -o json": {
+				stdout: `{"status": {"phase": "Running", "nodeName": "node-1"}}`,
+			},
+			"kubectl get pods -n app-ns -l harvesterhci.io/vmName=vm-1 -o json":               {stdout: `{"items": []}`},
+			"kubectl get pods -n app-ns -l vm.kubevirt.io/name=vm-1 -o json":                 {stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n app-ns -o json":     {stdout: `{"items": []}`},
+			"kubectl get pvc -n app-ns -o json":                                              {stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                                  {stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":                       {stdout: `{"items": []}`},
+			"kubectl get events -n app-ns -o json":                                           {stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: tmpDir,
+	}, "sample-ws", "app-ns", "vm-1")
+	if err != nil {
+		t.Fatalf("RunVMInspector failed: %v", err)
+	}
+	if report.Status != HealthStatusHealthy || report.Counts.Critical != 0 {
+		t.Fatalf("expected healthy (0 critical) when NAD namespace is uncollected, got status=%q findings=%+v", report.Status, report.Findings)
+	}
+	vmData := report.Data.(*VMInspectorData)
+	if len(vmData.Networks) != 1 || vmData.Networks[0].NADStatus != "not_collected" {
+		t.Fatalf("expected nadStatus=not_collected, got %+v", vmData.Networks)
 	}
 }

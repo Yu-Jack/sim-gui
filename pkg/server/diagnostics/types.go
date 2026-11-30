@@ -51,8 +51,23 @@ type BundleContext struct {
 	HasNodeLogs         bool            `json:"hasNodeLogs"`
 	HasPodLogs          bool            `json:"hasPodLogs"`
 	Metadata            *BundleMetadata `json:"metadata,omitempty"`
+	CollectedNamespaces []string        `json:"collectedNamespaces,omitempty"`
 	BundleErrorCount    int             `json:"bundleErrorCount,omitempty"`
 	ActionableErrorLogs []string        `json:"actionableErrorLogs,omitempty"`
+}
+
+// IsNamespaceCollected reports whether namespaced resources for ns were collected.
+// For runtime clusters or when collection metadata is unavailable, it returns true.
+func (b *BundleContext) IsNamespaceCollected(ns string) bool {
+	if b == nil || b.VersionType == "runtime" || len(b.CollectedNamespaces) == 0 {
+		return true
+	}
+	for _, c := range b.CollectedNamespaces {
+		if c == ns {
+			return true
+		}
+	}
+	return false
 }
 
 type DiagnosticReport struct {

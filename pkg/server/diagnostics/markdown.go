@@ -42,6 +42,10 @@ func FormatMarkdown(report *DiagnosticReport) string {
 			fmt.Fprintf(&b, "- **Extracted Bundle Dir**: `%s` (podLogs=%v, nodeLogs=%v)\n",
 				report.BundleContext.ExtractedDir, report.BundleContext.HasPodLogs, report.BundleContext.HasNodeLogs)
 		}
+		if len(report.BundleContext.CollectedNamespaces) > 0 {
+			fmt.Fprintf(&b, "- **Collected Namespaces (%d)**: `%s`\n",
+				len(report.BundleContext.CollectedNamespaces), strings.Join(report.BundleContext.CollectedNamespaces, "`, `"))
+		}
 	}
 
 	if ov, ok := report.Data.(*OverviewData); ok && ov != nil {
@@ -249,8 +253,14 @@ func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
 			if n.VlanID != nil {
 				bridgeVlan = fmt.Sprintf("%s (VLAN %d)", bridgeVlan, *n.VlanID)
 			}
+			nadLabel := defaultString(n.MultusNetworkName, "-")
+			if n.NADStatus == "not_collected" {
+				nadLabel += " (namespace not collected)"
+			} else if n.NADStatus == "missing" {
+				nadLabel += " (missing)"
+			}
 			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | `%s` | `%s` |\n",
-				n.Name, n.Type, defaultString(n.MultusNetworkName, "-"), bridgeVlan,
+				n.Name, n.Type, nadLabel, bridgeVlan,
 				defaultString(n.IPAddress, "-"), defaultString(n.MAC, "-"))
 		}
 	}

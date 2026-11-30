@@ -104,6 +104,7 @@ type VMNetworkInfo struct {
 	Type              string `json:"type"` // pod | multus
 	MultusNetworkName string `json:"multusNetworkName,omitempty"`
 	NADExists         *bool  `json:"nadExists,omitempty"`
+	NADStatus         string `json:"nadStatus,omitempty"` // found | missing | not_collected
 	Bridge            string `json:"bridge,omitempty"`
 	VlanID            *int   `json:"vlanID,omitempty"`
 	MAC               string `json:"mac,omitempty"`
@@ -950,14 +951,30 @@ func linkVMNetworks(
 				lookupKey = fmt.Sprintf("%s/%s", namespace, lookupKey)
 			}
 			if nadQuerySucceeded {
+				nadNamespace := namespace
+				if parts := strings.SplitN(lookupKey, "/", 2); len(parts) == 2 {
+					nadNamespace = parts[0]
+				}
 				if nad, ok := nadMap[lookupKey]; ok {
 					exists := true
 					info.NADExists = &exists
+					info.NADStatus = "found"
 					info.Bridge = nad.Bridge
 					info.VlanID = nad.VlanID
+				} else if !report.BundleContext.IsNamespaceCollected(nadNamespace) {
+					info.NADStatus = "not_collected"
+					report.Findings = append(report.Findings, Finding{
+						Severity:   SeverityInfo,
+						Category:   "network",
+						Resource:   "nad/" + lookupKey,
+						Title:      fmt.Sprintf("NAD namespace %q was not collected in this support bundle", nadNamespace),
+						Message:    fmt.Sprintf("VM network %q references Multus NAD %s, but namespace %q is not included in yamls/namespaced/ of this support bundle.", ns.Name, lookupKey, nadNamespace),
+						Suggestion: fmt.Sprintf("Generate a support bundle with extra namespace %q selected, or verify the NAD on the live cluster.", nadNamespace),
+					})
 				} else {
 					exists := false
 					info.NADExists = &exists
+					info.NADStatus = "missing"
 					report.Findings = append(report.Findings, Finding{
 						Severity:   SeverityCritical,
 						Category:   "network",

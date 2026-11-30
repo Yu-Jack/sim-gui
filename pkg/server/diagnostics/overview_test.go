@@ -301,6 +301,16 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = w.Write([]byte("bundlename: zip-bundle\nkubernetesversion: v1.32.1+rke2r1\n"))
+	w2, err := zw.Create("supportbundle_zip/yamls/namespaced/default/pods.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte("items: []\n"))
+	w3, err := zw.Create("supportbundle_zip/yamls/namespaced/harvester-system/pods.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w3.Write([]byte("items: []\n"))
 	zw.Close()
 	zf.Close()
 
@@ -315,5 +325,8 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 	}
 	if zipCtx.Metadata == nil || zipCtx.Metadata.BundleName != "zip-bundle" {
 		t.Fatalf("expected metadata from zip fallback, got %+v", zipCtx.Metadata)
+	}
+	if len(zipCtx.CollectedNamespaces) != 2 || !zipCtx.IsNamespaceCollected("default") || zipCtx.IsNamespaceCollected("infrastructure") {
+		t.Fatalf("unexpected collected namespaces from zip: %v", zipCtx.CollectedNamespaces)
 	}
 }

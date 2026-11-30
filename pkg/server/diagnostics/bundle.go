@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
@@ -46,15 +47,21 @@ func InspectBundleContext(version model.Version) *BundleContext {
 			ctx.Metadata = meta
 		}
 
+		ctx.CollectedNamespaces = readCollectedNamespacesFromDir(filepath.Join(extractedRoot, "yamls", "namespaced"))
+
 		totalErrs, actionable := readBundleErrorLog(filepath.Join(extractedRoot, "bundleGenerationError.log"))
 		ctx.BundleErrorCount = totalErrs
 		ctx.ActionableErrorLogs = actionable
 	}
 
-	// Fallback: peek metadata.yaml directly from the zip archive if not yet extracted
-	if ctx.Metadata == nil && version.BundlePath != "" {
-		if meta, err := readMetadataFromZip(version.BundlePath); err == nil {
+	// Fallback: peek metadata.yaml and yamls/namespaced/* directly from the zip archive if not yet extracted
+	if (ctx.Metadata == nil || len(ctx.CollectedNamespaces) == 0) && version.BundlePath != "" {
+		meta, collectedNS := peekZipBundleInfo(version.BundlePath)
+		if ctx.Metadata == nil && meta != nil {
 			ctx.Metadata = meta
+		}
+		if len(ctx.CollectedNamespaces) == 0 && len(collectedNS) > 0 {
+			ctx.CollectedNamespaces = collectedNS
 		}
 	}
 
@@ -116,38 +123,66 @@ func readMetadataFile(path string) (*BundleMetadata, error) {
 	return &meta, nil
 }
 
-func readMetadataFromZip(zipPath string) (*BundleMetadata, error) {
+func readCollectedNamespacesFromDir(namespacedDir string) []string {
+	entries, err := os.ReadDir(namespacedDir)
+	if err != nil {
+		return nil
+	}
+	var namespaces []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			namespaces = append(namespaces, entry.Name())
+		}
+	}
+	sort.Strings(namespaces)
+	return namespaces
+}
+
+func peekZipBundleInfo(zipPath string) (*BundleMetadata, []string) {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
 	defer r.Close()
 
+	var meta *BundleMetadata
+	nsSet := map[string]struct{}{}
+
 	for _, f := range r.File {
-		if f.FileInfo().IsDir() {
+		if strings.Contains(f.Name, "__MACOSX") {
 			continue
 		}
-		base := filepath.Base(f.Name)
-		if base != "metadata.yaml" || strings.Contains(f.Name, "__MACOSX") {
-			continue
+
+		// Record collected namespaces from yamls/namespaced/<ns>/...
+		if idx := strings.Index(f.Name, "yamls/namespaced/"); idx != -1 {
+			rest := f.Name[idx+len("yamls/namespaced/"):]
+			parts := strings.SplitN(rest, "/", 2)
+			if len(parts) > 0 && parts[0] != "" && !strings.HasPrefix(parts[0], ".") {
+				nsSet[parts[0]] = struct{}{}
+			}
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, err
+
+		if meta == nil && !f.FileInfo().IsDir() && filepath.Base(f.Name) == "metadata.yaml" {
+			rc, err := f.Open()
+			if err == nil {
+				data, readErr := io.ReadAll(rc)
+				rc.Close()
+				if readErr == nil {
+					var parsed BundleMetadata
+					if yaml.Unmarshal(data, &parsed) == nil {
+						meta = &parsed
+					}
+				}
+			}
 		}
-		data, readErr := io.ReadAll(rc)
-		rc.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		var meta BundleMetadata
-		if err := yaml.Unmarshal(data, &meta); err != nil {
-			return nil, err
-		}
-		return &meta, nil
 	}
 
-	return nil, os.ErrNotExist
+	var namespaces []string
+	for ns := range nsSet {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	return meta, namespaces
 }
 
 func readBundleErrorLog(path string) (int, []string) {

@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import { checkLiveMigration, getNamespaces, getResources, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { Version } from '../../types';
+import { SearchableDropdown } from './SearchableDropdown';
 
 interface Props {
   workspaceName: string;
@@ -23,8 +24,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [loadingNamespaces, setLoadingNamespaces] = useState(false);
   const [availableVMs, setAvailableVMs] = useState<string[]>([]);
   const [loadingVMs, setLoadingVMs] = useState(false);
-  const [showNamespaceSuggestions, setShowNamespaceSuggestions] = useState(false);
-  const [showVMSuggestions, setShowVMSuggestions] = useState(false);
+  const vmInputRef = useRef<HTMLInputElement | null>(null);
   const { showError } = useToast();
 
   // Set default version to the latest one
@@ -167,87 +167,33 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Namespace
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={namespace}
-                  onChange={(e) => setNamespace(e.target.value)}
-                  onFocus={() => setShowNamespaceSuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowNamespaceSuggestions(false), 200)}
-                  placeholder="Select or enter namespace"
-                  className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
-                />
-                {loadingNamespaces && (
-                    <div className="absolute right-2 top-2.5">
-                        <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
-                    </div>
-                )}
-                {showNamespaceSuggestions && availableNamespaces.length > 0 && (
-                  <ul className="absolute z-10 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none text-sm">
-                    {availableNamespaces
-                      .filter(ns => ns.toLowerCase().includes(namespace.toLowerCase()))
-                      .map(ns => (
-                        <li
-                          key={ns}
-                          className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900"
-                          style={{ fontSize: '14px' }}
-                          onClick={() => {
-                            setNamespace(ns);
-                            setShowNamespaceSuggestions(false);
-                          }}
-                        >
-                          <span className="block truncate">{ns}</span>
-                        </li>
-                      ))}
-                  </ul>
-                )}
-              </div>
-            </div>
+            <SearchableDropdown
+              label="Namespace"
+              value={namespace}
+              onChange={(val) => {
+                setNamespace(val);
+                setVmName('');
+              }}
+              onSelect={() => {
+                setTimeout(() => vmInputRef.current?.focus(), 0);
+              }}
+              options={availableNamespaces}
+              loading={loadingNamespaces}
+              placeholder="Select or search namespace"
+              emptyMessage="No namespaces found"
+            />
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                VirtualMachine Name
-              </label>
-              <div className="relative">
-                <input
-                    type="text"
-                    value={vmName}
-                    onChange={(e) => setVmName(e.target.value)}
-                    onFocus={() => setShowVMSuggestions(true)}
-                    onBlur={() => setTimeout(() => setShowVMSuggestions(false), 200)}
-                    placeholder="Select or enter VM name"
-                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
-                />
-                 {loadingVMs && (
-                    <div className="absolute right-2 top-2.5">
-                        <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
-                    </div>
-                )}
-                {showVMSuggestions && availableVMs && availableVMs.length > 0 && (
-                  <ul className="absolute z-10 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none text-sm">
-                    {availableVMs
-                      .filter(vm => vm.toLowerCase().includes(vmName.toLowerCase()))
-                      .map(vm => (
-                        <li
-                          key={vm}
-                          className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900"
-                          style={{ fontSize: '14px' }}
-                          onClick={() => {
-                            setVmName(vm);
-                            setShowVMSuggestions(false);
-                          }}
-                        >
-                          <span className="block truncate">{vm}</span>
-                        </li>
-                      ))}
-                  </ul>
-                )}
-              </div>
-            </div>
+            <SearchableDropdown
+              label="VirtualMachine Name"
+              value={vmName}
+              onChange={setVmName}
+              options={namespace ? availableVMs : []}
+              loading={loadingVMs}
+              disabled={!namespace.trim()}
+              placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
+              emptyMessage="No VirtualMachines in this namespace"
+              inputRef={vmInputRef}
+            />
           </div>
 
           <button

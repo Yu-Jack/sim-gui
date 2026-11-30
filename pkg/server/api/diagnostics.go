@@ -75,6 +75,31 @@ func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) 
 	writeDiagnosticResponse(w, r, report)
 }
 
+func (s *Server) handleGetDiagnosticsStorage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	report, err := diagnostics.RunStorageDiagnostics(exec, *version, name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
 func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {

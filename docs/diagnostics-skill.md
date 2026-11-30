@@ -47,6 +47,12 @@ Inspects Harvester Upgrade CRs, per-node pre/post-draining stages, system-upgrad
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/upgrade?format=markdown"
 ```
 
+### 7. Network / VLAN Diagnostics
+Inspects Harvester ClusterNetworks, VlanConfigs, VlanStatuses (including partial node coverage checks), and Multus NetworkAttachmentDefinitions:
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/network?format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

@@ -5,6 +5,7 @@ import { ClusterOverview } from './diagnostics/ClusterOverview';
 import { VMInspector } from './diagnostics/VMInspector';
 import { StorageDiagnostics } from './diagnostics/StorageDiagnostics';
 import { UpgradeDiagnostics } from './diagnostics/UpgradeDiagnostics';
+import { NetworkDiagnostics } from './diagnostics/NetworkDiagnostics';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
 
 type DiagnosticModule = 'overview' | 'migration' | 'vm' | 'storage' | 'upgrade' | 'network';
@@ -29,8 +30,8 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
     { id: 'vm', label: 'VM Inspector', icon: Monitor },
     { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive },
     { id: 'upgrade', label: 'Upgrade', icon: ArrowUpCircle },
+    { id: 'network', label: 'Network / VLAN', icon: Network },
     { id: 'migration', label: 'Live Migration', icon: GitBranch },
-    { id: 'network', label: 'Network / VLAN', icon: Network, planned: true },
   ];
 
   return (
@@ -101,20 +102,17 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
         />
       )}
 
-      {activeModule === 'migration' && (
-        <LiveMigrationCheck workspaceName={workspaceName} versions={versions} />
+      {activeModule === 'network' && (
+        <NetworkDiagnostics
+          workspaceName={workspaceName}
+          versions={versions}
+          selectedVersion={effectiveVersion}
+          onVersionChange={setSelectedVersion}
+        />
       )}
 
-      {activeModule === 'network' && (
-        <div className="bg-white rounded-lg border border-dashed border-gray-300 p-8 text-center">
-          <p className="text-sm font-medium text-gray-900">
-            {modules.find((m) => m.id === activeModule)?.label} module is next in the Diagnostics Suite roadmap.
-          </p>
-          <p className="text-xs text-gray-500 mt-1">
-            Use Cluster Overview and Live Migration today, or inspect the planned API schema at{' '}
-            <code className="bg-gray-100 px-1.5 py-0.5 rounded">GET /api/diagnostics/schema</code>.
-          </p>
-        </div>
+      {activeModule === 'migration' && (
+        <LiveMigrationCheck workspaceName={workspaceName} versions={versions} />
       )}
     </div>
   );

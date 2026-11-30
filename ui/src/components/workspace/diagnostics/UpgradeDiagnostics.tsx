@@ -29,7 +29,7 @@ interface UpgradeDiagnosticsProps {
   onVersionChange: (versionID: string) => void;
 }
 
-type UpgradeDetailTab = 'upgrades' | 'plans' | 'jobs' | 'logs';
+type UpgradeDetailTab = 'upgrades' | 'charts' | 'plans' | 'jobs' | 'logs';
 
 export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
   workspaceName,
@@ -297,7 +297,8 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
             <div className="px-4 border-b border-gray-200 bg-gray-50 flex overflow-x-auto gap-6">
               {(
                 [
-                  { id: 'upgrades', label: `Upgrades (${data.upgrades.length})` },
+                  { id: 'upgrades', label: `Upgrades (${data.upgrades.length + (data.upgradeV2Plans?.length || 0)})` },
+                  { id: 'charts', label: `ManagedCharts (${data.managedCharts?.length || 0})` },
                   { id: 'plans', label: `SUC Plans (${data.plans.length})` },
                   { id: 'jobs', label: `Upgrade Jobs (${data.jobs.length})` },
                   { id: 'logs', label: `Bundle Logs (${data.upgradeLogFiles?.length || 0})` },
@@ -319,10 +320,44 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
 
             <div className="p-4">
               {detailTab === 'upgrades' && (
-                data.upgrades.length === 0 ? (
-                  <div className="p-4 text-center text-sm text-gray-500">No Harvester Upgrade resources found.</div>
+                data.upgrades.length === 0 && (data.upgradeV2Plans?.length || 0) === 0 ? (
+                  <div className="p-4 text-center text-sm text-gray-500">No Harvester Upgrade or UpgradePlan (V2) resources found.</div>
                 ) : (
                   <div className="space-y-4">
+                    {(data.upgradeV2Plans || []).map((p) => (
+                      <div key={`${p.namespace}/${p.name}`} className="border border-indigo-200 rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-indigo-50 border-b flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <ArrowUpCircle className="h-4 w-4 text-indigo-600" />
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-indigo-600 text-white font-semibold">V2</span>
+                            <span className="font-mono text-sm font-semibold text-gray-900">{p.namespace}/{p.name}</span>
+                            {p.version && <span className="text-xs font-mono text-gray-600">→ {p.version}</span>}
+                          </div>
+                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-medium">
+                            {p.currentPhase || 'Unknown'}
+                          </span>
+                        </div>
+                        {p.conditions.length > 0 && (
+                          <div className="p-3 flex flex-wrap gap-2">
+                            {p.conditions.map((c) => (
+                              <span
+                                key={c.type}
+                                title={c.message || c.reason || ''}
+                                className={`text-xs px-2 py-1 rounded border ${
+                                  c.status === 'True'
+                                    ? 'bg-green-50 border-green-200 text-green-800'
+                                    : c.status === 'False'
+                                    ? 'bg-red-50 border-red-200 text-red-800'
+                                    : 'bg-gray-50 border-gray-200 text-gray-700'
+                                }`}
+                              >
+                                {c.type}: {c.status}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                     {data.upgrades.map((u) => (
                       <div key={`${u.namespace}/${u.name}`} className="border border-gray-200 rounded-lg overflow-hidden">
                         <div className="px-4 py-3 bg-gray-50 border-b flex flex-wrap items-center justify-between gap-2">
@@ -390,6 +425,50 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
                       </div>
                     ))}
                   </div>
+                )
+              )}
+
+              {detailTab === 'charts' && (
+                (data.managedCharts?.length || 0) === 0 ? (
+                  <div className="p-4 text-center text-sm text-gray-500">No ManagedCharts found in fleet-local.</div>
+                ) : (
+                  <table className="min-w-full divide-y divide-gray-200 text-sm">
+                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                      <tr>
+                        <th className="px-4 py-2 text-left">ManagedChart</th>
+                        <th className="px-4 py-2 text-left">Status</th>
+                        <th className="px-4 py-2 text-left">Ready</th>
+                        <th className="px-4 py-2 text-left">Non-Ready Resources / Message</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {(data.managedCharts || []).map((mc) => (
+                        <tr key={mc.name}>
+                          <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{mc.name}</td>
+                          <td className="px-4 py-2 text-xs">
+                            <span className={`px-2 py-0.5 rounded font-medium ${mc.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                              {mc.ready ? 'Ready' : 'NotReady'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2 font-mono text-xs text-gray-600">{mc.readyCount}/{mc.desiredReady}</td>
+                          <td className="px-4 py-2 text-xs text-gray-700">
+                            {(mc.nonReadyResources || []).length > 0 ? (
+                              <ul className="space-y-0.5">
+                                {mc.nonReadyResources.map((nr, i) => (
+                                  <li key={i} className="font-mono">
+                                    {nr.kind}/{nr.namespace ? `${nr.namespace}/` : ''}{nr.name}
+                                    {nr.message ? `: ${nr.message}` : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              mc.message || '-'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )
               )}
 

@@ -69,6 +69,23 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 			"kubectl get jobs -n harvester-system -o json": {
 				stdout: `{"items": []}`,
 			},
+			"kubectl get managedcharts.management.cattle.io -n fleet-local -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "harvester"},
+						"status": {
+							"summary": {
+								"ready": 0,
+								"desiredReady": 1,
+								"nonReadyResources": [{
+									"nonReadyStatus": [{"kind": "Deployment", "namespace": "harvester-system", "name": "harvester", "summary": {"message": ["0/3 replicas ready"]}}]
+								}]
+							},
+							"conditions": [{"type": "Ready", "status": "False", "message": "Not ready"}]
+						}
+					}]
+				}`,
+			},
 		},
 	}
 
@@ -89,7 +106,7 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected *UpgradeDiagnosticsData, got %T", report.Data)
 	}
-	if up.Summary.UpgradesActive != 1 || up.Summary.JobsFailed != 1 || up.Summary.LogFilesFound != 1 {
+	if up.Summary.UpgradesActive != 1 || up.Summary.JobsFailed != 1 || up.Summary.LogFilesFound != 1 || up.Summary.ManagedChartsNotReady != 1 {
 		t.Errorf("unexpected upgrade summary: %+v", up.Summary)
 	}
 

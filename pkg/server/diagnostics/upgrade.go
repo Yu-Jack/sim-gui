@@ -58,22 +58,51 @@ type UpgradeJobInfo struct {
 	Status    string `json:"status"` // Succeeded | Failed | Running | Pending
 }
 
+type NonReadyResourceInfo struct {
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name"`
+	Message   string `json:"message,omitempty"`
+}
+
+type ManagedChartInfo struct {
+	Name              string                 `json:"name"`
+	Ready             bool                   `json:"ready"`
+	ReadyCount        int                    `json:"readyCount"`
+	DesiredReady      int                    `json:"desiredReady"`
+	NonReadyResources []NonReadyResourceInfo `json:"nonReadyResources"`
+	Message           string                 `json:"message,omitempty"`
+}
+
+type UpgradeV2PlanInfo struct {
+	Namespace    string             `json:"namespace"`
+	Name         string             `json:"name"`
+	Version      string             `json:"version,omitempty"`
+	CurrentPhase string             `json:"currentPhase,omitempty"`
+	Conditions   []UpgradeCondition `json:"conditions"`
+}
+
 type UpgradeSummary struct {
-	UpgradesTotal   int `json:"upgradesTotal"`
-	UpgradesFailed  int `json:"upgradesFailed"`
-	UpgradesActive  int `json:"upgradesActive"`
-	PlansTotal      int `json:"plansTotal"`
-	JobsTotal       int `json:"jobsTotal"`
-	JobsFailed      int `json:"jobsFailed"`
-	LogFilesFound   int `json:"logFilesFound"`
+	UpgradesTotal          int `json:"upgradesTotal"`
+	UpgradesFailed         int `json:"upgradesFailed"`
+	UpgradesActive         int `json:"upgradesActive"`
+	UpgradeV2PlansTotal    int `json:"upgradeV2PlansTotal"`
+	ManagedChartsTotal     int `json:"managedChartsTotal"`
+	ManagedChartsNotReady  int `json:"managedChartsNotReady"`
+	PlansTotal             int `json:"plansTotal"`
+	JobsTotal              int `json:"jobsTotal"`
+	JobsFailed             int `json:"jobsFailed"`
+	LogFilesFound          int `json:"logFilesFound"`
 }
 
 type UpgradeDiagnosticsData struct {
-	Summary         UpgradeSummary    `json:"summary"`
-	Upgrades        []UpgradeDetail   `json:"upgrades"`
-	Plans           []UpgradePlanInfo `json:"plans"`
-	Jobs            []UpgradeJobInfo  `json:"jobs"`
-	UpgradeLogFiles []string          `json:"upgradeLogFiles,omitempty"`
+	Summary         UpgradeSummary      `json:"summary"`
+	Upgrades        []UpgradeDetail     `json:"upgrades"`
+	UpgradeV2Plans  []UpgradeV2PlanInfo `json:"upgradeV2Plans"`
+	ManagedCharts   []ManagedChartInfo  `json:"managedCharts"`
+	Plans           []UpgradePlanInfo   `json:"plans"`
+	Jobs            []UpgradeJobInfo    `json:"jobs"`
+	UpgradeLogFiles []string            `json:"upgradeLogFiles,omitempty"`
 }
 
 // RunUpgradeDiagnostics inspects Harvester Upgrade CRs, per-node upgrade/draining states,
@@ -90,6 +119,8 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 
 	data := &UpgradeDiagnosticsData{
 		Upgrades:        []UpgradeDetail{},
+		UpgradeV2Plans:  []UpgradeV2PlanInfo{},
+		ManagedCharts:   []ManagedChartInfo{},
 		Plans:           []UpgradePlanInfo{},
 		Jobs:            []UpgradeJobInfo{},
 		UpgradeLogFiles: []string{},
@@ -103,6 +134,8 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 
 	var (
 		upgradesRes   kubectlResult
+		upgradeV2Res  kubectlResult
+		chartsRes     kubectlResult
 		plansRes      kubectlResult
 		cattleJobsRes kubectlResult
 		harvJobsRes   kubectlResult
@@ -118,6 +151,8 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
+	run(&upgradeV2Res, "get", "upgradeplans.management.harvesterhci.io", "-A", "-o", "json")
+	run(&chartsRes, "get", "managedcharts.management.cattle.io", "-n", "fleet-local", "-o", "json")
 	run(&plansRes, "get", "plans.upgrade.cattle.io", "-n", "cattle-system", "-o", "json")
 	run(&cattleJobsRes, "get", "jobs", "-n", "cattle-system", "-o", "json")
 	run(&harvJobsRes, "get", "jobs", "-n", "harvester-system", "-o", "json")
@@ -136,6 +171,20 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 		}
 	} else if err := analyzeUpgradeCRs(upgradesRes.stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %v", err))
+	}
+
+	// 1b. Upgrade V2 (UpgradePlan, optional CRD)
+	if upgradeV2Res.err == nil && strings.TrimSpace(upgradeV2Res.stdout) != "" {
+		if err := analyzeUpgradeV2Plans(upgradeV2Res.stdout, data, report); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("upgradeplans: %v", err))
+		}
+	}
+
+	// 1c. ManagedCharts in fleet-local (optional CRD)
+	if chartsRes.err == nil && strings.TrimSpace(chartsRes.stdout) != "" {
+		if err := analyzeManagedCharts(chartsRes.stdout, data, report); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("managedcharts: %v", err))
+		}
 	}
 
 	// 2. System Upgrade Controller Plans
@@ -162,12 +211,173 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	report.Status = computeHealthStatus(report.Counts)
 	report.Data = data
 	report.Summary = fmt.Sprintf(
-		"%d Harvester upgrades (%d failed, %d active), %d SUC plans, %d upgrade jobs (%d failed), %d upgrade log files in bundle.",
+		"%d Harvester upgrades (%d failed, %d active), %d V2 plans, %d/%d ManagedCharts not ready, %d upgrade jobs (%d failed).",
 		data.Summary.UpgradesTotal, data.Summary.UpgradesFailed, data.Summary.UpgradesActive,
-		data.Summary.PlansTotal, data.Summary.JobsTotal, data.Summary.JobsFailed, data.Summary.LogFilesFound,
+		data.Summary.UpgradeV2PlansTotal, data.Summary.ManagedChartsNotReady, data.Summary.ManagedChartsTotal,
+		data.Summary.JobsTotal, data.Summary.JobsFailed,
 	)
 
 	return report, nil
+}
+
+func analyzeUpgradeV2Plans(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+			Spec struct {
+				Version string `json:"version"`
+			} `json:"spec"`
+			Status struct {
+				CurrentPhase string             `json:"currentPhase"`
+				Conditions   []UpgradeCondition `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return err
+	}
+
+	data.Summary.UpgradeV2PlansTotal = len(list.Items)
+	for _, item := range list.Items {
+		p := UpgradeV2PlanInfo{
+			Namespace:    item.Metadata.Namespace,
+			Name:         item.Metadata.Name,
+			Version:      item.Spec.Version,
+			CurrentPhase: item.Status.CurrentPhase,
+			Conditions:   item.Status.Conditions,
+		}
+		if p.Conditions == nil {
+			p.Conditions = []UpgradeCondition{}
+		}
+		data.UpgradeV2Plans = append(data.UpgradeV2Plans, p)
+
+		for _, c := range p.Conditions {
+			if c.Status == "False" && (c.Type == "Available" || c.Type == "Progressing" || c.Type == "Completed") {
+				report.Findings = append(report.Findings, Finding{
+					Severity:   SeverityWarning,
+					Category:   "upgrade-v2",
+					Resource:   fmt.Sprintf("upgradeplan/%s/%s", p.Namespace, p.Name),
+					Title:      fmt.Sprintf("UpgradePlan %s (%s) condition %s=False", p.Name, defaultString(p.CurrentPhase, "Unknown"), c.Type),
+					Message:    defaultString(c.Message, defaultString(c.Reason, "Condition is False")),
+					Suggestion: "Check harvester-upgrade-manager pod logs in harvester-system.",
+				})
+			}
+		}
+	}
+	return nil
+}
+
+func analyzeManagedCharts(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Status struct {
+				Summary struct {
+					Ready             int `json:"ready"`
+					DesiredReady      int `json:"desiredReady"`
+					NonReadyResources []struct {
+						Name           string `json:"name"`
+						Message        string `json:"message"`
+						ModifiedStatus []struct {
+							Kind      string `json:"kind"`
+							Namespace string `json:"namespace"`
+							Name      string `json:"name"`
+						} `json:"modifiedStatus"`
+						NonReadyStatus []struct {
+							Kind      string `json:"kind"`
+							Namespace string `json:"namespace"`
+							Name      string `json:"name"`
+							Summary   struct {
+								Message []string `json:"message"`
+							} `json:"summary"`
+						} `json:"nonReadyStatus"`
+					} `json:"nonReadyResources"`
+				} `json:"summary"`
+				Conditions []struct {
+					Type    string `json:"type"`
+					Status  string `json:"status"`
+					Message string `json:"message"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return err
+	}
+
+	data.Summary.ManagedChartsTotal = len(list.Items)
+	for _, item := range list.Items {
+		ready := true
+		msg := ""
+		for _, c := range item.Status.Conditions {
+			if c.Type == "Ready" {
+				ready = strings.EqualFold(c.Status, "True")
+				msg = c.Message
+			}
+		}
+		if item.Status.Summary.DesiredReady > 0 && item.Status.Summary.Ready < item.Status.Summary.DesiredReady {
+			ready = false
+		}
+
+		nonReady := []NonReadyResourceInfo{}
+		for _, nr := range item.Status.Summary.NonReadyResources {
+			if len(nr.NonReadyStatus) > 0 {
+				for _, s := range nr.NonReadyStatus {
+					nonReady = append(nonReady, NonReadyResourceInfo{
+						Kind:      s.Kind,
+						Namespace: s.Namespace,
+						Name:      s.Name,
+						Message:   strings.Join(s.Summary.Message, "; "),
+					})
+				}
+			} else if nr.Name != "" || nr.Message != "" {
+				nonReady = append(nonReady, NonReadyResourceInfo{
+					Kind:    "Bundle",
+					Name:    nr.Name,
+					Message: nr.Message,
+				})
+			}
+		}
+
+		mc := ManagedChartInfo{
+			Name:              item.Metadata.Name,
+			Ready:             ready,
+			ReadyCount:        item.Status.Summary.Ready,
+			DesiredReady:      item.Status.Summary.DesiredReady,
+			NonReadyResources: nonReady,
+			Message:           msg,
+		}
+		data.ManagedCharts = append(data.ManagedCharts, mc)
+
+		if !ready {
+			data.Summary.ManagedChartsNotReady++
+			detail := defaultString(msg, fmt.Sprintf("%d/%d ready", mc.ReadyCount, mc.DesiredReady))
+			if len(nonReady) > 0 {
+				detail = fmt.Sprintf("%s/%s (%s): %s", nonReady[0].Kind, nonReady[0].Name, nonReady[0].Namespace, defaultString(nonReady[0].Message, detail))
+			}
+			report.Findings = append(report.Findings, Finding{
+				Severity:   SeverityWarning,
+				Category:   "managedchart",
+				Resource:   "managedchart/fleet-local/" + mc.Name,
+				Title:      fmt.Sprintf("ManagedChart %s is NotReady", mc.Name),
+				Message:    detail,
+				Suggestion: fmt.Sprintf("Inspect kubectl describe managedchart %s -n fleet-local and its nonReadyResources.", mc.Name),
+			})
+		}
+	}
+
+	sort.Slice(data.ManagedCharts, func(i, j int) bool {
+		if data.ManagedCharts[i].Ready != data.ManagedCharts[j].Ready {
+			return !data.ManagedCharts[i].Ready
+		}
+		return data.ManagedCharts[i].Name < data.ManagedCharts[j].Name
+	})
+	return nil
 }
 
 func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {

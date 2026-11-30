@@ -63,6 +63,9 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 		"sim_diagnostics_logs",
 		"sim_get_kubeconfig",
 		"sim_resource_history",
+		"sim_live_migration_check",
+		"sim_list_resources",
+		"sim_read_log_tail",
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(body, tool) {
@@ -99,7 +102,7 @@ func TestFormatResourceHistoryMarkdown_StripsNoiseAndDeduplicates(t *testing.T) 
 	v2YAML := "apiVersion: kubevirt.io/v1\nkind: VirtualMachine\nmetadata:\n  name: vm-1\n  resourceVersion: \"101\"\n  managedFields:\n    - manager: kubevirt\nspec:\n  runStrategy: RerunOnFailure\n"
 	v3YAML := "apiVersion: kubevirt.io/v1\nkind: VirtualMachine\nmetadata:\n  name: vm-1\n  resourceVersion: \"102\"\nspec:\n  runStrategy: Halted\n"
 
-	md := formatResourceHistoryMarkdown("sample-ws", "default/virtualmachine/vm-1", "spec", []ResourceVersionResult{
+	md := formatResourceHistoryMarkdown("sample-ws", "default/virtualmachine/vm-1", "spec", true, []ResourceVersionResult{
 		{VersionID: "v1", Status: "found", Content: v1YAML},
 		{VersionID: "v2", Status: "found", Content: v2YAML},
 		{VersionID: "v3", Status: "found", Content: v3YAML},
@@ -111,7 +114,10 @@ func TestFormatResourceHistoryMarkdown_StripsNoiseAndDeduplicates(t *testing.T) 
 	if !strings.Contains(md, "**CHANGED** compared to `v2`") {
 		t.Errorf("expected v3 spec to be marked CHANGED compared to v2, got:\n%s", md)
 	}
-	if !strings.Contains(md, "Halted") {
-		t.Errorf("expected v3 spec YAML to contain Halted, got:\n%s", md)
+	if !strings.Contains(md, "- runStrategy: RerunOnFailure") || !strings.Contains(md, "+ runStrategy: Halted") {
+		t.Errorf("expected unified diff lines in diffOnly output, got:\n%s", md)
+	}
+	if strings.Contains(md, "```yaml") {
+		t.Errorf("expected diffOnly=true to omit full yaml blocks, got:\n%s", md)
 	}
 }

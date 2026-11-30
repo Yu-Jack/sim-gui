@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 )
@@ -60,6 +62,33 @@ type resourceHistoryInput struct {
 	Name         string `json:"name" jsonschema:"Resource name"`
 	Namespace    string `json:"namespace,omitempty" jsonschema:"Resource namespace (omit for cluster-scoped resources like node or setting)"`
 	Section      string `json:"section,omitempty" jsonschema:"YAML section to return: all (default), spec, or status"`
+	DiffOnly     bool   `json:"diffOnly,omitempty" jsonschema:"If true, omit full YAML blocks and return only unified diffs between consecutive versions"`
+}
+
+type liveMigrationInput struct {
+	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	Namespace string `json:"namespace" jsonschema:"Pod namespace"`
+	PodName   string `json:"podName" jsonschema:"virt-launcher Pod name"`
+}
+
+type listResourcesInput struct {
+	Workspace    string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID    string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	ResourceType string `json:"resourceType" jsonschema:"Kubernetes resource type (e.g. virtualmachines, pods, settings.harvesterhci.io, networkfilesystems.harvesterhci.io)"`
+	Namespace    string `json:"namespace,omitempty" jsonschema:"Optional namespace; omit for cluster-scoped resources or all namespaces"`
+	Keyword      string `json:"keyword,omitempty" jsonschema:"Optional case-insensitive substring filter on resource name"`
+}
+
+type readLogTailInput struct {
+	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Pod namespace (use with podName)"`
+	PodName   string `json:"podName,omitempty" jsonschema:"Pod name (use with namespace)"`
+	Container string `json:"container,omitempty" jsonschema:"Optional container name for multi-container pods"`
+	Node      string `json:"node,omitempty" jsonschema:"Node name (use with logFile, e.g. node-1)"`
+	LogFile   string `json:"logFile,omitempty" jsonschema:"Node log file name (use with node, e.g. kubelet.log, kernel.log, containerd.log)"`
+	TailLines int    `json:"tailLines,omitempty" jsonschema:"Number of trailing lines to return (default 100, max 300)"`
 }
 
 func (s *Server) newMCPHandler() http.Handler {
@@ -82,20 +111,39 @@ func (s *Server) newMCPHandler() http.Handler {
 			b.WriteString("No workspaces found.\n")
 		} else {
 			for _, ws := range workspaces {
-				fmt.Fprintf(&b, "- **`%s`** (%s): ", ws.Name, ws.DisplayName)
+				fmt.Fprintf(&b, "### Workspace `%s` (%s)\n", ws.Name, ws.DisplayName)
 				if len(ws.Versions) == 0 {
-					b.WriteString("no versions\n")
+					b.WriteString("- *(no versions)*\n\n")
 					continue
 				}
-				parts := make([]string, 0, len(ws.Versions))
 				for _, v := range ws.Versions {
 					vType := string(v.Type)
 					if vType == "" {
 						vType = string(model.VersionTypeSupportBundle)
 					}
-					parts = append(parts, fmt.Sprintf("`%s` (%s, %s, ready=%v)", v.ID, v.Name, vType, v.Ready))
+					metaSuffix := ""
+					if ctx := diagnostics.InspectBundleContext(v); ctx != nil && ctx.Metadata != nil {
+						var metaParts []string
+						if ctx.Metadata.BundleCreatedAt != "" {
+							metaParts = append(metaParts, "collected="+ctx.Metadata.BundleCreatedAt)
+						}
+						if ctx.Metadata.KubernetesVersion != "" {
+							metaParts = append(metaParts, "k8s="+ctx.Metadata.KubernetesVersion)
+						}
+						if ctx.Metadata.IssueDescription != "" {
+							desc := strings.ReplaceAll(strings.TrimSpace(ctx.Metadata.IssueDescription), "\n", " ")
+							if len(desc) > 120 {
+								desc = desc[:120] + "..."
+							}
+							metaParts = append(metaParts, fmt.Sprintf("desc=%q", desc))
+						}
+						if len(metaParts) > 0 {
+							metaSuffix = " | " + strings.Join(metaParts, ", ")
+						}
+					}
+					fmt.Fprintf(&b, "- **`%s`** (%s, %s, ready=%v)%s\n", v.ID, v.Name, vType, v.Ready, metaSuffix)
 				}
-				b.WriteString(strings.Join(parts, ", ") + "\n")
+				b.WriteString("\n")
 			}
 		}
 		return textToolResult(b.String()), nil, nil
@@ -256,7 +304,117 @@ func (s *Server) newMCPHandler() http.Handler {
 			section = "all"
 		}
 
-		return textToolResult(formatResourceHistoryMarkdown(wsName, resourceRef, section, results)), nil, nil
+		return textToolResult(formatResourceHistoryMarkdown(wsName, resourceRef, section, in.DiffOnly, results)), nil, nil
+	})
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "sim_live_migration_check",
+		Description: "Check live migration nodeSelector compatibility for a virt-launcher Pod against all cluster nodes, plus node-to-node KubeVirt label differences.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in liveMigrationInput) (*mcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		verID := strings.TrimSpace(in.VersionID)
+		ns := strings.TrimSpace(in.Namespace)
+		podName := strings.TrimSpace(in.PodName)
+		if wsName == "" || verID == "" || ns == "" || podName == "" {
+			return nil, nil, fmt.Errorf("workspace, versionID, namespace, and podName are required")
+		}
+		if _, err := s.getVersion(wsName, verID); err != nil {
+			return nil, nil, err
+		}
+		res := s.checkLiveMigration(wsName, verID, ns, podName)
+		if res.Error != "" {
+			return nil, nil, fmt.Errorf("%s", res.Error)
+		}
+		return textToolResult(formatLiveMigrationMarkdown(wsName, verID, ns, res)), nil, nil
+	})
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "sim_list_resources",
+		Description: "Read-only list of Kubernetes resource names for any resourceType (including custom CRDs) in a workspace version.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in listResourcesInput) (*mcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		verID := strings.TrimSpace(in.VersionID)
+		resType := strings.TrimSpace(in.ResourceType)
+		ns := strings.TrimSpace(in.Namespace)
+		kw := strings.ToLower(strings.TrimSpace(in.Keyword))
+		if wsName == "" || verID == "" || resType == "" {
+			return nil, nil, fmt.Errorf("workspace, versionID, and resourceType are required")
+		}
+		if _, err := s.getVersion(wsName, verID); err != nil {
+			return nil, nil, err
+		}
+		exec, err := s.GetExecutor(wsName, verID)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		var args []string
+		if ns != "" {
+			args = []string{"get", resType, "-n", ns, "-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}"}
+		} else {
+			args = []string{"get", resType, "-A", "-o", "jsonpath={range .items[*]}{.metadata.namespace}{\"/\"}{.metadata.name}{\"\\n\"}{end}"}
+		}
+		stdout, stderr, err := utils.ExecKubectl(exec, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("kubectl get %s failed: %v %s", resType, err, strings.TrimSpace(stderr))
+		}
+
+		var items []string
+		for _, line := range strings.Split(stdout, "\n") {
+			item := strings.TrimSpace(strings.TrimPrefix(line, "/"))
+			if item == "" {
+				continue
+			}
+			if kw != "" && !strings.Contains(strings.ToLower(item), kw) {
+				continue
+			}
+			items = append(items, item)
+		}
+		sort.Strings(items)
+
+		var b strings.Builder
+		fmt.Fprintf(&b, "# Resources: `%s` (%s / %s)\n\n", resType, wsName, verID)
+		if ns != "" {
+			fmt.Fprintf(&b, "- **Namespace**: `%s`\n", ns)
+		}
+		fmt.Fprintf(&b, "- **Count**: %d\n\n", len(items))
+		for _, item := range items {
+			fmt.Fprintf(&b, "- `%s`\n", item)
+		}
+		return textToolResult(b.String()), nil, nil
+	})
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "sim_read_log_tail",
+		Description: "Read the last N lines of a specific Pod log (namespace + podName) or Node log file (node + logFile) from code-server, local extracted bundle, or live runtime cluster.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in readLogTailInput) (*mcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		verID := strings.TrimSpace(in.VersionID)
+		version, err := s.getVersion(wsName, verID)
+		if err != nil {
+			return nil, nil, err
+		}
+		var runtimeExec executor.Executor
+		if version.Type == model.VersionTypeRuntime {
+			runtimeExec, _ = s.GetExecutor(wsName, verID)
+		}
+		pathLabel, content, err := diagnostics.ReadLogTail(*version, diagnostics.LogTailOptions{
+			Namespace:        in.Namespace,
+			PodName:          in.PodName,
+			Container:        in.Container,
+			Node:             in.Node,
+			LogFile:          in.LogFile,
+			TailLines:        in.TailLines,
+			RuntimeExec:      runtimeExec,
+			ContainerExec:    s.getCodeServerExecutor(),
+			ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", wsName, verID),
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "# Log Tail: `%s` (%s / %s)\n\n```text\n%s\n```\n", pathLabel, wsName, verID, strings.TrimRight(content, "\n"))
+		return textToolResult(b.String()), nil, nil
 	})
 
 	return mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
@@ -360,10 +518,10 @@ func extractCleanYAMLSection(rawYAML, section string) string {
 	return string(out)
 }
 
-func formatResourceHistoryMarkdown(workspace, resourceRef, section string, results []ResourceVersionResult) string {
+func formatResourceHistoryMarkdown(workspace, resourceRef, section string, diffOnly bool, results []ResourceVersionResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Resource History: `%s`\n\n", resourceRef)
-	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Section**: `%s`\n\n", workspace, section)
+	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Section**: `%s` | **DiffOnly**: `%v`\n\n", workspace, section, diffOnly)
 
 	cleaned := make([]string, len(results))
 	for i, r := range results {
@@ -375,6 +533,13 @@ func formatResourceHistoryMarkdown(workspace, resourceRef, section string, resul
 	// Quick cross-version change summary
 	b.WriteString("## Version Comparison Summary\n\n")
 	var prevVer, prevContent string
+	type versionDiff struct {
+		fromVer string
+		toVer   string
+		diff    string
+	}
+	var diffs []versionDiff
+
 	for i, r := range results {
 		if r.Status != "found" {
 			fmt.Fprintf(&b, "- **`%s`**: %s (%s)\n", r.VersionID, r.Status, strings.TrimSpace(r.Error))
@@ -386,9 +551,26 @@ func formatResourceHistoryMarkdown(workspace, resourceRef, section string, resul
 			fmt.Fprintf(&b, "- **`%s`**: identical to `%s`\n", r.VersionID, prevVer)
 		} else {
 			fmt.Fprintf(&b, "- **`%s`**: **CHANGED** compared to `%s`\n", r.VersionID, prevVer)
+			diffs = append(diffs, versionDiff{
+				fromVer: prevVer,
+				toVer:   r.VersionID,
+				diff:    computeLineDiff(prevContent, cleaned[i]),
+			})
 		}
 		prevVer = r.VersionID
 		prevContent = cleaned[i]
+	}
+
+	// Always include compact unified diffs between consecutive changed versions
+	if len(diffs) > 0 {
+		b.WriteString("\n## Diffs Between Versions\n")
+		for _, d := range diffs {
+			fmt.Fprintf(&b, "\n### `%s` → `%s`\n\n```diff\n%s```\n", d.fromVer, d.toVer, d.diff)
+		}
+	}
+
+	if diffOnly {
+		return b.String()
 	}
 
 	// Emit YAML per version, deduplicating identical consecutive versions to save tokens
@@ -405,6 +587,133 @@ func formatResourceHistoryMarkdown(workspace, resourceRef, section string, resul
 		fmt.Fprintf(&b, "\n## Version `%s` (`%s`)\n\n```yaml\n%s```\n", r.VersionID, section, cleaned[i])
 		prevVer = r.VersionID
 		prevContent = cleaned[i]
+	}
+
+	return b.String()
+}
+
+// computeLineDiff produces a concise unified-style line diff with 2 lines of context using LCS.
+func computeLineDiff(oldText, newText string) string {
+	a := strings.Split(strings.TrimRight(oldText, "\n"), "\n")
+	b := strings.Split(strings.TrimRight(newText, "\n"), "\n")
+	m, n := len(a), len(b)
+
+	// Guard against huge inputs
+	if m*n > 4_000_000 {
+		return fmt.Sprintf("(diff skipped: input too large (%d vs %d lines); inspect full YAML)\n", m, n)
+	}
+
+	dp := make([][]int, m+1)
+	for i := range dp {
+		dp[i] = make([]int, n+1)
+	}
+	for i := m - 1; i >= 0; i-- {
+		for j := n - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				dp[i][j] = dp[i+1][j+1] + 1
+			} else if dp[i+1][j] >= dp[i][j+1] {
+				dp[i][j] = dp[i+1][j]
+			} else {
+				dp[i][j] = dp[i][j+1]
+			}
+		}
+	}
+
+	type op struct {
+		kind byte // ' ', '-', '+'
+		line string
+	}
+	var ops []op
+	i, j := 0, 0
+	for i < m && j < n {
+		if a[i] == b[j] {
+			ops = append(ops, op{' ', a[i]})
+			i++
+			j++
+		} else if dp[i+1][j] >= dp[i][j+1] {
+			ops = append(ops, op{'-', a[i]})
+			i++
+		} else {
+			ops = append(ops, op{'+', b[j]})
+			j++
+		}
+	}
+	for ; i < m; i++ {
+		ops = append(ops, op{'-', a[i]})
+	}
+	for ; j < n; j++ {
+		ops = append(ops, op{'+', b[j]})
+	}
+
+	const ctxLines = 2
+	include := make([]bool, len(ops))
+	for idx, o := range ops {
+		if o.kind != ' ' {
+			start := idx - ctxLines
+			if start < 0 {
+				start = 0
+			}
+			end := idx + ctxLines
+			if end >= len(ops) {
+				end = len(ops) - 1
+			}
+			for k := start; k <= end; k++ {
+				include[k] = true
+			}
+		}
+	}
+
+	var out strings.Builder
+	skipping := false
+	for idx, o := range ops {
+		if !include[idx] {
+			if !skipping && out.Len() > 0 {
+				out.WriteString("...\n")
+				skipping = true
+			}
+			continue
+		}
+		skipping = false
+		fmt.Fprintf(&out, "%c %s\n", o.kind, o.line)
+	}
+	return out.String()
+}
+
+func formatLiveMigrationMarkdown(workspace, versionID, namespace string, res LiveMigrationCheckResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Live Migration Compatibility: `%s/%s`\n\n", namespace, res.PodName)
+	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Version**: `%s`\n", workspace, versionID)
+	fmt.Fprintf(&b, "- **Pod NodeSelector Labels**: %d\n\n", len(res.NodeSelector))
+
+	b.WriteString("## Node Compatibility\n\n")
+	b.WriteString("| Node | Compatible | Missing Labels |\n")
+	b.WriteString("| --- | --- | --- |\n")
+	for _, nr := range res.NodeResults {
+		missingStr := "None"
+		if len(nr.MissingLabels) > 0 {
+			parts := make([]string, 0, len(nr.MissingLabels))
+			for _, ml := range nr.MissingLabels {
+				parts = append(parts, fmt.Sprintf("`%s=%s`", ml.Key, ml.Value))
+			}
+			missingStr = strings.Join(parts, ", ")
+		}
+		status := "Yes"
+		if !nr.Matches {
+			status = "**No**"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", nr.NodeName, status, missingStr)
+	}
+
+	if len(res.NodeToNodeCompatibilities) > 0 {
+		b.WriteString("\n## Node-to-Node KubeVirt Label Gaps\n\n")
+		for _, n2n := range res.NodeToNodeCompatibilities {
+			parts := make([]string, 0, len(n2n.MissingLabels))
+			for _, ml := range n2n.MissingLabels {
+				parts = append(parts, fmt.Sprintf("`%s=%s`", ml.Key, ml.Value))
+			}
+			fmt.Fprintf(&b, "- **`%s` → `%s`**: target missing %d label(s): %s\n",
+				n2n.SourceNode, n2n.TargetNode, len(n2n.MissingLabels), strings.Join(parts, ", "))
+		}
 	}
 
 	return b.String()

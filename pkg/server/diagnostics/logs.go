@@ -639,12 +639,43 @@ func ReadLogTail(version model.Version, opts LogTailOptions) (string, string, er
 		return "", "", fmt.Errorf("specify either (namespace + podName) or (node + logFile)")
 	}
 
+	if isNode {
+		if err := utils.ValidatePathSegment("node", strings.TrimSpace(opts.Node)); err != nil {
+			return "", "", err
+		}
+		if err := utils.ValidatePathSegment("logFile", strings.TrimSpace(opts.LogFile)); err != nil {
+			return "", "", err
+		}
+	} else {
+		if err := utils.ValidatePathSegment("namespace", strings.TrimSpace(opts.Namespace)); err != nil {
+			return "", "", err
+		}
+		if err := utils.ValidatePathSegment("podName", strings.TrimSpace(opts.PodName)); err != nil {
+			return "", "", err
+		}
+		if c := strings.TrimSpace(opts.Container); c != "" {
+			if err := utils.ValidatePathSegment("container", c); err != nil {
+				return "", "", err
+			}
+		}
+	}
+
 	// Runtime cluster pod logs via kubectl logs
 	if version.Type == model.VersionTypeRuntime && isPod && opts.RuntimeExec != nil {
-		args := []string{"logs", opts.PodName, "-n", opts.Namespace, fmt.Sprintf("--tail=%d", tailLines)}
-		if strings.TrimSpace(opts.Container) != "" {
-			args = append(args, "-c", strings.TrimSpace(opts.Container))
+		if err := utils.ValidateK8sName("namespace", strings.TrimSpace(opts.Namespace)); err != nil {
+			return "", "", err
 		}
+		if err := utils.ValidateK8sName("podName", strings.TrimSpace(opts.PodName)); err != nil {
+			return "", "", err
+		}
+		args := []string{"logs", "-n", strings.TrimSpace(opts.Namespace), fmt.Sprintf("--tail=%d", tailLines)}
+		if c := strings.TrimSpace(opts.Container); c != "" {
+			if err := utils.ValidateK8sName("container", c); err != nil {
+				return "", "", err
+			}
+			args = append(args, "-c", c)
+		}
+		args = append(args, "--", strings.TrimSpace(opts.PodName))
 		stdout, stderr, err := utils.ExecKubectl(opts.RuntimeExec, args...)
 		if err != nil {
 			return "", "", fmt.Errorf("kubectl logs failed: %s", formatKubectlErr(err, stderr))
@@ -722,7 +753,20 @@ func ReadLogTail(version model.Version, opts LogTailOptions) (string, string, er
 		return "", "", fmt.Errorf("log file not found in local extracted bundle for %s (%s/%s)", mode, argA, argB)
 	}
 
-	lines, err := readLastNLines(targetPath, tailLines)
+	// Ensure resolved path (following symlinks) stays inside ExtractedDir
+	realRoot, err := filepath.EvalSymlinks(ctx.ExtractedDir)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to resolve bundle root: %w", err)
+	}
+	realTarget, err := filepath.EvalSymlinks(targetPath)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to resolve log path: %w", err)
+	}
+	if !strings.HasPrefix(realTarget, realRoot+string(os.PathSeparator)) {
+		return "", "", fmt.Errorf("refusing to read file outside extracted bundle root")
+	}
+
+	lines, err := readLastNLines(realTarget, tailLines)
 	if err != nil {
 		return "", "", err
 	}

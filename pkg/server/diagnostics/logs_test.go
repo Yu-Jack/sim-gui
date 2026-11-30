@@ -153,4 +153,18 @@ func TestReadLogTail_LocalAndContainer(t *testing.T) {
 	if cPath != "logs/longhorn-system/im-1.log" || strings.TrimSpace(cOut) != "errA\nerrB" {
 		t.Fatalf("unexpected container tail result: path=%q out=%q", cPath, cOut)
 	}
+
+	// Path traversal attempts must be rejected
+	if _, _, err := ReadLogTail(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogTailOptions{
+		Namespace: "../../etc",
+		PodName:   "passwd",
+	}); err == nil {
+		t.Errorf("expected path traversal in namespace to be rejected")
+	}
+	if _, _, err := ReadLogTail(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogTailOptions{
+		Node:    "../other",
+		LogFile: "kubelet.log",
+	}); err == nil {
+		t.Errorf("expected path traversal in node to be rejected")
+	}
 }

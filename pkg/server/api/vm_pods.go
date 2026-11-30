@@ -74,6 +74,14 @@ func (s *Server) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "versionID, namespace and vmName are required", http.StatusBadRequest)
 		return
 	}
+	if err := utils.ValidateK8sName("namespace", req.Namespace); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := utils.ValidateK8sName("vmName", req.VMName); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	ws, err := s.store.GetWorkspace(name)
 	if err != nil {

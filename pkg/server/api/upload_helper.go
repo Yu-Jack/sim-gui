@@ -41,15 +41,17 @@ func processKubeconfigUpload(files []*multipart.FileHeader, versionPath, version
 	}
 	defer file.Close()
 
-	bundleName := filepath.Base(fileHeader.Filename)
-	bundlePath := filepath.Join(versionPath, bundleName)
-	destFile, err := os.Create(bundlePath)
+	data, err := io.ReadAll(io.LimitReader(file, 10<<20)) // 10 MiB max for kubeconfig
 	if err != nil {
 		return nil, err
 	}
-	defer destFile.Close()
+	if err := utils.ValidateUploadedKubeconfig(data); err != nil {
+		return nil, err
+	}
 
-	if _, err := io.Copy(destFile, file); err != nil {
+	bundleName := filepath.Base(fileHeader.Filename)
+	bundlePath := filepath.Join(versionPath, bundleName)
+	if err := os.WriteFile(bundlePath, data, 0o600); err != nil {
 		return nil, err
 	}
 

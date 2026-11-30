@@ -255,8 +255,11 @@ func ListMigrationVMInventory(exec executor.Executor) (*VMInventory, error) {
 // RunVMInspector inspects a single VirtualMachine end-to-end across VM, VMI,
 // virt-launcher pods, migrations, PVC -> PV -> Longhorn Volume chain, NAD networks, and events.
 func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*DiagnosticReport, error) {
-	if namespace == "" || vmName == "" {
-		return nil, fmt.Errorf("namespace and vmName are required")
+	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
+		return nil, err
+	}
+	if err := utils.ValidateK8sName("vmName", vmName); err != nil {
+		return nil, err
 	}
 
 	report := newReport("vm", workspaceName, version)

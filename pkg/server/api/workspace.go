@@ -33,8 +33,8 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.TrimSpace(req.Name) == "" {
-		http.Error(w, "Workspace name cannot be empty", http.StatusBadRequest)
+	if err := utils.ValidateWorkspaceName(req.Name); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -217,9 +217,28 @@ func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersio
 			namespace := parts[0]
 			resourceType := parts[1]
 			resourceName := parts[2]
-			args = []string{"get", resourceType, resourceName, "-n", namespace, "-o", "yaml"}
+			if err := utils.ValidateK8sName("namespace", namespace); err != nil {
+				return nil, err
+			}
+			if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
+				return nil, err
+			}
+			if err := utils.ValidateK8sName("resourceName", resourceName); err != nil {
+				return nil, err
+			}
+			args = []string{"get", "-n", namespace, "-o", "yaml", "--", resourceType, resourceName}
+		} else if len(parts) == 2 {
+			resourceType := parts[0]
+			resourceName := parts[1]
+			if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
+				return nil, err
+			}
+			if err := utils.ValidateK8sName("resourceName", resourceName); err != nil {
+				return nil, err
+			}
+			args = []string{"get", "-o", "yaml", "--", resourceType, resourceName}
 		} else {
-			args = []string{"get", resource, "-o", "yaml"}
+			return nil, fmt.Errorf("invalid resource format %q: expected type/name or namespace/type/name", resource)
 		}
 
 		stdout, stderr, err := utils.ExecKubectl(exec, args...)
@@ -343,6 +362,14 @@ func (s *Server) handleGetResources(w http.ResponseWriter, r *http.Request) {
 
 	if namespace == "" || resourceType == "" {
 		http.Error(w, "namespace and resourceType are required", http.StatusBadRequest)
+		return
+	}
+	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

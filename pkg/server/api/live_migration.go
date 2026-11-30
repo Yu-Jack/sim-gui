@@ -90,6 +90,13 @@ func (s *Server) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) checkLiveMigration(workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
+	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
+		return LiveMigrationCheckResult{Error: err.Error()}
+	}
+	if err := utils.ValidateK8sName("podName", podName); err != nil {
+		return LiveMigrationCheckResult{Error: err.Error()}
+	}
+
 	exec, err := s.GetExecutor(workspaceName, versionID)
 	if err != nil {
 		return LiveMigrationCheckResult{
@@ -98,7 +105,7 @@ func (s *Server) checkLiveMigration(workspaceName, versionID, namespace, podName
 	}
 
 	// Get pod spec
-	podYAML, stderr, err := utils.ExecKubectl(exec, "get", "pod", podName, "-n", namespace, "-o", "yaml")
+	podYAML, stderr, err := utils.ExecKubectl(exec, "get", "-n", namespace, "-o", "yaml", "--", "pod", podName)
 	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get pod: %v", err),

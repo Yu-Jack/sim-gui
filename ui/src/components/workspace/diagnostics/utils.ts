@@ -1,0 +1,64 @@
+import { useState, useEffect, useCallback } from 'react';
+import type { DiagnosticReport } from '../../../api/client';
+
+export function extractApiError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object' && 'response' in err) {
+    const resp = (err as { response?: { data?: unknown } }).response;
+    if (typeof resp?.data === 'string' && resp.data.trim() !== '') {
+      return resp.data;
+    }
+  }
+  return fallback;
+}
+
+export function useAutoDiagnostic<T>(
+  workspaceName: string,
+  selectedVersion: string,
+  fetcher: (workspaceName: string, versionID: string) => Promise<DiagnosticReport<T>>,
+  fallbackError: string
+) {
+  const [report, setReport] = useState<DiagnosticReport<T> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    if (!selectedVersion) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetcher(workspaceName, selectedVersion);
+      setReport(data);
+    } catch (err: unknown) {
+      setError(extractApiError(err, fallbackError));
+      setReport(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceName, selectedVersion, fetcher, fallbackError]);
+
+  useEffect(() => {
+    if (!selectedVersion) return;
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await fetcher(workspaceName, selectedVersion);
+        if (!cancelled) setReport(data);
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(extractApiError(err, fallbackError));
+          setReport(null);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, selectedVersion, fetcher, fallbackError]);
+
+  return { report, loading, error, reload };
+}

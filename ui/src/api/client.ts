@@ -466,6 +466,27 @@ export interface VMMigrationInfo {
   failureReason?: string;
 }
 
+export interface VMImageInfo {
+  namespace?: string;
+  name?: string;
+  displayName?: string;
+  backend?: string;
+  progress?: number;
+  imported: boolean;
+  backingImage?: string;
+  size?: number;
+  virtualSize?: number;
+}
+
+export interface VMVolumeReplicaInfo {
+  name: string;
+  nodeID?: string;
+  desireState?: string;
+  currentState: string;
+  instanceManagerName?: string;
+  failedAt?: string;
+}
+
 export interface VMVolumeChain {
   diskName: string;
   sourceType: string;
@@ -473,6 +494,7 @@ export interface VMVolumeChain {
   pvcPhase?: string;
   storageClass?: string;
   isThirdPartyCSI?: boolean;
+  vmImage?: VMImageInfo;
   capacity?: string;
   pvName?: string;
   longhornVolumeName?: string;
@@ -480,6 +502,16 @@ export interface VMVolumeChain {
   longhornRobustness?: string;
   currentNodeID?: string;
   numberOfReplicas?: number;
+  accessMode?: string;
+  dataEngine?: string;
+  dataLocality?: string;
+  migratable?: boolean;
+  encrypted?: boolean;
+  actualSize?: number;
+  backingImage?: string;
+  frontend?: string;
+  engineImage?: string;
+  replicas?: VMVolumeReplicaInfo[];
 }
 
 export interface VMNetworkInfo {

@@ -11,6 +11,7 @@ import {
   Bell,
   Cpu,
   Server,
+  Share2,
 } from 'lucide-react';
 import {
   getDiagnosticsVMInventory,
@@ -25,6 +26,7 @@ import { useToast } from '../../../contexts/ToastContext';
 import { SearchableDropdown } from '../SearchableDropdown';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
+import { VMTopology } from './VMTopology';
 import { extractApiError } from './utils';
 
 interface VMInspectorProps {
@@ -34,7 +36,7 @@ interface VMInspectorProps {
   onVersionChange: (versionID: string) => void;
 }
 
-type VMDetailTab = 'storage' | 'pods' | 'networks' | 'events';
+type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
 
 export const VMInspector: React.FC<VMInspectorProps> = ({
   workspaceName,
@@ -52,7 +54,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   const [report, setReport] = useState<DiagnosticReport<VMInspectorData> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<VMDetailTab>('storage');
+  const [detailTab, setDetailTab] = useState<VMDetailTab>('topology');
   const [copyingMd, setCopyingMd] = useState(false);
   const { showSuccess, showError } = useToast();
 
@@ -283,6 +285,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
             <div className="px-4 border-b border-gray-200 bg-gray-50 flex overflow-x-auto gap-6">
               {(
                 [
+                  { id: 'topology', label: 'Topology', icon: Share2 },
                   { id: 'storage', label: `Storage Chain (${volumes.length})`, icon: HardDrive },
                   { id: 'pods', label: `Pods (${pods.length}) & Migrations (${migrations.length})`, icon: Box },
                   { id: 'networks', label: `Networks (${networks.length})`, icon: Network },
@@ -308,6 +311,8 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
             </div>
 
             <div className="overflow-x-auto">
+              {detailTab === 'topology' && <VMTopology data={data} />}
+
               {detailTab === 'storage' && (
                 volumes.length === 0 ? (
                   <div className="p-6 text-center text-sm text-gray-500">No volumes defined on this VM.</div>
@@ -318,10 +323,10 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                         <th className="px-4 py-2.5 text-left">Disk</th>
                         <th className="px-4 py-2.5 text-left">Source</th>
                         <th className="px-4 py-2.5 text-left">PVC / Phase</th>
-                        <th className="px-4 py-2.5 text-left">Capacity / SC</th>
+                        <th className="px-4 py-2.5 text-left">SC / VMImage</th>
                         <th className="px-4 py-2.5 text-left">Longhorn Volume</th>
-                        <th className="px-4 py-2.5 text-left">State / Robustness</th>
-                        <th className="px-4 py-2.5 text-left">Node</th>
+                        <th className="px-4 py-2.5 text-left">State / Details</th>
+                        <th className="px-4 py-2.5 text-left">Node / Replicas</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -331,8 +336,9 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           <td className="px-4 py-2.5 text-xs text-gray-600">{v.sourceType}</td>
                           <td className="px-4 py-2.5 text-xs">
                             {v.pvcName ? (
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="font-mono text-gray-900">{v.pvcName}</span>
+                                {v.capacity && <span className="text-gray-500 font-mono">({v.capacity})</span>}
                                 {v.pvcPhase && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
@@ -350,32 +356,71 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">
-                            {v.capacity || '-'}{v.storageClass ? ` (${v.storageClass})` : ''}
+                            <div className="font-mono">{v.storageClass || '-'}</div>
+                            {v.vmImage && (
+                              <div className="text-[11px] text-sky-700 mt-0.5 font-mono">
+                                {v.vmImage.name
+                                  ? `VMImage: ${v.vmImage.namespace}/${v.vmImage.displayName || v.vmImage.name}`
+                                  : v.vmImage.backingImage
+                                  ? `backingImage: ${v.vmImage.backingImage}`
+                                  : ''}
+                              </div>
+                            )}
                             {v.isThirdPartyCSI && (
-                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium">
+                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium">
                                 3rd-party CSI
                               </span>
                             )}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{v.longhornVolumeName || '-'}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            {v.longhornRobustness ? (
-                              <span
-                                className={`px-2 py-0.5 rounded font-medium ${
-                                  v.longhornRobustness.toLowerCase() === 'healthy'
-                                    ? 'bg-green-100 text-green-800'
-                                    : v.longhornRobustness.toLowerCase() === 'faulted'
-                                    ? 'bg-red-100 text-red-800'
-                                    : 'bg-yellow-100 text-yellow-800'
-                                }`}
-                              >
-                                {v.longhornState} / {v.longhornRobustness}
-                              </span>
-                            ) : (
-                              v.longhornState || '-'
+                          <td className="px-4 py-2.5 text-xs space-y-1">
+                            <div>
+                              {v.longhornRobustness ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded font-medium ${
+                                    v.longhornRobustness.toLowerCase() === 'healthy'
+                                      ? 'bg-green-100 text-green-800'
+                                      : v.longhornRobustness.toLowerCase() === 'faulted'
+                                      ? 'bg-red-100 text-red-800'
+                                      : 'bg-yellow-100 text-yellow-800'
+                                  }`}
+                                >
+                                  {v.longhornState} / {v.longhornRobustness}
+                                </span>
+                              ) : (
+                                v.longhornState || '-'
+                              )}
+                            </div>
+                            {(v.accessMode || v.dataEngine || v.dataLocality || v.migratable !== undefined) && (
+                              <div className="flex flex-wrap gap-1 text-[10px] font-mono text-gray-600">
+                                {v.accessMode && <span className="px-1 bg-gray-100 rounded uppercase">{v.accessMode}</span>}
+                                {v.dataEngine && <span className="px-1 bg-gray-100 rounded">{v.dataEngine}</span>}
+                                {v.dataLocality && <span className="px-1 bg-gray-100 rounded">{v.dataLocality}</span>}
+                                {v.migratable !== undefined && (
+                                  <span className="px-1 bg-gray-100 rounded">mig:{String(v.migratable)}</span>
+                                )}
+                              </div>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{v.currentNodeID || '-'}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
+                            <div>{v.currentNodeID || '-'}</div>
+                            {v.replicas && v.replicas.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {v.replicas.map((r) => (
+                                  <span
+                                    key={r.name}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                      r.currentState.toLowerCase() === 'running' && !r.failedAt
+                                        ? 'bg-emerald-50 text-emerald-800'
+                                        : 'bg-red-50 text-red-800'
+                                    }`}
+                                  >
+                                    {r.nodeID || '?'} ({r.currentState})
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

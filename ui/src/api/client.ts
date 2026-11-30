@@ -342,3 +342,155 @@ export const getDiagnosticsOverviewMarkdown = async (workspaceName: string, vers
 export const getDiagnosticsOverviewApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') => {
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview?format=${format}`;
 };
+
+export interface VMCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface VMSummaryInfo {
+  name: string;
+  namespace: string;
+  runStrategy?: string;
+  running?: boolean;
+  printableStatus: string;
+  ready: boolean;
+  cpuCores?: number;
+  memory?: string;
+  nodeSelector?: Record<string, string>;
+  conditions: VMCondition[];
+}
+
+export interface VMIInterfaceInfo {
+  name: string;
+  interfaceName?: string;
+  ipAddress?: string;
+  mac?: string;
+}
+
+export interface VMIMigrationStateInfo {
+  sourceNode?: string;
+  targetNode?: string;
+  completed: boolean;
+  failed: boolean;
+  endTimestamp?: string;
+}
+
+export interface VMISummaryInfo {
+  exists: boolean;
+  phase?: string;
+  nodeName?: string;
+  guestOS?: string;
+  interfaces: VMIInterfaceInfo[];
+  migrationState?: VMIMigrationStateInfo;
+  conditions: VMCondition[];
+}
+
+export interface VMPodInfo {
+  name: string;
+  phase: string;
+  readyCount: string;
+  reason?: string;
+  restarts: number;
+  nodeName?: string;
+  podIP?: string;
+  creationTimestamp?: string;
+}
+
+export interface VMMigrationInfo {
+  name: string;
+  phase: string;
+  creationTimestamp?: string;
+  sourceNode?: string;
+  targetNode?: string;
+  sourcePod?: string;
+  targetPod?: string;
+  completed: boolean;
+  failed: boolean;
+  failureReason?: string;
+}
+
+export interface VMVolumeChain {
+  diskName: string;
+  sourceType: string;
+  pvcName?: string;
+  pvcPhase?: string;
+  storageClass?: string;
+  capacity?: string;
+  pvName?: string;
+  longhornVolumeName?: string;
+  longhornState?: string;
+  longhornRobustness?: string;
+  currentNodeID?: string;
+  numberOfReplicas?: number;
+}
+
+export interface VMNetworkInfo {
+  name: string;
+  type: string;
+  multusNetworkName?: string;
+  nadExists?: boolean;
+  bridge?: string;
+  vlanID?: number;
+  mac?: string;
+  ipAddress?: string;
+}
+
+export interface VMEventInfo {
+  type: string;
+  reason: string;
+  involvedKind: string;
+  involvedName: string;
+  message: string;
+  count: number;
+  lastTimestamp: string;
+}
+
+export interface VMInspectorData {
+  vm: VMSummaryInfo;
+  vmi: VMISummaryInfo;
+  pods: VMPodInfo[];
+  migrations: VMMigrationInfo[];
+  volumes: VMVolumeChain[];
+  networks: VMNetworkInfo[];
+  events: VMEventInfo[];
+}
+
+export const getDiagnosticsVM = async (
+  workspaceName: string,
+  versionID: string,
+  namespace: string,
+  vmName: string
+) => {
+  const response = await client.get<DiagnosticReport<VMInspectorData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm`,
+    { params: { namespace, vmName } }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsVMMarkdown = async (
+  workspaceName: string,
+  versionID: string,
+  namespace: string,
+  vmName: string
+) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm`,
+    { params: { namespace, vmName, format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsVMApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  namespace: string,
+  vmName: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  const params = new URLSearchParams({ namespace, vmName, format });
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm?${params.toString()}`;
+};

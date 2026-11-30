@@ -210,17 +210,49 @@ func (vmData *VMInspectorData) WriteMarkdown(b *strings.Builder) {
 	}
 
 	if len(vmData.Volumes) > 0 {
-		b.WriteString("\n### Storage Chain (Disk → PVC → Longhorn)\n\n")
-		b.WriteString("| Disk | Source | PVC | PVC Phase | Longhorn Volume | State / Robustness | Node |\n")
-		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("\n### Storage Chain (Disk → PVC → SC / VMImage → Longhorn)\n\n")
+		b.WriteString("| Disk | Source | PVC (Phase) | SC / VMImage | Longhorn Volume | State / Robustness | Details | Node |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, v := range vmData.Volumes {
 			lhState := "-"
 			if v.LonghornState != "" || v.LonghornRobustness != "" {
 				lhState = fmt.Sprintf("%s / %s", v.LonghornState, v.LonghornRobustness)
 			}
-			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | `%s` | %s | `%s` |\n",
-				v.DiskName, v.SourceType, defaultString(v.PVCName, "-"), defaultString(v.PVCPhase, "-"),
-				defaultString(v.LonghornVolumeName, "-"), lhState, defaultString(v.CurrentNodeID, "-"))
+			pvcCell := defaultString(v.PVCName, "-")
+			if v.PVCPhase != "" {
+				pvcCell = fmt.Sprintf("`%s` (%s)", v.PVCName, v.PVCPhase)
+			}
+			scCell := defaultString(v.StorageClass, "-")
+			if v.VMImage != nil {
+				if v.VMImage.Name != "" {
+					scCell += fmt.Sprintf(" → VMImage `%s/%s`", v.VMImage.Namespace, v.VMImage.DisplayName)
+				} else if v.VMImage.BackingImage != "" {
+					scCell += fmt.Sprintf(" (backingImage: `%s`)", v.VMImage.BackingImage)
+				}
+			}
+			var details []string
+			if v.AccessMode != "" {
+				details = append(details, strings.ToUpper(v.AccessMode))
+			}
+			if v.DataEngine != "" {
+				details = append(details, "engine="+v.DataEngine)
+			}
+			if v.DataLocality != "" {
+				details = append(details, "locality="+v.DataLocality)
+			}
+			if v.Migratable != nil {
+				details = append(details, fmt.Sprintf("migratable=%v", *v.Migratable))
+			}
+			if len(v.Replicas) > 0 {
+				details = append(details, fmt.Sprintf("replicas=%d", len(v.Replicas)))
+			}
+			detailStr := "-"
+			if len(details) > 0 {
+				detailStr = strings.Join(details, ", ")
+			}
+			fmt.Fprintf(b, "| `%s` | %s | %s | %s | `%s` | %s | %s | `%s` |\n",
+				v.DiskName, v.SourceType, pvcCell, scCell,
+				defaultString(v.LonghornVolumeName, "-"), lhState, detailStr, defaultString(v.CurrentNodeID, "-"))
 		}
 	}
 

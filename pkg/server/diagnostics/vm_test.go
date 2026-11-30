@@ -95,8 +95,30 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				stdout: `{
 					"items": [{
 						"metadata": {"name": "web-01-disk-0"},
-						"spec": {"storageClassName": "harvester-longhorn", "volumeName": "pvc-12345"},
+						"spec": {"storageClassName": "longhorn-image-ubuntu", "volumeName": "pvc-12345"},
 						"status": {"phase": "Bound", "capacity": {"storage": "40Gi"}}
+					}]
+				}`,
+			},
+			"kubectl get storageclass -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "longhorn-image-ubuntu"},
+						"parameters": {"backingImage": "vmi-ubuntu-24"}
+					}]
+				}`,
+			},
+			"kubectl get virtualmachineimages.harvesterhci.io -A -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "image-ubuntu", "namespace": "harvester-public"},
+						"spec": {"displayName": "ubuntu-24.04.qcow2", "backend": "backingimage"},
+						"status": {
+							"storageClassName": "longhorn-image-ubuntu",
+							"progress": 100,
+							"size": 536870912,
+							"conditions": [{"type": "Imported", "status": "True"}]
+						}
 					}]
 				}`,
 			},
@@ -104,13 +126,30 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				stdout: `{
 					"items": [{
 						"metadata": {"name": "pvc-12345"},
-						"spec": {"numberOfReplicas": 3},
+						"spec": {
+							"numberOfReplicas": 3,
+							"accessMode": "rwx",
+							"dataEngine": "v1",
+							"dataLocality": "best-effort",
+							"migratable": true,
+							"backingImage": "vmi-ubuntu-24"
+						},
 						"status": {
 							"state": "attached",
 							"robustness": "degraded",
 							"currentNodeID": "node-1",
+							"actualSize": 1073741824,
 							"kubernetesStatus": {"namespace": "default", "pvcName": "web-01-disk-0"}
 						}
+					}]
+				}`,
+			},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "pvc-12345-r-1"},
+						"spec": {"volumeName": "pvc-12345", "nodeID": "node-1", "desireState": "running"},
+						"status": {"currentState": "running", "instanceManagerName": "instance-manager-1"}
 					}]
 				}`,
 			},
@@ -165,6 +204,12 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 	}
 	if len(vmData.Volumes) != 2 || vmData.Volumes[0].LonghornVolumeName != "pvc-12345" || vmData.Volumes[0].LonghornRobustness != "degraded" {
 		t.Errorf("unexpected volume chain: %+v", vmData.Volumes)
+	}
+	if vmData.Volumes[0].VMImage == nil || vmData.Volumes[0].VMImage.DisplayName != "ubuntu-24.04.qcow2" || !vmData.Volumes[0].VMImage.Imported {
+		t.Errorf("expected linked VMImage ubuntu-24.04.qcow2, got %+v", vmData.Volumes[0].VMImage)
+	}
+	if vmData.Volumes[0].AccessMode != "rwx" || vmData.Volumes[0].DataEngine != "v1" || len(vmData.Volumes[0].Replicas) != 1 {
+		t.Errorf("expected enriched Longhorn volume details and replicas, got %+v", vmData.Volumes[0])
 	}
 	if len(vmData.Networks) != 1 || vmData.Networks[0].Bridge != "mgmt-br" || vmData.Networks[0].VlanID == nil || *vmData.Networks[0].VlanID != 100 {
 		t.Errorf("unexpected networks: %+v", vmData.Networks)

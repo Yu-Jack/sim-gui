@@ -84,20 +84,52 @@ type VMMigrationInfo struct {
 	FailureReason     string `json:"failureReason,omitempty"`
 }
 
+type VMImageInfo struct {
+	Namespace    string `json:"namespace,omitempty"`
+	Name         string `json:"name,omitempty"`
+	DisplayName  string `json:"displayName,omitempty"`
+	Backend      string `json:"backend,omitempty"`
+	Progress     int    `json:"progress,omitempty"`
+	Imported     bool   `json:"imported"`
+	BackingImage string `json:"backingImage,omitempty"`
+	Size         int64  `json:"size,omitempty"`
+	VirtualSize  int64  `json:"virtualSize,omitempty"`
+}
+
+type VMVolumeReplicaInfo struct {
+	Name                string `json:"name"`
+	NodeID              string `json:"nodeID,omitempty"`
+	DesireState         string `json:"desireState,omitempty"`
+	CurrentState        string `json:"currentState"`
+	InstanceManagerName string `json:"instanceManagerName,omitempty"`
+	FailedAt            string `json:"failedAt,omitempty"`
+}
+
 type VMVolumeChain struct {
-	DiskName           string `json:"diskName"`
-	SourceType         string `json:"sourceType"` // pvc | dataVolume | containerDisk | cloudInit | other
-	PVCName            string `json:"pvcName,omitempty"`
-	PVCPhase           string `json:"pvcPhase,omitempty"`
-	StorageClass       string `json:"storageClass,omitempty"`
-	IsThirdPartyCSI    bool   `json:"isThirdPartyCSI,omitempty"`
-	Capacity           string `json:"capacity,omitempty"`
-	PVName             string `json:"pvName,omitempty"`
-	LonghornVolumeName string `json:"longhornVolumeName,omitempty"`
-	LonghornState      string `json:"longhornState,omitempty"`
-	LonghornRobustness string `json:"longhornRobustness,omitempty"`
-	CurrentNodeID      string `json:"currentNodeID,omitempty"`
-	NumberOfReplicas   int    `json:"numberOfReplicas,omitempty"`
+	DiskName           string                `json:"diskName"`
+	SourceType         string                `json:"sourceType"` // pvc | dataVolume | containerDisk | cloudInit | other
+	PVCName            string                `json:"pvcName,omitempty"`
+	PVCPhase           string                `json:"pvcPhase,omitempty"`
+	StorageClass       string                `json:"storageClass,omitempty"`
+	IsThirdPartyCSI    bool                  `json:"isThirdPartyCSI,omitempty"`
+	VMImage            *VMImageInfo          `json:"vmImage,omitempty"`
+	Capacity           string                `json:"capacity,omitempty"`
+	PVName             string                `json:"pvName,omitempty"`
+	LonghornVolumeName string                `json:"longhornVolumeName,omitempty"`
+	LonghornState      string                `json:"longhornState,omitempty"`
+	LonghornRobustness string                `json:"longhornRobustness,omitempty"`
+	CurrentNodeID      string                `json:"currentNodeID,omitempty"`
+	NumberOfReplicas   int                   `json:"numberOfReplicas,omitempty"`
+	AccessMode         string                `json:"accessMode,omitempty"`
+	DataEngine         string                `json:"dataEngine,omitempty"`
+	DataLocality       string                `json:"dataLocality,omitempty"`
+	Migratable         *bool                 `json:"migratable,omitempty"`
+	Encrypted          bool                  `json:"encrypted,omitempty"`
+	ActualSize         int64                 `json:"actualSize,omitempty"`
+	BackingImage       string                `json:"backingImage,omitempty"`
+	Frontend           string                `json:"frontend,omitempty"`
+	EngineImage        string                `json:"engineImage,omitempty"`
+	Replicas           []VMVolumeReplicaInfo `json:"replicas,omitempty"`
 }
 
 type VMNetworkInfo struct {
@@ -277,7 +309,10 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		podsKVRes     kubectlResult
 		migrationsRes kubectlResult
 		pvcsRes       kubectlResult
+		scsRes        kubectlResult
+		vmImagesRes   kubectlResult
 		lhVolsRes     kubectlResult
+		lhReplicasRes kubectlResult
 		nadsRes       kubectlResult
 		eventsRes     kubectlResult
 	)
@@ -290,7 +325,10 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	batch.Run(&podsKVRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("vm.kubevirt.io/name=%s", vmName), "-o", "json")
 	batch.Run(&migrationsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-n", namespace, "-o", "json")
 	batch.Run(&pvcsRes, "get", "pvc", "-n", namespace, "-o", "json")
+	batch.Run(&scsRes, "get", "storageclass", "-o", "json")
+	batch.Run(&vmImagesRes, "get", "virtualmachineimages.harvesterhci.io", "-A", "-o", "json")
 	batch.Run(&lhVolsRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
+	batch.Run(&lhReplicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	batch.Run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
 	batch.Run(&eventsRes, "get", "events", "-n", namespace, "-o", "json")
 	batch.Wait()
@@ -346,9 +384,9 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		report.Warnings = append(report.Warnings, fmt.Sprintf("migrations: %v", err))
 	}
 
-	// 5. Link Storage Chain: VM volumes -> PVC -> PV -> Longhorn Volume
+	// 5. Link Storage Chain: VM volumes -> PVC -> SC/VMImage -> PV -> Longhorn Volume -> Replicas
 	pvcNames := map[string]struct{}{}
-	linkVMStorage(volSpecs, namespace, pvcsRes.stdout, lhVolsRes.stdout, data, report, pvcNames)
+	linkVMStorage(volSpecs, namespace, pvcsRes.stdout, scsRes.stdout, vmImagesRes.stdout, lhVolsRes.stdout, lhReplicasRes.stdout, data, report, pvcNames)
 
 	// 6. Link Networks: VM networks -> NAD + VMI interfaces
 	linkVMNetworks(netSpecs, namespace, nadsRes.stdout, data, report)
@@ -767,7 +805,10 @@ func linkVMStorage(
 	volSpecs []rawVMVolumeSpec,
 	namespace string,
 	pvcsRaw string,
+	scsRaw string,
+	vmImagesRaw string,
 	lhVolsRaw string,
+	lhReplicasRaw string,
 	data *VMInspectorData,
 	report *DiagnosticReport,
 	pvcNames map[string]struct{},
@@ -809,12 +850,135 @@ func linkVMStorage(
 		}
 	}
 
+	// StorageClass -> backingImage parameter map
+	scBackingImage := map[string]string{}
+	if strings.TrimSpace(scsRaw) != "" {
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name string `json:"name"`
+				} `json:"metadata"`
+				Parameters map[string]string `json:"parameters"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(scsRaw), &list); err == nil {
+			for _, item := range list.Items {
+				if bi := item.Parameters["backingImage"]; bi != "" {
+					scBackingImage[item.Metadata.Name] = bi
+				}
+			}
+		}
+	}
+
+	// VirtualMachineImage indexed by status.storageClassName (and fallback "longhorn-<name>")
+	vmImageBySC := map[string]VMImageInfo{}
+	if strings.TrimSpace(vmImagesRaw) != "" {
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name      string `json:"name"`
+					Namespace string `json:"namespace"`
+				} `json:"metadata"`
+				Spec struct {
+					DisplayName string `json:"displayName"`
+					Backend     string `json:"backend"`
+				} `json:"spec"`
+				Status struct {
+					StorageClassName string          `json:"storageClassName"`
+					Progress         int             `json:"progress"`
+					Size             int64           `json:"size"`
+					VirtualSize      int64           `json:"virtualSize"`
+					Conditions       []KubeCondition `json:"conditions"`
+				} `json:"status"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(vmImagesRaw), &list); err == nil {
+			for _, item := range list.Items {
+				imported := false
+				for _, c := range item.Status.Conditions {
+					if c.Type == "Imported" && strings.EqualFold(c.Status, "True") {
+						imported = true
+					}
+				}
+				info := VMImageInfo{
+					Namespace:   item.Metadata.Namespace,
+					Name:        item.Metadata.Name,
+					DisplayName: defaultString(item.Spec.DisplayName, item.Metadata.Name),
+					Backend:     item.Spec.Backend,
+					Progress:    item.Status.Progress,
+					Imported:    imported,
+					Size:        item.Status.Size,
+					VirtualSize: item.Status.VirtualSize,
+				}
+				if item.Status.StorageClassName != "" {
+					info.BackingImage = scBackingImage[item.Status.StorageClassName]
+					vmImageBySC[item.Status.StorageClassName] = info
+				} else {
+					fallbackSC := "longhorn-" + item.Metadata.Name
+					info.BackingImage = scBackingImage[fallbackSC]
+					vmImageBySC[fallbackSC] = info
+				}
+			}
+		}
+	}
+
+	// Longhorn Replicas grouped by volumeName
+	replicasByVol := map[string][]VMVolumeReplicaInfo{}
+	if strings.TrimSpace(lhReplicasRaw) != "" {
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name string `json:"name"`
+				} `json:"metadata"`
+				Spec struct {
+					VolumeName  string `json:"volumeName"`
+					NodeID      string `json:"nodeID"`
+					DesireState string `json:"desireState"`
+					FailedAt    string `json:"failedAt"`
+				} `json:"spec"`
+				Status struct {
+					CurrentState        string `json:"currentState"`
+					InstanceManagerName string `json:"instanceManagerName"`
+				} `json:"status"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(lhReplicasRaw), &list); err == nil {
+			for _, item := range list.Items {
+				if item.Spec.VolumeName == "" {
+					continue
+				}
+				replicasByVol[item.Spec.VolumeName] = append(replicasByVol[item.Spec.VolumeName], VMVolumeReplicaInfo{
+					Name:                item.Metadata.Name,
+					NodeID:              item.Spec.NodeID,
+					DesireState:         item.Spec.DesireState,
+					CurrentState:        item.Status.CurrentState,
+					InstanceManagerName: item.Status.InstanceManagerName,
+					FailedAt:            item.Spec.FailedAt,
+				})
+			}
+			for volName := range replicasByVol {
+				sort.Slice(replicasByVol[volName], func(i, j int) bool {
+					return replicasByVol[volName][i].NodeID < replicasByVol[volName][j].NodeID
+				})
+			}
+		}
+	}
+
 	type lhItem struct {
 		Name             string
 		State            string
 		Robustness       string
 		CurrentNodeID    string
 		NumberOfReplicas int
+		AccessMode       string
+		DataEngine       string
+		DataLocality     string
+		Migratable       *bool
+		Encrypted        bool
+		ActualSize       int64
+		BackingImage     string
+		Frontend         string
+		EngineImage      string
 	}
 	lhByName := map[string]lhItem{}
 	lhByPVC := map[string]lhItem{}
@@ -825,12 +989,22 @@ func linkVMStorage(
 					Name string `json:"name"`
 				} `json:"metadata"`
 				Spec struct {
-					NumberOfReplicas int `json:"numberOfReplicas"`
+					NumberOfReplicas int    `json:"numberOfReplicas"`
+					AccessMode       string `json:"accessMode"`
+					DataEngine       string `json:"dataEngine"`
+					DataLocality     string `json:"dataLocality"`
+					Migratable       *bool  `json:"migratable"`
+					Encrypted        bool   `json:"encrypted"`
+					BackingImage     string `json:"backingImage"`
+					Frontend         string `json:"frontend"`
+					Image            string `json:"image"`
 				} `json:"spec"`
 				Status struct {
 					State            string `json:"state"`
 					Robustness       string `json:"robustness"`
 					CurrentNodeID    string `json:"currentNodeID"`
+					ActualSize       int64  `json:"actualSize"`
+					CurrentImage     string `json:"currentImage"`
 					KubernetesStatus struct {
 						Namespace string `json:"namespace"`
 						PVCName   string `json:"pvcName"`
@@ -840,12 +1014,25 @@ func linkVMStorage(
 		}
 		if err := json.Unmarshal([]byte(lhVolsRaw), &list); err == nil {
 			for _, item := range list.Items {
+				engImg := item.Status.CurrentImage
+				if engImg == "" {
+					engImg = item.Spec.Image
+				}
 				lh := lhItem{
 					Name:             item.Metadata.Name,
 					State:            item.Status.State,
 					Robustness:       item.Status.Robustness,
 					CurrentNodeID:    item.Status.CurrentNodeID,
 					NumberOfReplicas: item.Spec.NumberOfReplicas,
+					AccessMode:       item.Spec.AccessMode,
+					DataEngine:       item.Spec.DataEngine,
+					DataLocality:     item.Spec.DataLocality,
+					Migratable:       item.Spec.Migratable,
+					Encrypted:        item.Spec.Encrypted,
+					ActualSize:       item.Status.ActualSize,
+					BackingImage:     item.Spec.BackingImage,
+					Frontend:         item.Spec.Frontend,
+					EngineImage:      engImg,
 				}
 				lhByName[lh.Name] = lh
 				if item.Status.KubernetesStatus.Namespace == namespace && item.Status.KubernetesStatus.PVCName != "" {
@@ -889,6 +1076,16 @@ func linkVMStorage(
 				})
 			}
 
+			if chain.StorageClass != "" {
+				if img, ok := vmImageBySC[chain.StorageClass]; ok {
+					imgCopy := img
+					chain.VMImage = &imgCopy
+				} else if bi := scBackingImage[chain.StorageClass]; bi != "" {
+					// VirtualMachineImage CR may live in an uncollected namespace; still surface its backingImage
+					chain.VMImage = &VMImageInfo{BackingImage: bi}
+				}
+			}
+
 			if chain.PVCPhase != "" && chain.PVCPhase != "Bound" && chain.PVCPhase != "Missing" {
 				report.Findings = append(report.Findings, Finding{
 					Severity:   SeverityCritical,
@@ -917,6 +1114,21 @@ func linkVMStorage(
 				chain.LonghornRobustness = lh.Robustness
 				chain.CurrentNodeID = lh.CurrentNodeID
 				chain.NumberOfReplicas = lh.NumberOfReplicas
+				chain.AccessMode = lh.AccessMode
+				chain.DataEngine = lh.DataEngine
+				chain.DataLocality = lh.DataLocality
+				chain.Migratable = lh.Migratable
+				chain.Encrypted = lh.Encrypted
+				chain.ActualSize = lh.ActualSize
+				chain.BackingImage = lh.BackingImage
+				chain.Frontend = lh.Frontend
+				chain.EngineImage = lh.EngineImage
+				if reps := replicasByVol[lh.Name]; len(reps) > 0 {
+					chain.Replicas = reps
+				}
+				if chain.VMImage == nil && lh.BackingImage != "" {
+					chain.VMImage = &VMImageInfo{BackingImage: lh.BackingImage}
+				}
 
 				rob := strings.ToLower(lh.Robustness)
 				if rob == "faulted" {

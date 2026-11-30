@@ -1,6 +1,15 @@
 package diagnostics
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// MarkdownData is implemented by each diagnostic module's Data payload
+// so FormatMarkdown can render any module without a central type-switch.
+type MarkdownData interface {
+	WriteMarkdown(b *strings.Builder)
+}
 
 type Severity string
 

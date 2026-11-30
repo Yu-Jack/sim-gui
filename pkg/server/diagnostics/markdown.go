@@ -52,26 +52,8 @@ func FormatMarkdown(report *DiagnosticReport) string {
 		}
 	}
 
-	if ov, ok := report.Data.(*OverviewData); ok && ov != nil {
-		writeOverviewMarkdown(&b, ov)
-	}
-	if vmData, ok := report.Data.(*VMInspectorData); ok && vmData != nil {
-		writeVMInspectorMarkdown(&b, vmData)
-	}
-	if stData, ok := report.Data.(*StorageDiagnosticsData); ok && stData != nil {
-		writeStorageMarkdown(&b, stData)
-	}
-	if upData, ok := report.Data.(*UpgradeDiagnosticsData); ok && upData != nil {
-		writeUpgradeMarkdown(&b, upData)
-	}
-	if netData, ok := report.Data.(*NetworkDiagnosticsData); ok && netData != nil {
-		writeNetworkMarkdown(&b, netData)
-	}
-	if drainData, ok := report.Data.(*DrainDiagnosticsData); ok && drainData != nil {
-		writeDrainMarkdown(&b, drainData)
-	}
-	if logsData, ok := report.Data.(*LogScannerData); ok && logsData != nil {
-		writeLogsMarkdown(&b, logsData)
+	if md, ok := report.Data.(MarkdownData); ok && md != nil {
+		md.WriteMarkdown(&b)
 	}
 
 	b.WriteString("\n## Findings\n\n")
@@ -101,7 +83,7 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	return b.String()
 }
 
-func writeOverviewMarkdown(b *strings.Builder, ov *OverviewData) {
+func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Cluster Summary\n\n")
 	if ov.HarvesterVersion != "" {
 		fmt.Fprintf(b, "- **Harvester Version**: `%s`\n", ov.HarvesterVersion)
@@ -202,7 +184,7 @@ func writeOverviewMarkdown(b *strings.Builder, ov *OverviewData) {
 	}
 }
 
-func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
+func (vmData *VMInspectorData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## VM Summary\n\n")
 	fmt.Fprintf(b, "- **VM**: `%s/%s` | **Status**: `%s` | **Ready**: `%v`\n",
 		vmData.VM.Namespace, vmData.VM.Name, vmData.VM.PrintableStatus, vmData.VM.Ready)
@@ -296,7 +278,7 @@ func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
 	}
 }
 
-func writeStorageMarkdown(b *strings.Builder, st *StorageDiagnosticsData) {
+func (st *StorageDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Storage / Longhorn Summary\n\n")
 	fmt.Fprintf(b, "- **Longhorn Nodes**: %d/%d ready\n", st.Summary.LonghornNodesReady, st.Summary.LonghornNodesTotal)
 	fmt.Fprintf(b, "- **Disks**: %d total (%d unhealthy/high-usage)\n", st.Summary.DisksTotal, st.Summary.DisksUnhealthy)
@@ -355,7 +337,7 @@ func writeStorageMarkdown(b *strings.Builder, st *StorageDiagnosticsData) {
 	}
 }
 
-func writeUpgradeMarkdown(b *strings.Builder, up *UpgradeDiagnosticsData) {
+func (up *UpgradeDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Upgrade Summary\n\n")
 	fmt.Fprintf(b, "- **Upgrades**: %d total (%d failed, %d active)\n", up.Summary.UpgradesTotal, up.Summary.UpgradesFailed, up.Summary.UpgradesActive)
 	fmt.Fprintf(b, "- **SUC Plans**: %d | **Upgrade Jobs**: %d (%d failed)\n", up.Summary.PlansTotal, up.Summary.JobsTotal, up.Summary.JobsFailed)
@@ -414,7 +396,7 @@ func writeUpgradeMarkdown(b *strings.Builder, up *UpgradeDiagnosticsData) {
 	}
 }
 
-func writeNetworkMarkdown(b *strings.Builder, net *NetworkDiagnosticsData) {
+func (net *NetworkDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Network / VLAN Summary\n\n")
 	fmt.Fprintf(b, "- **Nodes**: %d | **ClusterNetworks**: %d | **VlanConfigs**: %d\n",
 		net.Summary.NodesTotal, net.Summary.ClusterNetworksTotal, net.Summary.VlanConfigsTotal)
@@ -446,7 +428,7 @@ func writeNetworkMarkdown(b *strings.Builder, net *NetworkDiagnosticsData) {
 	}
 }
 
-func writeDrainMarkdown(b *strings.Builder, d *DrainDiagnosticsData) {
+func (d *DrainDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Node Drain / Maintenance Blocker Summary\n\n")
 	fmt.Fprintf(b, "- **Cordoned/Draining Nodes**: %d | **Last-Replica Blockers**: %d | **Blocking PDBs**: %d | **Stuck Migrations**: %d | **Un-evicted Pods**: %d\n",
 		d.Summary.NodesDrainingOrCordoned, d.Summary.LastReplicaBlockers, d.Summary.BlockingPDBs, d.Summary.StuckMigrations, d.Summary.UnevictedPods)
@@ -479,7 +461,7 @@ func writeDrainMarkdown(b *strings.Builder, d *DrainDiagnosticsData) {
 	}
 }
 
-func writeLogsMarkdown(b *strings.Builder, l *LogScannerData) {
+func (l *LogScannerData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Raw Bundle Log Scan\n\n")
 	fmt.Fprintf(b, "- **Scope**: `%s` | **Query**: `%s` | **Files Scanned**: %d | **Matches**: %d in %d files\n",
 		l.Scope, defaultString(l.Query, "<default error signatures>"), l.Summary.FilesScanned, l.Summary.TotalMatches, l.Summary.FilesMatched)

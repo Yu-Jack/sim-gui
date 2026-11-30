@@ -12,12 +12,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
-type UpgradeCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-}
+type UpgradeCondition = KubeCondition
 
 type UpgradeNodeStatus struct {
 	NodeName string `json:"nodeName"`

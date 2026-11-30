@@ -13,12 +13,7 @@ import (
 
 const maxVMEvents = 30
 
-type VMCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-}
+type VMCondition = KubeCondition
 
 type VMSummaryInfo struct {
 	Name             string            `json:"name"`

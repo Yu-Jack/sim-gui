@@ -147,14 +147,30 @@ func isCriticalPodReason(reason string) bool {
 	}
 }
 
+// Shared Kubernetes JSON shapes reused across diagnostic modules.
+type KubeCondition struct {
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type KubeObjectMeta struct {
+	Name              string            `json:"name"`
+	Namespace         string            `json:"namespace,omitempty"`
+	CreationTimestamp string            `json:"creationTimestamp,omitempty"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Annotations       map[string]string `json:"annotations,omitempty"`
+}
+
+type KubeList[T any] struct {
+	Items []T `json:"items"`
+}
+
 func parseMetadataNames(raw string) []string {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-		} `json:"items"`
-	}
+	var list KubeList[struct {
+		Metadata KubeObjectMeta `json:"metadata"`
+	}]
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
 		return nil
 	}

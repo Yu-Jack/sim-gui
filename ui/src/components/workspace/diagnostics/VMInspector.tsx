@@ -195,6 +195,11 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   };
 
   const data = report?.data;
+  const volumes = data?.volumes ?? [];
+  const pods = data?.pods ?? [];
+  const migrations = data?.migrations ?? [];
+  const networks = data?.networks ?? [];
+  const events = data?.events ?? [];
   const filteredFindings = (report?.findings || []).filter(
     (f) => severityFilter === 'all' || f.severity === severityFilter
   );
@@ -411,10 +416,10 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
             <div className="px-4 border-b border-gray-200 bg-gray-50 flex overflow-x-auto gap-6">
               {(
                 [
-                  { id: 'storage', label: `Storage Chain (${data.volumes.length})`, icon: HardDrive },
-                  { id: 'pods', label: `Pods (${data.pods.length}) & Migrations (${data.migrations.length})`, icon: Box },
-                  { id: 'networks', label: `Networks (${data.networks.length})`, icon: Network },
-                  { id: 'events', label: `Events (${data.events.length})`, icon: Bell },
+                  { id: 'storage', label: `Storage Chain (${volumes.length})`, icon: HardDrive },
+                  { id: 'pods', label: `Pods (${pods.length}) & Migrations (${migrations.length})`, icon: Box },
+                  { id: 'networks', label: `Networks (${networks.length})`, icon: Network },
+                  { id: 'events', label: `Events (${events.length})`, icon: Bell },
                 ] as { id: VMDetailTab; label: string; icon: React.ElementType }[]
               ).map((t) => {
                 const Icon = t.icon;
@@ -437,7 +442,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
             <div className="overflow-x-auto">
               {detailTab === 'storage' && (
-                data.volumes.length === 0 ? (
+                volumes.length === 0 ? (
                   <div className="p-6 text-center text-sm text-gray-500">No volumes defined on this VM.</div>
                 ) : (
                   <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -453,7 +458,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {data.volumes.map((v) => (
+                      {volumes.map((v) => (
                         <tr key={v.diskName}>
                           <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{v.diskName}</td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">{v.sourceType}</td>
@@ -510,7 +515,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                 <div className="divide-y divide-gray-200">
                   <div>
                     <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-700">virt-launcher Pods</div>
-                    {data.pods.length === 0 ? (
+                    {pods.length === 0 ? (
                       <div className="p-4 text-sm text-gray-500">No pods found for this VM.</div>
                     ) : (
                       <table className="min-w-full divide-y divide-gray-100 text-sm">
@@ -525,7 +530,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
-                          {data.pods.map((p) => (
+                          {pods.map((p) => (
                             <tr key={p.name}>
                               <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{p.name}</td>
                               <td className="px-4 py-2 text-xs">{p.phase}{p.reason ? ` (${p.reason})` : ''}</td>
@@ -542,7 +547,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
                   <div>
                     <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-700">Live Migrations (VMIM)</div>
-                    {data.migrations.length === 0 ? (
+                    {migrations.length === 0 ? (
                       <div className="p-4 text-sm text-gray-500">No migration history found for this VM.</div>
                     ) : (
                       <table className="min-w-full divide-y divide-gray-100 text-sm">
@@ -555,7 +560,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
-                          {data.migrations.map((m) => (
+                          {migrations.map((m) => (
                             <tr key={m.name}>
                               <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{m.name}</td>
                               <td className="px-4 py-2 text-xs">
@@ -585,7 +590,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
               )}
 
               {detailTab === 'networks' && (
-                data.networks.length === 0 ? (
+                networks.length === 0 ? (
                   <div className="p-6 text-center text-sm text-gray-500">No networks defined on this VM.</div>
                 ) : (
                   <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -600,7 +605,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {data.networks.map((n) => (
+                      {networks.map((n) => (
                         <tr key={n.name}>
                           <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{n.name}</td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">{n.type}</td>
@@ -627,7 +632,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
               )}
 
               {detailTab === 'events' && (
-                data.events.length === 0 ? (
+                events.length === 0 ? (
                   <div className="p-6 text-center text-sm text-gray-500">No events associated with this VM.</div>
                 ) : (
                   <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -641,7 +646,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {data.events.map((e, idx) => (
+                      {events.map((e, idx) => (
                         <tr key={idx}>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-500 whitespace-nowrap">{e.lastTimestamp}</td>
                           <td className="px-4 py-2.5 text-xs whitespace-nowrap">

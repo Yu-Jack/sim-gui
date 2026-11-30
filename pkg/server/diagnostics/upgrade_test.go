@@ -1,0 +1,102 @@
+package diagnostics
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+)
+
+func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
+	tmpDir := t.TempDir()
+	logDir := filepath.Join(tmpDir, "supportbundle_u", "logs", "harvester-system")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "hvst-upgrade-123-apply-manifests.log"), []byte("log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get upgrades.harvesterhci.io -A -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {
+							"name": "hvst-upgrade-123",
+							"namespace": "harvester-system",
+							"creationTimestamp": "2026-09-24T11:00:00Z",
+							"labels": {"harvesterhci.io/upgradeState": "UpgradingNodes"}
+						},
+						"spec": {"version": "v1.7.3"},
+						"status": {
+							"previousVersion": "v1.7.2",
+							"conditions": [
+								{"type": "NodesPrepared", "status": "True"},
+								{"type": "NodesUpgraded", "status": "False", "message": "node-2 pre-draining blocked"}
+							],
+							"nodeStatuses": {
+								"node-1": {"state": "Succeeded"},
+								"node-2": {"state": "Pre-draining", "message": "waiting for VM evacuation"}
+							}
+						}
+					}]
+				}`,
+			},
+			"kubectl get plans.upgrade.cattle.io -n cattle-system -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "hvst-upgrade-123-upgrade"},
+						"spec": {"version": "v1.7.3"},
+						"status": {"latestHash": "abc123", "applying": ["node-2"]}
+					}]
+				}`,
+			},
+			"kubectl get jobs -n cattle-system -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "apply-hvst-upgrade-123-on-node-2"},
+						"status": {"active": 0, "succeeded": 0, "failed": 2}
+					}]
+				}`,
+			},
+			"kubectl get jobs -n harvester-system -o json": {
+				stdout: `{"items": []}`,
+			},
+		},
+	}
+
+	report, err := RunUpgradeDiagnostics(exec, model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: tmpDir,
+	}, "sample-ws")
+	if err != nil {
+		t.Fatalf("RunUpgradeDiagnostics failed: %v", err)
+	}
+
+	if report.Status != HealthStatusCritical {
+		t.Errorf("expected critical status due to failed upgrade job, got %q", report.Status)
+	}
+
+	up, ok := report.Data.(*UpgradeDiagnosticsData)
+	if !ok {
+		t.Fatalf("expected *UpgradeDiagnosticsData, got %T", report.Data)
+	}
+	if up.Summary.UpgradesActive != 1 || up.Summary.JobsFailed != 1 || up.Summary.LogFilesFound != 1 {
+		t.Errorf("unexpected upgrade summary: %+v", up.Summary)
+	}
+
+	md := FormatMarkdown(report)
+	for _, needle := range []string{"# Harvester Diagnostics: upgrade", "hvst-upgrade-123", "Pre-draining", "apply-hvst-upgrade-123-on-node-2", "hvst-upgrade-123-apply-manifests.log"} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q", needle)
+		}
+	}
+}

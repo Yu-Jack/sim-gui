@@ -146,7 +146,7 @@ func BuildSchema() DiagnosticsSchema {
 			{
 				ID:          "upgrade",
 				Name:        "Upgrade Diagnostics",
-				Status:      "planned",
+				Status:      "available",
 				Method:      "GET",
 				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/upgrade",
 				Description: "Harvester Upgrade CR state machine, per-node pre/post-draining status, system-upgrade-controller plans/jobs, and upgrade logs.",

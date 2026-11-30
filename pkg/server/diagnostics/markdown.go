@@ -53,6 +53,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if stData, ok := report.Data.(*StorageDiagnosticsData); ok && stData != nil {
 		writeStorageMarkdown(&b, stData)
 	}
+	if upData, ok := report.Data.(*UpgradeDiagnosticsData); ok && upData != nil {
+		writeUpgradeMarkdown(&b, upData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -315,6 +318,41 @@ func writeStorageMarkdown(b *strings.Builder, st *StorageDiagnosticsData) {
 		for _, p := range st.UnboundPVCs {
 			fmt.Fprintf(b, "| `%s` | `%s` | %s | `%s` |\n",
 				p.Namespace, p.Name, p.Phase, defaultString(p.StorageClass, "-"))
+		}
+	}
+}
+
+func writeUpgradeMarkdown(b *strings.Builder, up *UpgradeDiagnosticsData) {
+	b.WriteString("\n## Upgrade Summary\n\n")
+	fmt.Fprintf(b, "- **Upgrades**: %d total (%d failed, %d active)\n", up.Summary.UpgradesTotal, up.Summary.UpgradesFailed, up.Summary.UpgradesActive)
+	fmt.Fprintf(b, "- **SUC Plans**: %d | **Upgrade Jobs**: %d (%d failed)\n", up.Summary.PlansTotal, up.Summary.JobsTotal, up.Summary.JobsFailed)
+
+	for _, u := range up.Upgrades {
+		fmt.Fprintf(b, "\n### Upgrade `%s/%s` (%s → %s | State: `%s`)\n\n",
+			u.Namespace, u.Name, defaultString(u.PreviousVersion, "?"), u.TargetVersion, u.State)
+		if len(u.NodeStatuses) > 0 {
+			b.WriteString("| Node | Stage | Reason / Message |\n")
+			b.WriteString("| --- | --- | --- |\n")
+			for _, ns := range u.NodeStatuses {
+				fmt.Fprintf(b, "| `%s` | %s | %s |\n", ns.NodeName, ns.State, defaultString(ns.Message, defaultString(ns.Reason, "-")))
+			}
+		}
+	}
+
+	if len(up.Jobs) > 0 {
+		b.WriteString("\n### Upgrade Jobs\n\n")
+		b.WriteString("| Namespace | Job | Status | Succeeded | Failed | Active |\n")
+		b.WriteString("| --- | --- | --- | ---: | ---: | ---: |\n")
+		for _, j := range up.Jobs {
+			fmt.Fprintf(b, "| `%s` | `%s` | %s | %d | %d | %d |\n",
+				j.Namespace, j.Name, j.Status, j.Succeeded, j.Failed, j.Active)
+		}
+	}
+
+	if len(up.UpgradeLogFiles) > 0 {
+		b.WriteString("\n### Bundle Upgrade Log Files\n\n")
+		for _, f := range up.UpgradeLogFiles {
+			fmt.Fprintf(b, "- `%s`\n", f)
 		}
 	}
 }

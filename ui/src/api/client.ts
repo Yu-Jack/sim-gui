@@ -458,6 +458,18 @@ export interface VMInspectorData {
   events: VMEventInfo[];
 }
 
+export interface VMInventory {
+  namespaces: string[];
+  vmsByNamespace: Record<string, string[]>;
+}
+
+export const getDiagnosticsVMInventory = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<VMInventory>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vms`
+  );
+  return response.data;
+};
+
 export const getDiagnosticsVM = async (
   workspaceName: string,
   versionID: string,

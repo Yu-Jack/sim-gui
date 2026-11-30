@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
-import { checkLiveMigration, getNamespaces, getResources, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
+import { checkLiveMigration, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { Version } from '../../types';
 import { SearchableDropdown } from './SearchableDropdown';
@@ -21,9 +21,8 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [selectedMigrationYaml, setSelectedMigrationYaml] = useState<string | null>(null);
   const [result, setResult] = useState<LiveMigrationCheckResult | null>(null);
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
-  const [loadingNamespaces, setLoadingNamespaces] = useState(false);
-  const [availableVMs, setAvailableVMs] = useState<string[]>([]);
-  const [loadingVMs, setLoadingVMs] = useState(false);
+  const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
+  const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
   const { showError } = useToast();
 
@@ -34,48 +33,36 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
     }
   }, [versions, selectedVersion]);
 
-  const loadNamespaces = async () => {
+  useEffect(() => {
     if (!selectedVersion) return;
-    setLoadingNamespaces(true);
-    try {
-      const namespaces = await getNamespaces(workspaceName, selectedVersion);
-      setAvailableNamespaces(namespaces);
-    } catch (error) {
-      console.error('Failed to load namespaces', error);
-      showError('Failed to load namespaces');
-    } finally {
-      setLoadingNamespaces(false);
-    }
-  };
-
-  // Load namespaces when version changes or component mounts
-  useEffect(() => {
-    if (selectedVersion) {
-        loadNamespaces();
-    }
-  }, [selectedVersion]);
-
-  const loadVMs = async () => {
-    if (!selectedVersion || !namespace) return;
-    setLoadingVMs(true);
-    try {
-        const vms = await getResources(workspaceName, namespace, 'virtualmachines', '', selectedVersion);
-        setAvailableVMs(vms || []);
-    } catch (error) {
-        console.error('Failed to load VMs', error);
-        setAvailableVMs([]);
-    } finally {
-        setLoadingVMs(false);
-    }
-  };
-
-  useEffect(() => {
-      if (namespace) {
-          loadVMs();
-      } else {
-          setAvailableVMs([]);
+    let cancelled = false;
+    const load = async () => {
+      setLoadingInventory(true);
+      try {
+        const inv = await getDiagnosticsVMInventory(workspaceName, selectedVersion);
+        if (!cancelled) {
+          setAvailableNamespaces(inv.namespaces || []);
+          setVmsByNamespace(inv.vmsByNamespace || {});
+        }
+      } catch (error) {
+        console.error('Failed to load VM inventory', error);
+        if (!cancelled) {
+          setAvailableNamespaces([]);
+          setVmsByNamespace({});
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingInventory(false);
+        }
       }
-  }, [namespace, selectedVersion]);
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, selectedVersion]);
+
+  const availableVMs = namespace ? (vmsByNamespace[namespace] || []) : [];
 
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -178,17 +165,17 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
                 setTimeout(() => vmInputRef.current?.focus(), 0);
               }}
               options={availableNamespaces}
-              loading={loadingNamespaces}
-              placeholder="Select or search namespace"
-              emptyMessage="No namespaces found"
+              loading={loadingInventory}
+              placeholder="Select namespace with VMs"
+              emptyMessage="No namespaces with VirtualMachines found"
             />
 
             <SearchableDropdown
               label="VirtualMachine Name"
               value={vmName}
               onChange={setVmName}
-              options={namespace ? availableVMs : []}
-              loading={loadingVMs}
+              options={availableVMs}
+              loading={loadingInventory}
               disabled={!namespace.trim()}
               placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
               emptyMessage="No VirtualMachines in this namespace"

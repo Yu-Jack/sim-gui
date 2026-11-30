@@ -16,8 +16,7 @@ import {
   Server,
 } from 'lucide-react';
 import {
-  getNamespaces,
-  getResources,
+  getDiagnosticsVMInventory,
   getDiagnosticsVM,
   getDiagnosticsVMMarkdown,
   getDiagnosticsVMApiUrl,
@@ -47,9 +46,8 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   const [namespace, setNamespace] = useState('');
   const [vmName, setVmName] = useState('');
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
-  const [availableVMs, setAvailableVMs] = useState<string[]>([]);
-  const [loadingNamespaces, setLoadingNamespaces] = useState(false);
-  const [loadingVMs, setLoadingVMs] = useState(false);
+  const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
+  const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
 
   const [report, setReport] = useState<DiagnosticReport<VMInspectorData> | null>(null);
@@ -64,19 +62,21 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
     if (!selectedVersion) return;
     let cancelled = false;
     const load = async () => {
-      setLoadingNamespaces(true);
+      setLoadingInventory(true);
       try {
-        const nsList = await getNamespaces(workspaceName, selectedVersion);
+        const inv = await getDiagnosticsVMInventory(workspaceName, selectedVersion);
         if (!cancelled) {
-          setAvailableNamespaces(nsList || []);
+          setAvailableNamespaces(inv.namespaces || []);
+          setVmsByNamespace(inv.vmsByNamespace || {});
         }
       } catch {
         if (!cancelled) {
           setAvailableNamespaces([]);
+          setVmsByNamespace({});
         }
       } finally {
         if (!cancelled) {
-          setLoadingNamespaces(false);
+          setLoadingInventory(false);
         }
       }
     };
@@ -86,33 +86,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
     };
   }, [workspaceName, selectedVersion]);
 
-  useEffect(() => {
-    if (!selectedVersion || !namespace) {
-      return;
-    }
-    let cancelled = false;
-    const load = async () => {
-      setLoadingVMs(true);
-      try {
-        const vms = await getResources(workspaceName, namespace, 'virtualmachines', '', selectedVersion);
-        if (!cancelled) {
-          setAvailableVMs(vms || []);
-        }
-      } catch {
-        if (!cancelled) {
-          setAvailableVMs([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingVMs(false);
-        }
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceName, selectedVersion, namespace]);
+  const availableVMs = namespace ? (vmsByNamespace[namespace] || []) : [];
 
   const handleInspect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,17 +212,17 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
               setTimeout(() => vmInputRef.current?.focus(), 0);
             }}
             options={availableNamespaces}
-            loading={loadingNamespaces}
-            placeholder="Select or search namespace"
-            emptyMessage="No namespaces found"
+            loading={loadingInventory}
+            placeholder="Select namespace with VMs"
+            emptyMessage="No namespaces with VirtualMachines found"
           />
 
           <SearchableDropdown
             label="VirtualMachine"
             value={vmName}
             onChange={setVmName}
-            options={namespace ? availableVMs : []}
-            loading={loadingVMs}
+            options={availableVMs}
+            loading={loadingInventory}
             disabled={!namespace.trim()}
             placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
             emptyMessage="No VirtualMachines in this namespace"

@@ -585,8 +585,21 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           <td className="px-4 py-2.5 text-xs text-gray-600">{n.type}</td>
                           <td className="px-4 py-2.5 font-mono text-xs">
                             {n.multusNetworkName ? (
-                              <span className={n.nadExists === false ? 'text-red-700 font-semibold' : 'text-gray-800'}>
-                                {n.multusNetworkName}{n.nadExists === false ? ' (Missing!)' : ''}
+                              <span
+                                className={
+                                  n.nadStatus === 'not_collected'
+                                    ? 'text-blue-700'
+                                    : n.nadStatus === 'missing' || n.nadExists === false
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-gray-800'
+                                }
+                              >
+                                {n.multusNetworkName}
+                                {n.nadStatus === 'not_collected'
+                                  ? ' (Namespace not collected in bundle)'
+                                  : n.nadStatus === 'missing' || n.nadExists === false
+                                  ? ' (Missing!)'
+                                  : ''}
                               </span>
                             ) : (
                               '-'

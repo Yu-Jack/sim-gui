@@ -214,6 +214,7 @@ export interface BundleContext {
   hasNodeLogs: boolean;
   hasPodLogs: boolean;
   metadata?: BundleMetadata;
+  collectedNamespaces?: string[];
   bundleErrorCount?: number;
   actionableErrorLogs?: string[];
 }
@@ -432,6 +433,7 @@ export interface VMNetworkInfo {
   type: string;
   multusNetworkName?: string;
   nadExists?: boolean;
+  nadStatus?: 'found' | 'missing' | 'not_collected';
   bridge?: string;
   vlanID?: number;
   mac?: string;

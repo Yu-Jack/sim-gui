@@ -2,10 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   Loader2,
-  CheckCircle2,
-  AlertTriangle,
   XCircle,
-  Info,
   Copy,
   Terminal,
   HardDrive,
@@ -21,12 +18,14 @@ import {
   getDiagnosticsVMMarkdown,
   getDiagnosticsVMApiUrl,
   type DiagnosticReport,
-  type DiagnosticSeverity,
   type VMInspectorData,
 } from '../../../api/client';
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { SearchableDropdown } from '../SearchableDropdown';
+import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
+import { extractApiError } from './utils';
 
 interface VMInspectorProps {
   workspaceName: string;
@@ -53,7 +52,6 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   const [report, setReport] = useState<DiagnosticReport<VMInspectorData> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [severityFilter, setSeverityFilter] = useState<'all' | DiagnosticSeverity>('all');
   const [detailTab, setDetailTab] = useState<VMDetailTab>('storage');
   const [copyingMd, setCopyingMd] = useState(false);
   const { showSuccess, showError } = useToast();
@@ -98,14 +96,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
       const data = await getDiagnosticsVM(workspaceName, selectedVersion, namespace.trim(), vmName.trim());
       setReport(data);
     } catch (err: unknown) {
-      let msg = 'Failed to inspect VirtualMachine';
-      if (err && typeof err === 'object' && 'response' in err) {
-        const resp = (err as { response?: { data?: string } }).response;
-        if (resp?.data && typeof resp.data === 'string') {
-          msg = resp.data;
-        }
-      }
-      setError(msg);
+      setError(extractApiError(err, 'Failed to inspect VirtualMachine'));
       setReport(null);
     } finally {
       setLoading(false);
@@ -133,50 +124,12 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
     showSuccess('Copied VM Inspector API cURL command to clipboard!');
   };
 
-  const statusBannerStyle = (status: string) => {
-    switch (status) {
-      case 'critical':
-        return 'bg-red-50 border-red-200 text-red-900';
-      case 'degraded':
-        return 'bg-yellow-50 border-yellow-200 text-yellow-900';
-      case 'healthy':
-        return 'bg-green-50 border-green-200 text-green-900';
-      default:
-        return 'bg-gray-50 border-gray-200 text-gray-900';
-    }
-  };
-
-  const severityBadge = (sev: DiagnosticSeverity) => {
-    switch (sev) {
-      case 'critical':
-        return 'bg-red-100 text-red-800 border-red-200';
-      case 'warning':
-        return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-      default:
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-    }
-  };
-
-  const severityIcon = (sev: DiagnosticSeverity) => {
-    switch (sev) {
-      case 'critical':
-        return <XCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />;
-      case 'warning':
-        return <AlertTriangle className="h-4 w-4 text-yellow-600 shrink-0 mt-0.5" />;
-      default:
-        return <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />;
-    }
-  };
-
   const data = report?.data;
   const volumes = data?.volumes ?? [];
   const pods = data?.pods ?? [];
   const migrations = data?.migrations ?? [];
   const networks = data?.networks ?? [];
   const events = data?.events ?? [];
-  const filteredFindings = (report?.findings || []).filter(
-    (f) => severityFilter === 'all' || f.severity === severityFilter
-  );
 
   return (
     <div className="space-y-6">
@@ -276,124 +229,54 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
       {report && data && (
         <>
-          {/* Health & VM Identity Banner */}
-          <div className={`rounded-lg border p-4 ${statusBannerStyle(report.status)}`}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                {report.status === 'healthy' ? (
-                  <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0 mt-0.5" />
-                ) : report.status === 'critical' ? (
-                  <XCircle className="h-6 w-6 text-red-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="h-6 w-6 text-yellow-600 shrink-0 mt-0.5" />
+          <DiagnosticStatusBanner
+            status={report.status}
+            title={`${data.vm.namespace}/${data.vm.name}`}
+            summary={report.summary}
+            badges={
+              <>
+                <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                  {data.vm.printableStatus}
+                </span>
+                <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                  Ready: {String(data.vm.ready)}
+                </span>
+                {data.vmi.exists && data.vmi.nodeName && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20 inline-flex items-center gap-1">
+                    <Server className="h-3 w-3" />
+                    {data.vmi.nodeName}
+                  </span>
                 )}
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-semibold">
-                      {data.vm.namespace}/{data.vm.name}
-                    </h3>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                      {data.vm.printableStatus}
-                    </span>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                      Ready: {String(data.vm.ready)}
-                    </span>
-                    {data.vmi.exists && data.vmi.nodeName && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20 inline-flex items-center gap-1">
-                        <Server className="h-3 w-3" />
-                        {data.vmi.nodeName}
-                      </span>
-                    )}
-                    {(data.vm.cpuCores || data.vm.memory) && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20 inline-flex items-center gap-1">
-                        <Cpu className="h-3 w-3" />
-                        {data.vm.cpuCores || '-'} vCPU / {data.vm.memory || '-'}
-                      </span>
-                    )}
-                    {data.vmi.guestOS && (
-                      <span className="text-xs px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        {data.vmi.guestOS}
-                      </span>
-                    )}
-                    {data.vm.evictionStrategy && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        Eviction: {data.vm.evictionStrategy}
-                      </span>
-                    )}
-                    {data.kubeVirtConfig && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        CPU Model: {data.kubeVirtConfig.cpuModel || 'not set'}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm mt-1">{report.summary}</p>
-                </div>
-              </div>
-            </div>
-          </div>
+                {(data.vm.cpuCores || data.vm.memory) && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20 inline-flex items-center gap-1">
+                    <Cpu className="h-3 w-3" />
+                    {data.vm.cpuCores || '-'} vCPU / {data.vm.memory || '-'}
+                  </span>
+                )}
+                {data.vmi.guestOS && (
+                  <span className="text-xs px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    {data.vmi.guestOS}
+                  </span>
+                )}
+                {data.vm.evictionStrategy && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    Eviction: {data.vm.evictionStrategy}
+                  </span>
+                )}
+                {data.kubeVirtConfig && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    CPU Model: {data.kubeVirtConfig.cpuModel || 'not set'}
+                  </span>
+                )}
+              </>
+            }
+          />
 
-          {/* Findings */}
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-semibold text-gray-900">
-                Findings ({report.findings.length})
-              </h4>
-              <div className="flex items-center gap-1.5 text-xs">
-                {(['all', 'critical', 'warning', 'info'] as const).map((level) => {
-                  const count =
-                    level === 'all'
-                      ? report.findings.length
-                      : level === 'critical'
-                      ? report.counts.critical
-                      : level === 'warning'
-                      ? report.counts.warning
-                      : report.counts.info;
-                  return (
-                    <button
-                      key={level}
-                      onClick={() => setSeverityFilter(level)}
-                      className={`px-2.5 py-1 rounded-full font-medium capitalize ${
-                        severityFilter === level
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-100'
-                      }`}
-                    >
-                      {level} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="divide-y divide-gray-100">
-              {filteredFindings.length === 0 ? (
-                <div className="p-6 text-center text-sm text-gray-500">
-                  No findings matching the selected severity filter.
-                </div>
-              ) : (
-                filteredFindings.map((f, idx) => (
-                  <div key={idx} className="p-4 flex items-start gap-3">
-                    {severityIcon(f.severity)}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`text-xs px-2 py-0.5 rounded border font-medium uppercase ${severityBadge(f.severity)}`}>
-                          {f.severity}
-                        </span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono">
-                          {f.category}
-                        </span>
-                        <span className="text-sm font-medium text-gray-900">{f.title}</span>
-                        {f.resource && <span className="text-xs font-mono text-gray-500">{f.resource}</span>}
-                      </div>
-                      <p className="text-sm text-gray-700 mt-1 break-words">{f.message}</p>
-                      {f.suggestion && (
-                        <p className="text-xs text-indigo-700 mt-1.5">Next step: {f.suggestion}</p>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <DiagnosticFindingsPanel
+            findings={report.findings}
+            counts={report.counts}
+            showCategory
+          />
 
           {/* 360° Detail Tabs */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">

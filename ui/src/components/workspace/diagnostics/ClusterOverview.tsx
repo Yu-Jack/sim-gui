@@ -1,12 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import {
-  RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
   XCircle,
-  Info,
-  Copy,
-  Terminal,
   Server,
   Box,
   HardDrive,
@@ -20,13 +14,13 @@ import {
   getDiagnosticsOverview,
   getDiagnosticsOverviewMarkdown,
   getDiagnosticsOverviewApiUrl,
-  type DiagnosticReport,
-  type DiagnosticSeverity,
-  type OverviewData,
 } from '../../../api/client';
 import type { Version } from '../../../types';
-import { useToast } from '../../../contexts/ToastContext';
 import { BundleNamespaceCoverage } from './BundleNamespaceCoverage';
+import { DiagnosticToolbar } from './DiagnosticToolbar';
+import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
+import { useAutoDiagnostic } from './utils';
 
 interface ClusterOverviewProps {
   workspaceName: string;
@@ -43,185 +37,30 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
   selectedVersion,
   onVersionChange,
 }) => {
-  const [report, setReport] = useState<DiagnosticReport<OverviewData> | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [severityFilter, setSeverityFilter] = useState<'all' | DiagnosticSeverity>('all');
+  const { report, loading, error, reload } = useAutoDiagnostic(
+    workspaceName,
+    selectedVersion,
+    getDiagnosticsOverview,
+    'Failed to run cluster overview diagnostic'
+  );
   const [detailTab, setDetailTab] = useState<DetailTab>('nodes');
-  const [copyingMd, setCopyingMd] = useState(false);
-  const { showSuccess, showError } = useToast();
-
-  const runOverview = useCallback(async (versionID: string) => {
-    if (!versionID) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getDiagnosticsOverview(workspaceName, versionID);
-      setReport(data);
-    } catch (err: unknown) {
-      let msg = 'Failed to run cluster overview diagnostic';
-      if (err && typeof err === 'object' && 'response' in err) {
-        const resp = (err as { response?: { data?: string } }).response;
-        if (resp?.data && typeof resp.data === 'string') {
-          msg = resp.data;
-        }
-      }
-      setError(msg);
-      setReport(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [workspaceName]);
-
-  useEffect(() => {
-    if (!selectedVersion) return;
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await getDiagnosticsOverview(workspaceName, selectedVersion);
-        if (!cancelled) {
-          setReport(data);
-        }
-      } catch (err: unknown) {
-        if (!cancelled) {
-          let msg = 'Failed to run cluster overview diagnostic';
-          if (err && typeof err === 'object' && 'response' in err) {
-            const resp = (err as { response?: { data?: string } }).response;
-            if (resp?.data && typeof resp.data === 'string') {
-              msg = resp.data;
-            }
-          }
-          setError(msg);
-          setReport(null);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceName, selectedVersion]);
-
-  const handleCopyMarkdown = async () => {
-    if (!selectedVersion) return;
-    setCopyingMd(true);
-    try {
-      const md = await getDiagnosticsOverviewMarkdown(workspaceName, selectedVersion);
-      await navigator.clipboard.writeText(md);
-      showSuccess('Copied Markdown diagnostic report to clipboard!');
-    } catch {
-      showError('Failed to copy Markdown report');
-    } finally {
-      setCopyingMd(false);
-    }
-  };
-
-  const handleCopyCurl = async () => {
-    if (!selectedVersion) return;
-    const url = getDiagnosticsOverviewApiUrl(workspaceName, selectedVersion, 'markdown');
-    const cmd = `curl -s "${url}"`;
-    await navigator.clipboard.writeText(cmd);
-    showSuccess('Copied Diagnostics API cURL command to clipboard!');
-  };
-
-  const statusBannerStyle = (status: string) => {
-    switch (status) {
-      case 'critical':
-        return 'bg-red-50 border-red-200 text-red-900';
-      case 'degraded':
-        return 'bg-yellow-50 border-yellow-200 text-yellow-900';
-      case 'healthy':
-        return 'bg-green-50 border-green-200 text-green-900';
-      default:
-        return 'bg-gray-50 border-gray-200 text-gray-900';
-    }
-  };
-
-  const severityBadge = (sev: DiagnosticSeverity) => {
-    switch (sev) {
-      case 'critical':
-        return 'bg-red-100 text-red-800 border-red-200';
-      case 'warning':
-        return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-      default:
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-    }
-  };
-
-  const severityIcon = (sev: DiagnosticSeverity) => {
-    switch (sev) {
-      case 'critical':
-        return <XCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />;
-      case 'warning':
-        return <AlertTriangle className="h-4 w-4 text-yellow-600 shrink-0 mt-0.5" />;
-      default:
-        return <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />;
-    }
-  };
 
   const data = report?.data;
-  const filteredFindings = (report?.findings || []).filter(
-    (f) => severityFilter === 'all' || f.severity === severityFilter
-  );
 
   return (
     <div className="space-y-6">
-      {/* Controls bar */}
-      <div className="bg-white p-4 rounded-lg shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <label className="text-sm font-medium text-gray-700">Version:</label>
-          <select
-            value={selectedVersion}
-            onChange={(e) => onVersionChange(e.target.value)}
-            className="rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-1.5"
-          >
-            {versions.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.id} ({v.name})
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={() => runOverview(selectedVersion)}
-            disabled={loading || !selectedVersion}
-            className="inline-flex items-center px-3 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 mr-1.5" />
-            )}
-            {loading ? 'Scanning...' : 'Run Overview'}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleCopyMarkdown}
-            disabled={copyingMd || !selectedVersion}
-            className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-            title="Copy Markdown summary for GitHub issues or AI chat"
-          >
-            {copyingMd ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Copy className="h-4 w-4 mr-1.5" />}
-            Copy Markdown
-          </button>
-          <button
-            onClick={handleCopyCurl}
-            disabled={!selectedVersion}
-            className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-            title="Copy API cURL command for Skills / CLI"
-          >
-            <Terminal className="h-4 w-4 mr-1.5" />
-            Copy API cURL
-          </button>
-        </div>
-      </div>
+      <DiagnosticToolbar
+        versions={versions}
+        selectedVersion={selectedVersion}
+        onVersionChange={onVersionChange}
+        onRun={reload}
+        runLabel="Run Overview"
+        loading={loading}
+        fetchMarkdown={() => getDiagnosticsOverviewMarkdown(workspaceName, selectedVersion)}
+        apiUrl={getDiagnosticsOverviewApiUrl(workspaceName, selectedVersion, 'markdown')}
+        markdownSuccessMessage="Copied Markdown diagnostic report to clipboard!"
+        curlSuccessMessage="Copied Diagnostics API cURL command to clipboard!"
+      />
 
       {versions.length === 0 && (
         <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-sm text-yellow-800">
@@ -252,51 +91,41 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
 
       {report && data && (
         <>
-          {/* Health Status & Cluster Metadata Banner */}
-          <div className={`rounded-lg border p-4 ${statusBannerStyle(report.status)}`}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                {report.status === 'healthy' ? (
-                  <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0 mt-0.5" />
-                ) : report.status === 'critical' ? (
-                  <XCircle className="h-6 w-6 text-red-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="h-6 w-6 text-yellow-600 shrink-0 mt-0.5" />
+          <DiagnosticStatusBanner
+            status={report.status}
+            title={`CLUSTER STATUS: ${report.status.toUpperCase()}`}
+            summary={report.summary}
+            badges={
+              <>
+                {data.harvesterVersion && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    Harvester {data.harvesterVersion}
+                  </span>
                 )}
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-semibold uppercase tracking-wide">
-                      Cluster Status: {report.status}
-                    </h3>
-                    {data.harvesterVersion && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        Harvester {data.harvesterVersion}
-                      </span>
-                    )}
-                    {data.kubernetesVersion && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        K8s {data.kubernetesVersion}
-                      </span>
-                    )}
-                    {report.bundleContext?.versionType && (
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
-                        {report.bundleContext.versionType}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm mt-1">{report.summary}</p>
-                  {report.bundleContext?.metadata?.issueDescription && (
-                    <p className="text-xs mt-1 opacity-80">
-                      Bundle Description: {report.bundleContext.metadata.issueDescription}
-                      {report.bundleContext.metadata.bundleCreatedAt
-                        ? ` (${report.bundleContext.metadata.bundleCreatedAt})`
-                        : ''}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {report.bundleContext?.hasExtractedFiles && (
+                {data.kubernetesVersion && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    K8s {data.kubernetesVersion}
+                  </span>
+                )}
+                {report.bundleContext?.versionType && (
+                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                    {report.bundleContext.versionType}
+                  </span>
+                )}
+              </>
+            }
+            subtitle={
+              report.bundleContext?.metadata?.issueDescription ? (
+                <>
+                  Bundle Description: {report.bundleContext.metadata.issueDescription}
+                  {report.bundleContext.metadata.bundleCreatedAt
+                    ? ` (${report.bundleContext.metadata.bundleCreatedAt})`
+                    : ''}
+                </>
+              ) : undefined
+            }
+            rightContent={
+              report.bundleContext?.hasExtractedFiles ? (
                 <div className="text-xs bg-white/70 rounded px-2.5 py-1.5 border border-black/10 flex items-center gap-1.5">
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                   <span>
@@ -305,9 +134,9 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                     {report.bundleContext.hasNodeLogs ? 'node logs' : ''})
                   </span>
                 </div>
-              )}
-            </div>
-          </div>
+              ) : undefined
+            }
+          />
 
           <BundleNamespaceCoverage bundleContext={report.bundleContext} />
 
@@ -415,73 +244,11 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
             </button>
           </div>
 
-          {/* Findings Section */}
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-semibold text-gray-900">
-                Findings ({report.findings.length})
-              </h4>
-              <div className="flex items-center gap-1.5 text-xs">
-                {(['all', 'critical', 'warning', 'info'] as const).map((level) => {
-                  const count =
-                    level === 'all'
-                      ? report.findings.length
-                      : level === 'critical'
-                      ? report.counts.critical
-                      : level === 'warning'
-                      ? report.counts.warning
-                      : report.counts.info;
-                  return (
-                    <button
-                      key={level}
-                      onClick={() => setSeverityFilter(level)}
-                      className={`px-2.5 py-1 rounded-full font-medium capitalize transition-colors ${
-                        severityFilter === level
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-100'
-                      }`}
-                    >
-                      {level} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="divide-y divide-gray-100">
-              {filteredFindings.length === 0 ? (
-                <div className="p-6 text-center text-sm text-gray-500">
-                  No findings matching the selected severity filter.
-                </div>
-              ) : (
-                filteredFindings.map((f, idx) => (
-                  <div key={idx} className="p-4 flex items-start gap-3">
-                    {severityIcon(f.severity)}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`text-xs px-2 py-0.5 rounded border font-medium uppercase ${severityBadge(f.severity)}`}>
-                          {f.severity}
-                        </span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-mono">
-                          {f.category}
-                        </span>
-                        <span className="text-sm font-medium text-gray-900">{f.title}</span>
-                        {f.resource && (
-                          <span className="text-xs font-mono text-gray-500">{f.resource}</span>
-                        )}
-                      </div>
-                      <p className="text-sm text-gray-700 mt-1 break-words">{f.message}</p>
-                      {f.suggestion && (
-                        <p className="text-xs text-indigo-700 mt-1.5">
-                          Next step: {f.suggestion}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <DiagnosticFindingsPanel
+            findings={report.findings}
+            counts={report.counts}
+            showCategory
+          />
 
           {/* Detail Tables */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">

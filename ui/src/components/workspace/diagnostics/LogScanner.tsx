@@ -18,6 +18,7 @@ import {
 } from '../../../api/client';
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
+import { extractApiError } from './utils';
 
 interface LogScannerProps {
   workspaceName: string;
@@ -52,12 +53,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
         if (!cancelled) setReport(data);
       } catch (err: unknown) {
         if (!cancelled) {
-          let msg = 'Failed to scan bundle logs';
-          if (err && typeof err === 'object' && 'response' in err) {
-            const resp = (err as { response?: { data?: string } }).response;
-            if (resp?.data && typeof resp.data === 'string') msg = resp.data;
-          }
-          setError(msg);
+          setError(extractApiError(err, 'Failed to scan bundle logs'));
           setReport(null);
         }
       } finally {
@@ -85,12 +81,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
       const data = await getDiagnosticsLogs(workspaceName, selectedVersion, currentParams());
       setReport(data);
     } catch (err: unknown) {
-      let msg = 'Failed to scan bundle logs';
-      if (err && typeof err === 'object' && 'response' in err) {
-        const resp = (err as { response?: { data?: string } }).response;
-        if (resp?.data && typeof resp.data === 'string') msg = resp.data;
-      }
-      setError(msg);
+      setError(extractApiError(err, 'Failed to scan bundle logs'));
       setReport(null);
     } finally {
       setLoading(false);

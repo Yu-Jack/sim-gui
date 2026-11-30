@@ -59,6 +59,12 @@ Identifies cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disru
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/drain?format=markdown"
 ```
 
+### 9. Raw Bundle Log Quick Scanner
+Scans extracted support bundle node logs (`kernel.log`, `kubelet.log`, `rke2-server.log`, `containerd.log`) and pod logs for error signatures or custom keywords:
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/logs?scope=all&query=<keyword>&format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

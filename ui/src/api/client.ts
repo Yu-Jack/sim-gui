@@ -905,3 +905,78 @@ export const getDiagnosticsDrainApiUrl = (
   if (node) params.set('node', node);
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain?${params.toString()}`;
 };
+
+export interface LogLineMatch {
+  lineNumber: number;
+  text: string;
+}
+
+export interface LogFileMatch {
+  source: string;
+  nodeOrNamespace: string;
+  fileName: string;
+  relativePath: string;
+  totalMatches: number;
+  lines: LogLineMatch[];
+}
+
+export interface LogScanSummary {
+  filesScanned: number;
+  filesMatched: number;
+  totalMatches: number;
+}
+
+export interface LogScannerData {
+  extracted: boolean;
+  scope: string;
+  query?: string;
+  nodeFilter?: string;
+  availableNodes: string[];
+  summary: LogScanSummary;
+  matches: LogFileMatch[];
+}
+
+export interface LogScanParams {
+  query?: string;
+  scope?: 'nodes' | 'pods' | 'all';
+  node?: string;
+  maxPerFile?: number;
+}
+
+export const getDiagnosticsLogs = async (
+  workspaceName: string,
+  versionID: string,
+  params?: LogScanParams
+) => {
+  const response = await client.get<DiagnosticReport<LogScannerData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs`,
+    { params }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsLogsMarkdown = async (
+  workspaceName: string,
+  versionID: string,
+  params?: LogScanParams
+) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs`,
+    { params: { ...params, format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsLogsApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  params?: LogScanParams,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  const sp = new URLSearchParams({ format });
+  if (params?.query) sp.set('query', params.query);
+  if (params?.scope) sp.set('scope', params.scope);
+  if (params?.node) sp.set('node', params.node);
+  if (params?.maxPerFile) sp.set('maxPerFile', String(params.maxPerFile));
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs?${sp.toString()}`;
+};

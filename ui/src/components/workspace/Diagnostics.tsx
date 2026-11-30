@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert } from 'lucide-react';
+import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert, FileSearch } from 'lucide-react';
 import type { Version } from '../../types';
 import { ClusterOverview } from './diagnostics/ClusterOverview';
 import { VMInspector } from './diagnostics/VMInspector';
@@ -7,9 +7,10 @@ import { StorageDiagnostics } from './diagnostics/StorageDiagnostics';
 import { UpgradeDiagnostics } from './diagnostics/UpgradeDiagnostics';
 import { NetworkDiagnostics } from './diagnostics/NetworkDiagnostics';
 import { DrainDiagnostics } from './diagnostics/DrainDiagnostics';
+import { LogScanner } from './diagnostics/LogScanner';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
 
-type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'migration';
+type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
 interface DiagnosticsProps {
   workspaceName: string;
@@ -33,6 +34,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
     { id: 'upgrade', label: 'Upgrade', icon: ArrowUpCircle },
     { id: 'network', label: 'Network / VLAN', icon: Network },
     { id: 'drain', label: 'Drain Blockers', icon: ShieldAlert },
+    { id: 'logs', label: 'Log Scanner', icon: FileSearch },
     { id: 'migration', label: 'Live Migration', icon: GitBranch },
   ];
 
@@ -115,6 +117,15 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
 
       {activeModule === 'drain' && (
         <DrainDiagnostics
+          workspaceName={workspaceName}
+          versions={versions}
+          selectedVersion={effectiveVersion}
+          onVersionChange={setSelectedVersion}
+        />
+      )}
+
+      {activeModule === 'logs' && (
+        <LogScanner
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}

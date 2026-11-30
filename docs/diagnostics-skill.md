@@ -34,6 +34,8 @@ Available MCP tools:
 - `sim_diagnostics_network`
 - `sim_diagnostics_drain`
 - `sim_diagnostics_logs`
+- `sim_resource_history`
+- `sim_get_kubeconfig`
 
 ## Option 2: REST API (`curl` Fallback)
 

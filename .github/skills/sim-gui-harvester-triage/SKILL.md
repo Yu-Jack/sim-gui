@@ -9,9 +9,11 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 
 ## Access Mode: MCP First, `curl` Fallback
 
-1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_diagnostics_logs`).
+1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_diagnostics_logs`, `sim_resource_history`, `sim_get_kubeconfig`).
 2. **Fallback (`curl`)**: If `sim_*` MCP tools are not available in this session, call the equivalent REST endpoints with `?format=markdown`:
    - List workspaces: `curl -s "http://localhost:8080/api/workspaces"`
+   - Export merged kubeconfig: `curl -s -o /tmp/sim-<ws>.kubeconfig "http://localhost:8080/api/workspaces/<ws>/kubeconfig"`
+   - Resource history across versions: `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/resource-history" -H "Content-Type: application/json" -d '{"resource":"<ns>/<type>/<name>"}'`
    - List VMs: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/vms"`
    - Overview: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/overview?format=markdown"`
    - VM 360°: `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/vm" --data-urlencode "namespace=<ns>" --data-urlencode "vmName=<vm>" --data-urlencode "format=markdown"`
@@ -38,7 +40,10 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - **Node stuck in Maintenance Mode / Drain**: Call `sim_diagnostics_drain`. Check Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted pods.
    - **Upgrade failure / stuck**: Call `sim_diagnostics_upgrade`. Inspect V1 Upgrade CR node stages, V2 `UpgradePlan` phase, `ManagedChart` `nonReadyResources`, and failed upgrade Jobs.
    - **Network / VLAN issue**: Call `sim_diagnostics_network`. Check NotReady `VlanStatus` and partial ClusterNetwork node coverage.
-4. **Search Raw Node & Pod Logs**
+4. **Compare a Resource Across Versions or Drop Into `kubectl`**
+   - To compare a specific resource's YAML (`all`, `spec`, or `status`) across `v1`, `v2`, `v3`, call `sim_resource_history`.
+   - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `/tmp/sim-<workspace>.kubeconfig` and get available `--context` names, then run `kubectl --kubeconfig ... --context ...`.
+5. **Search Raw Node & Pod Logs**
    - Call `sim_diagnostics_logs` with a targeted `query` (e.g. a failing replica name, `instanceManagerName`, VM name, PVC name, or error phrase).
    - If the response indicates the bundle is not yet extracted, ask the user to open **Node Explorer** once for that version (which extracts `nodes/*.zip` into `sim-cli-code-server`).
 5. **Deep Root-Cause Hand-Off**

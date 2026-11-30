@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: yarn
+          cache-dependency-path: ui/yarn.lock
+
+      - name: Build UI
+        working-directory: ui
+        run: |
+          yarn install --frozen-lockfile
+          yarn build
+
+      - name: Embed UI assets
+        run: |
+          rm -rf pkg/server/static/*
+          cp -r ui/dist/* pkg/server/static/
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go unit tests
+        run: go test -v -count=1 ./pkg/server/...
+
+      - name: Build release binaries
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          source scripts/version
+          mkdir -p dist
+          LDFLAGS="-s -w -X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=${SUPPORT_BUNDLE_KIT_IMAGE}"
+
+          GOOS=darwin GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o dist/sim-gui-darwin-arm64 .
+          GOOS=linux  GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o dist/sim-gui-linux-amd64 .
+          GOOS=linux  GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o dist/sim-gui-linux-arm64 .
+
+          (cd dist && sha256sum sim-gui-* > checksums.txt)
+          ls -lh dist/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/sim-gui-* dist/checksums.txt \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

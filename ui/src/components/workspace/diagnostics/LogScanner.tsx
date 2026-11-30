@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Search,
   Loader2,
@@ -7,6 +7,9 @@ import {
   FileText,
   AlertTriangle,
   Info,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
 } from 'lucide-react';
 import {
   getDiagnosticsLogs,
@@ -34,37 +37,14 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   onVersionChange,
 }) => {
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>('nodes');
+  const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>('all');
   const [nodeFilter, setNodeFilter] = useState('');
   const [report, setReport] = useState<DiagnosticReport<LogScannerData> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyingMd, setCopyingMd] = useState(false);
+  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
   const { showSuccess, showError } = useToast();
-
-  useEffect(() => {
-    if (!selectedVersion) return;
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const data = await getDiagnosticsLogs(workspaceName, selectedVersion, { scope: 'nodes' });
-        if (!cancelled) setReport(data);
-      } catch (err: unknown) {
-        if (!cancelled) {
-          setError(extractApiError(err, 'Failed to scan bundle logs'));
-          setReport(null);
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceName, selectedVersion]);
 
   const currentParams = (): LogScanParams => ({
     query: query.trim() || undefined,
@@ -72,14 +52,29 @@ export const LogScanner: React.FC<LogScannerProps> = ({
     node: nodeFilter || undefined,
   });
 
-  const handleScan = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleVersionSelect = (versionID: string) => {
+    onVersionChange(versionID);
+    setReport(null);
+    setError(null);
+    setNodeFilter('');
+    setExpandedFiles({});
+  };
+
+  const handleScan = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!selectedVersion) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await getDiagnosticsLogs(workspaceName, selectedVersion, currentParams());
-      setReport(data);
+      const res = await getDiagnosticsLogs(workspaceName, selectedVersion, currentParams());
+      setReport(res);
+      const matches = res.data?.matches || [];
+      const defaultExpanded = matches.length <= 3;
+      const nextExpanded: Record<string, boolean> = {};
+      matches.forEach((m) => {
+        nextExpanded[m.relativePath] = defaultExpanded;
+      });
+      setExpandedFiles(nextExpanded);
     } catch (err: unknown) {
       setError(extractApiError(err, 'Failed to scan bundle logs'));
       setReport(null);
@@ -110,19 +105,34 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   };
 
   const data = report?.data;
+  const matches = data?.matches || [];
+  const allExpanded = matches.length > 0 && matches.every((m) => expandedFiles[m.relativePath]);
+
+  const toggleAllExpanded = () => {
+    const target = !allExpanded;
+    const next: Record<string, boolean> = {};
+    matches.forEach((m) => {
+      next[m.relativePath] = target;
+    });
+    setExpandedFiles(next);
+  };
+
+  const toggleFileExpanded = (path: string) => {
+    setExpandedFiles((prev) => ({ ...prev, [path]: !prev[path] }));
+  };
 
   return (
     <div className="space-y-6">
       <form
         onSubmit={handleScan}
-        className="bg-white p-4 rounded-lg shadow-sm border border-gray-200 space-y-3"
+        className="bg-white p-4 rounded-lg shadow-sm border border-gray-200 space-y-4"
       >
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Version</label>
             <select
               value={selectedVersion}
-              onChange={(e) => onVersionChange(e.target.value)}
+              onChange={(e) => handleVersionSelect(e.target.value)}
               className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-2"
             >
               {versions.map((v) => (
@@ -140,9 +150,9 @@ export const LogScanner: React.FC<LogScannerProps> = ({
               onChange={(e) => setScope(e.target.value as 'nodes' | 'pods' | 'all')}
               className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-2"
             >
+              <option value="all">All (Node + Pod Logs)</option>
               <option value="nodes">Node Logs (kernel, kubelet, rke2, containerd)</option>
               <option value="pods">Pod Logs (logs/*)</option>
-              <option value="all">All (Nodes + Pods)</option>
             </select>
           </div>
 
@@ -162,34 +172,58 @@ export const LogScanner: React.FC<LogScannerProps> = ({
               ))}
             </select>
           </div>
+        </div>
 
-          <div>
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-end">
+          <div className="flex-1">
             <label className="block text-xs font-medium text-gray-700 mb-1">
-              Keyword (optional)
+              Keyword / Error Message (optional — leave empty to scan common error signatures)
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Empty = error signatures"
-              className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-2"
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  handleScan();
+                }
+              }}
+              placeholder="Paste an error message, PVC/VM/pod name, or leave empty to scan error signatures... (Ctrl/Cmd + Enter to scan)"
+              className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-2 font-mono text-xs resize-y"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading || !selectedVersion}
-            className="inline-flex justify-center items-center px-3 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex justify-center items-center px-5 py-2.5 h-fit border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Search className="h-4 w-4 mr-1.5" />}
             {loading ? 'Scanning...' : 'Scan Logs'}
           </button>
         </div>
 
+        <div className="flex items-start gap-2 text-xs text-gray-500 bg-gray-50 border border-gray-200/80 rounded-md px-3 py-2">
+          <Info className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
+          <span>
+            這裡提供單純的快速關鍵字與錯誤掃描（每個檔案顯示最新命中行數）。若需要完整檢視檔案、多行上下文或更進階的全專案搜尋，請至 <strong>Node Explorer</strong> 分頁使用 VS Code 查詢。
+          </span>
+        </div>
+
         {report && (
           <div className="flex items-center justify-between pt-2 border-t border-gray-100 flex-wrap gap-2">
             <span className="text-xs text-gray-600">{report.summary}</span>
             <div className="flex items-center gap-2">
+              {matches.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllExpanded}
+                  className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                >
+                  <ChevronsUpDown className="h-3.5 w-3.5 mr-1.5" />
+                  {allExpanded ? 'Collapse All' : 'Expand All'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopyMarkdown}
@@ -220,46 +254,63 @@ export const LogScanner: React.FC<LogScannerProps> = ({
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
           <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
           <div className="text-sm text-blue-900">
-            <p className="font-medium">Support bundle is not yet extracted on disk</p>
+            <p className="font-medium">Support bundle is not yet extracted</p>
             <p className="mt-1">
-              Open the <strong>Node Explorer</strong> tab once for version <code>{selectedVersion}</code> to extract the archive (including <code>nodes/*.zip</code>), then come back and scan logs.
+              Open the <strong>Node Explorer</strong> tab once for version <code>{selectedVersion}</code> to extract the archive (including <code>nodes/*.zip</code>) into code-server, then come back and scan logs.
             </p>
           </div>
         </div>
       )}
 
       {data && data.extracted && (
-        <div className="space-y-4">
-          {data.matches.length === 0 ? (
+        <div className="space-y-3">
+          {matches.length === 0 ? (
             <div className="bg-white rounded-lg border border-gray-200 p-8 text-center text-sm text-gray-500">
               No matching log lines found in {data.summary.filesScanned} scanned files.
             </div>
           ) : (
-            data.matches.map((m) => (
-              <div key={m.relativePath} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-                <div className="px-4 py-2.5 bg-gray-50 border-b flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <FileText className="h-4 w-4 text-indigo-600" />
-                    <span className="text-xs px-2 py-0.5 rounded bg-gray-200 text-gray-700 font-medium uppercase">
-                      {m.source}
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-gray-900">{m.relativePath}</span>
-                  </div>
-                  <span className="text-xs text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full font-medium inline-flex items-center gap-1">
-                    <AlertTriangle className="h-3 w-3" />
-                    {m.totalMatches} match{m.totalMatches > 1 ? 'es' : ''} (showing last {m.lines.length})
-                  </span>
-                </div>
-                <div className="bg-gray-950 text-gray-100 font-mono text-xs p-3 overflow-x-auto space-y-1">
-                  {m.lines.map((line, i) => (
-                    <div key={i} className="whitespace-pre-wrap break-all">
-                      <span className="text-gray-500 select-none mr-2">L{line.lineNumber}</span>
-                      <span>{line.text}</span>
+            matches.map((m) => {
+              const isExpanded = !!expandedFiles[m.relativePath];
+              return (
+                <div key={m.relativePath} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleFileExpanded(m.relativePath)}
+                    className="w-full px-4 py-2.5 bg-gray-50 hover:bg-gray-100/80 border-b border-gray-200 flex items-center justify-between gap-2 flex-wrap text-left transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isExpanded ? (
+                        <ChevronDown className="h-4 w-4 text-gray-500 shrink-0" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 text-gray-500 shrink-0" />
+                      )}
+                      <FileText className="h-4 w-4 text-indigo-600 shrink-0" />
+                      <span className="text-xs px-2 py-0.5 rounded bg-gray-200 text-gray-700 font-medium uppercase shrink-0">
+                        {m.source}
+                      </span>
+                      <span className="font-mono text-xs font-semibold text-gray-900 truncate">{m.relativePath}</span>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full font-medium inline-flex items-center gap-1">
+                        <AlertTriangle className="h-3 w-3" />
+                        {m.totalMatches} match{m.totalMatches > 1 ? 'es' : ''} (last {m.lines.length})
+                      </span>
+                      <span className="text-xs text-gray-500">{isExpanded ? 'Collapse' : 'Expand'}</span>
+                    </div>
+                  </button>
+                  {isExpanded && (
+                    <div className="bg-gray-950 text-gray-100 font-mono text-xs p-3 overflow-x-auto space-y-1">
+                      {m.lines.map((line, i) => (
+                        <div key={i} className="whitespace-pre-wrap break-all">
+                          <span className="text-gray-500 select-none mr-2">L{line.lineNumber}</span>
+                          <span>{line.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

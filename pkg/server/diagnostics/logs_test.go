@@ -33,14 +33,14 @@ func TestRunLogScanner_NodeAndPodLogs(t *testing.T) {
 		Path: tmpDir,
 	}
 
-	// Default error scan (nodes scope)
+	// Default error scan (all scope: node + pod logs)
 	report, err := RunLogScanner(version, "sample-ws", LogScanOptions{})
 	if err != nil {
 		t.Fatalf("RunLogScanner failed: %v", err)
 	}
 	data := report.Data.(*LogScannerData)
-	if !data.Extracted || data.Summary.FilesMatched != 1 || data.Summary.TotalMatches != 1 {
-		t.Fatalf("unexpected node log scan result: %+v", data)
+	if !data.Extracted || data.Summary.FilesMatched != 2 || data.Summary.TotalMatches != 2 {
+		t.Fatalf("unexpected default all-scope log scan result: %+v", data)
 	}
 
 	// Keyword query across all (node + pod) logs

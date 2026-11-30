@@ -84,11 +84,7 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 
 	scope := strings.ToLower(strings.TrimSpace(opts.Scope))
 	if scope != "nodes" && scope != "pods" && scope != "all" {
-		if strings.TrimSpace(opts.Query) != "" {
-			scope = "all"
-		} else {
-			scope = "nodes"
-		}
+		scope = "all"
 	}
 
 	maxPerFile := opts.MaxPerFile

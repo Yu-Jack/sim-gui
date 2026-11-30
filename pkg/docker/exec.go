@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
 )
@@ -22,7 +21,7 @@ func (c *Client) ExecContainer(containerName string, command []string, env []str
 		return "", "", fmt.Errorf("failed to create exec configuration: %w", err)
 	}
 
-	resp, err := c.APIClient.ContainerExecAttach(c.ctx, execIDResp.ID, types.ExecStartCheck{})
+	resp, err := c.APIClient.ContainerExecAttach(c.ctx, execIDResp.ID, container.ExecStartOptions{})
 	if err != nil {
 		return "", "", fmt.Errorf("failed to attach to exec process: %w", err)
 	}

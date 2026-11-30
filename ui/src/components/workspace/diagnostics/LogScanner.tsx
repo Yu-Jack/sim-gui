@@ -206,7 +206,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
         <div className="flex items-start gap-2 text-xs text-gray-500 bg-gray-50 border border-gray-200/80 rounded-md px-3 py-2">
           <Info className="h-4 w-4 text-gray-400 shrink-0 mt-0.5" />
           <span>
-            這裡提供單純的快速關鍵字與錯誤掃描（每個檔案顯示最新命中行數）。若需要完整檢視檔案、多行上下文或更進階的全專案搜尋，請至 <strong>Node Explorer</strong> 分頁使用 VS Code 查詢。
+            This tool provides quick keyword and error scanning (showing the latest matching lines per file). For full file browsing, multi-line context, or advanced search across the entire bundle, use VS Code in the <strong>Node Explorer</strong> tab.
           </span>
         </div>
 

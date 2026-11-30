@@ -1,9 +1,64 @@
 import axios from 'axios';
 import type { Workspace, UpdateStatus } from '../types';
 
+const API_BASE = '/api';
+
 const client = axios.create({
-  baseURL: 'http://localhost:8080/api',
+  baseURL: API_BASE,
 });
+
+const getApiOrigin = () => {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    // When running Vite dev server on 5173, copied cURL commands should still target the Go backend
+    if (window.location.port === '5173') {
+      return 'http://127.0.0.1:8080';
+    }
+    return window.location.origin;
+  }
+  return 'http://127.0.0.1:8080';
+};
+
+const diagnosticPath = (workspaceName: string, versionID: string, module: string) =>
+  `/workspaces/${encodeURIComponent(workspaceName)}/versions/${encodeURIComponent(versionID)}/diagnostics/${module}`;
+
+const fetchDiagnostic = async <T>(
+  workspaceName: string,
+  versionID: string,
+  module: string,
+  params?: Record<string, string | number | undefined>
+) => {
+  const response = await client.get<DiagnosticReport<T>>(diagnosticPath(workspaceName, versionID, module), { params });
+  return response.data;
+};
+
+const fetchDiagnosticMarkdown = async (
+  workspaceName: string,
+  versionID: string,
+  module: string,
+  params?: Record<string, string | number | undefined>
+) => {
+  const response = await client.get<string>(diagnosticPath(workspaceName, versionID, module), {
+    params: { ...params, format: 'markdown' },
+    responseType: 'text',
+  });
+  return response.data;
+};
+
+const buildDiagnosticApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  module: string,
+  params?: Record<string, string | number | undefined>,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  const sp = new URLSearchParams({ format });
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') sp.set(k, String(v));
+    }
+  }
+  return `${getApiOrigin()}${API_BASE}${diagnosticPath(workspaceName, versionID, module)}?${sp.toString()}`;
+};
 
 export const getWorkspaces = async () => {
   const response = await client.get<Workspace[]>('/workspaces');
@@ -326,24 +381,14 @@ export interface DiagnosticReport<T = unknown> {
   warnings?: string[];
 }
 
-export const getDiagnosticsOverview = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<DiagnosticReport<OverviewData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview`
-  );
-  return response.data;
-};
+export const getDiagnosticsOverview = (workspaceName: string, versionID: string) =>
+  fetchDiagnostic<OverviewData>(workspaceName, versionID, 'overview');
 
-export const getDiagnosticsOverviewMarkdown = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview`,
-    { params: { format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+export const getDiagnosticsOverviewMarkdown = (workspaceName: string, versionID: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'overview');
 
-export const getDiagnosticsOverviewApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') => {
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview?format=${format}`;
-};
+export const getDiagnosticsOverviewApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') =>
+  buildDiagnosticApiUrl(workspaceName, versionID, 'overview', undefined, format);
 
 export interface VMCondition {
   type: string;
@@ -490,31 +535,19 @@ export const getDiagnosticsMigrationVMInventory = async (workspaceName: string, 
   return response.data;
 };
 
-export const getDiagnosticsVM = async (
+export const getDiagnosticsVM = (
   workspaceName: string,
   versionID: string,
   namespace: string,
   vmName: string
-) => {
-  const response = await client.get<DiagnosticReport<VMInspectorData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm`,
-    { params: { namespace, vmName } }
-  );
-  return response.data;
-};
+) => fetchDiagnostic<VMInspectorData>(workspaceName, versionID, 'vm', { namespace, vmName });
 
-export const getDiagnosticsVMMarkdown = async (
+export const getDiagnosticsVMMarkdown = (
   workspaceName: string,
   versionID: string,
   namespace: string,
   vmName: string
-) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm`,
-    { params: { namespace, vmName, format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+) => fetchDiagnosticMarkdown(workspaceName, versionID, 'vm', { namespace, vmName });
 
 export const getDiagnosticsVMApiUrl = (
   workspaceName: string,
@@ -522,10 +555,7 @@ export const getDiagnosticsVMApiUrl = (
   namespace: string,
   vmName: string,
   format: 'json' | 'markdown' = 'markdown'
-) => {
-  const params = new URLSearchParams({ namespace, vmName, format });
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/vm?${params.toString()}`;
-};
+) => buildDiagnosticApiUrl(workspaceName, versionID, 'vm', { namespace, vmName }, format);
 
 export interface StorageSummary {
   longhornNodesTotal: number;
@@ -609,28 +639,14 @@ export interface StorageDiagnosticsData {
   unboundPVCs: UnboundPVCInfo[];
 }
 
-export const getDiagnosticsStorage = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<DiagnosticReport<StorageDiagnosticsData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage`
-  );
-  return response.data;
-};
+export const getDiagnosticsStorage = (workspaceName: string, versionID: string) =>
+  fetchDiagnostic<StorageDiagnosticsData>(workspaceName, versionID, 'storage');
 
-export const getDiagnosticsStorageMarkdown = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage`,
-    { params: { format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+export const getDiagnosticsStorageMarkdown = (workspaceName: string, versionID: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'storage');
 
-export const getDiagnosticsStorageApiUrl = (
-  workspaceName: string,
-  versionID: string,
-  format: 'json' | 'markdown' = 'markdown'
-) => {
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage?format=${format}`;
-};
+export const getDiagnosticsStorageApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') =>
+  buildDiagnosticApiUrl(workspaceName, versionID, 'storage', undefined, format);
 
 export interface UpgradeCondition {
   type: string;
@@ -722,28 +738,14 @@ export interface UpgradeDiagnosticsData {
   upgradeLogFiles?: string[];
 }
 
-export const getDiagnosticsUpgrade = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<DiagnosticReport<UpgradeDiagnosticsData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade`
-  );
-  return response.data;
-};
+export const getDiagnosticsUpgrade = (workspaceName: string, versionID: string) =>
+  fetchDiagnostic<UpgradeDiagnosticsData>(workspaceName, versionID, 'upgrade');
 
-export const getDiagnosticsUpgradeMarkdown = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade`,
-    { params: { format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+export const getDiagnosticsUpgradeMarkdown = (workspaceName: string, versionID: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'upgrade');
 
-export const getDiagnosticsUpgradeApiUrl = (
-  workspaceName: string,
-  versionID: string,
-  format: 'json' | 'markdown' = 'markdown'
-) => {
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade?format=${format}`;
-};
+export const getDiagnosticsUpgradeApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') =>
+  buildDiagnosticApiUrl(workspaceName, versionID, 'upgrade', undefined, format);
 
 export interface NetworkSummary {
   nodesTotal: number;
@@ -800,28 +802,14 @@ export interface NetworkDiagnosticsData {
   nads: NADInfo[];
 }
 
-export const getDiagnosticsNetwork = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<DiagnosticReport<NetworkDiagnosticsData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network`
-  );
-  return response.data;
-};
+export const getDiagnosticsNetwork = (workspaceName: string, versionID: string) =>
+  fetchDiagnostic<NetworkDiagnosticsData>(workspaceName, versionID, 'network');
 
-export const getDiagnosticsNetworkMarkdown = async (workspaceName: string, versionID: string) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network`,
-    { params: { format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+export const getDiagnosticsNetworkMarkdown = (workspaceName: string, versionID: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'network');
 
-export const getDiagnosticsNetworkApiUrl = (
-  workspaceName: string,
-  versionID: string,
-  format: 'json' | 'markdown' = 'markdown'
-) => {
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network?format=${format}`;
-};
+export const getDiagnosticsNetworkApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') =>
+  buildDiagnosticApiUrl(workspaceName, versionID, 'network', undefined, format);
 
 export interface DrainNodeStatus {
   name: string;
@@ -887,32 +875,18 @@ export interface DrainDiagnosticsData {
   unevictedPods: DrainBlockingPod[];
 }
 
-export const getDiagnosticsDrain = async (workspaceName: string, versionID: string, node?: string) => {
-  const response = await client.get<DiagnosticReport<DrainDiagnosticsData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain`,
-    { params: node ? { node } : undefined }
-  );
-  return response.data;
-};
+export const getDiagnosticsDrain = (workspaceName: string, versionID: string, node?: string) =>
+  fetchDiagnostic<DrainDiagnosticsData>(workspaceName, versionID, 'drain', node ? { node } : undefined);
 
-export const getDiagnosticsDrainMarkdown = async (workspaceName: string, versionID: string, node?: string) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain`,
-    { params: { format: 'markdown', ...(node ? { node } : {}) }, responseType: 'text' }
-  );
-  return response.data;
-};
+export const getDiagnosticsDrainMarkdown = (workspaceName: string, versionID: string, node?: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'drain', node ? { node } : undefined);
 
 export const getDiagnosticsDrainApiUrl = (
   workspaceName: string,
   versionID: string,
   node?: string,
   format: 'json' | 'markdown' = 'markdown'
-) => {
-  const params = new URLSearchParams({ format });
-  if (node) params.set('node', node);
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain?${params.toString()}`;
-};
+) => buildDiagnosticApiUrl(workspaceName, versionID, 'drain', node ? { node } : undefined, format);
 
 export interface LogLineMatch {
   lineNumber: number;
@@ -951,40 +925,21 @@ export interface LogScanParams {
   maxPerFile?: number;
 }
 
-export const getDiagnosticsLogs = async (
+export const getDiagnosticsLogs = (
   workspaceName: string,
   versionID: string,
   params?: LogScanParams
-) => {
-  const response = await client.get<DiagnosticReport<LogScannerData>>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs`,
-    { params }
-  );
-  return response.data;
-};
+) => fetchDiagnostic<LogScannerData>(workspaceName, versionID, 'logs', params as Record<string, string | number | undefined>);
 
-export const getDiagnosticsLogsMarkdown = async (
+export const getDiagnosticsLogsMarkdown = (
   workspaceName: string,
   versionID: string,
   params?: LogScanParams
-) => {
-  const response = await client.get<string>(
-    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs`,
-    { params: { ...params, format: 'markdown' }, responseType: 'text' }
-  );
-  return response.data;
-};
+) => fetchDiagnosticMarkdown(workspaceName, versionID, 'logs', params as Record<string, string | number | undefined>);
 
 export const getDiagnosticsLogsApiUrl = (
   workspaceName: string,
   versionID: string,
   params?: LogScanParams,
   format: 'json' | 'markdown' = 'markdown'
-) => {
-  const sp = new URLSearchParams({ format });
-  if (params?.query) sp.set('query', params.query);
-  if (params?.scope) sp.set('scope', params.scope);
-  if (params?.node) sp.set('node', params.node);
-  if (params?.maxPerFile) sp.set('maxPerFile', String(params.maxPerFile));
-  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs?${sp.toString()}`;
-};
+) => buildDiagnosticApiUrl(workspaceName, versionID, 'logs', params as Record<string, string | number | undefined>, format);

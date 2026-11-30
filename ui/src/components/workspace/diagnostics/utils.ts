@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { DiagnosticReport } from '../../../api/client';
 
 export function extractApiError(err: unknown, fallback: string): string {
@@ -20,43 +20,47 @@ export function useAutoDiagnostic<T>(
   const [report, setReport] = useState<DiagnosticReport<T> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const reload = useCallback(async () => {
     if (!selectedVersion) return;
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await fetcher(workspaceName, selectedVersion);
-      setReport(data);
+      if (requestIdRef.current === reqId) setReport(data);
     } catch (err: unknown) {
-      setError(extractApiError(err, fallbackError));
-      setReport(null);
+      if (requestIdRef.current === reqId) {
+        setError(extractApiError(err, fallbackError));
+        setReport(null);
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === reqId) setLoading(false);
     }
   }, [workspaceName, selectedVersion, fetcher, fallbackError]);
 
   useEffect(() => {
     if (!selectedVersion) return;
-    let cancelled = false;
+    const reqId = ++requestIdRef.current;
     const load = async () => {
       setLoading(true);
       setError(null);
       try {
         const data = await fetcher(workspaceName, selectedVersion);
-        if (!cancelled) setReport(data);
+        if (requestIdRef.current === reqId) setReport(data);
       } catch (err: unknown) {
-        if (!cancelled) {
+        if (requestIdRef.current === reqId) {
           setError(extractApiError(err, fallbackError));
           setReport(null);
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (requestIdRef.current === reqId) setLoading(false);
       }
     };
     load();
     return () => {
-      cancelled = true;
+      requestIdRef.current++;
     };
   }, [workspaceName, selectedVersion, fetcher, fallbackError]);
 

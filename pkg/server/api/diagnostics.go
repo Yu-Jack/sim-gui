@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
@@ -193,6 +194,37 @@ func (s *Server) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Reques
 	}
 
 	report, err := diagnostics.RunDrainDiagnostics(exec, *version, name, targetNode)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
+func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	maxPerFile := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("maxPerFile")); raw != "" {
+		if n, parseErr := strconv.Atoi(raw); parseErr == nil {
+			maxPerFile = n
+		}
+	}
+
+	report, err := diagnostics.RunLogScanner(*version, name, diagnostics.LogScanOptions{
+		Query:      r.URL.Query().Get("query"),
+		Node:       r.URL.Query().Get("node"),
+		Scope:      r.URL.Query().Get("scope"),
+		MaxPerFile: maxPerFile,
+	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

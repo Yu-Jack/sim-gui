@@ -814,3 +814,94 @@ export const getDiagnosticsNetworkApiUrl = (
 ) => {
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/network?format=${format}`;
 };
+
+export interface DrainNodeStatus {
+  name: string;
+  ready: boolean;
+  unschedulable: boolean;
+  drainRequested: boolean;
+  drainForced: boolean;
+  maintainStatus?: string;
+  activePods: number;
+}
+
+export interface DrainBlockingPod {
+  namespace: string;
+  name: string;
+  nodeName: string;
+  ownerKind?: string;
+  phase: string;
+}
+
+export interface LastReplicaBlocker {
+  nodeName: string;
+  vmNamespace: string;
+  vmName: string;
+  pvcName: string;
+  longhornVolume: string;
+  healthyCount: number;
+}
+
+export interface BlockingPDB {
+  namespace: string;
+  name: string;
+  currentHealthy: number;
+  desiredHealthy: number;
+  expectedPods: number;
+  disruptionsAllowed: number;
+}
+
+export interface StuckMigrationInfo {
+  namespace: string;
+  name: string;
+  vmiName: string;
+  phase: string;
+  sourceNode?: string;
+  targetNode?: string;
+}
+
+export interface DrainSummary {
+  nodesDrainingOrCordoned: number;
+  lastReplicaBlockers: number;
+  blockingPDBs: number;
+  stuckMigrations: number;
+  unevictedPods: number;
+}
+
+export interface DrainDiagnosticsData {
+  targetNode?: string;
+  kubeVirtCPUModel?: string;
+  summary: DrainSummary;
+  nodes: DrainNodeStatus[];
+  lastReplicaBlockers: LastReplicaBlocker[];
+  blockingPDBs: BlockingPDB[];
+  stuckMigrations: StuckMigrationInfo[];
+  unevictedPods: DrainBlockingPod[];
+}
+
+export const getDiagnosticsDrain = async (workspaceName: string, versionID: string, node?: string) => {
+  const response = await client.get<DiagnosticReport<DrainDiagnosticsData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain`,
+    { params: node ? { node } : undefined }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsDrainMarkdown = async (workspaceName: string, versionID: string, node?: string) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain`,
+    { params: { format: 'markdown', ...(node ? { node } : {}) }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsDrainApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  node?: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  const params = new URLSearchParams({ format });
+  if (node) params.set('node', node);
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/drain?${params.toString()}`;
+};

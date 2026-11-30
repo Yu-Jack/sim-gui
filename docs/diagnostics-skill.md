@@ -53,6 +53,12 @@ Inspects Harvester ClusterNetworks, VlanConfigs, VlanStatuses (including partial
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/network?format=markdown"
 ```
 
+### 8. Node Drain / Maintenance Blocker Diagnostics
+Identifies cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted non-DaemonSet pods:
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/drain?format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

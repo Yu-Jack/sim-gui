@@ -357,12 +357,19 @@ export interface VMSummaryInfo {
   namespace: string;
   runStrategy?: string;
   running?: boolean;
+  evictionStrategy?: string;
   printableStatus: string;
   ready: boolean;
   cpuCores?: number;
   memory?: string;
   nodeSelector?: Record<string, string>;
   conditions: VMCondition[];
+}
+
+export interface KubeVirtConfigInfo {
+  cpuModel?: string;
+  allowAutoConverge?: boolean;
+  allowPostCopy?: boolean;
 }
 
 export interface VMIInterfaceInfo {
@@ -420,6 +427,7 @@ export interface VMVolumeChain {
   pvcName?: string;
   pvcPhase?: string;
   storageClass?: string;
+  isThirdPartyCSI?: boolean;
   capacity?: string;
   pvName?: string;
   longhornVolumeName?: string;
@@ -454,6 +462,7 @@ export interface VMEventInfo {
 export interface VMInspectorData {
   vm: VMSummaryInfo;
   vmi: VMISummaryInfo;
+  kubeVirtConfig?: KubeVirtConfigInfo;
   pods: VMPodInfo[];
   migrations: VMMigrationInfo[];
   volumes: VMVolumeChain[];

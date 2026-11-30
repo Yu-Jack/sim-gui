@@ -315,6 +315,16 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                         {data.vmi.guestOS}
                       </span>
                     )}
+                    {data.vm.evictionStrategy && (
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                        Eviction: {data.vm.evictionStrategy}
+                      </span>
+                    )}
+                    {data.kubeVirtConfig && (
+                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-white/80 border border-current/20">
+                        CPU Model: {data.kubeVirtConfig.cpuModel || 'not set'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-sm mt-1">{report.summary}</p>
                 </div>
@@ -458,6 +468,11 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           </td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">
                             {v.capacity || '-'}{v.storageClass ? ` (${v.storageClass})` : ''}
+                            {v.isThirdPartyCSI && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium">
+                                3rd-party CSI
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{v.longhornVolumeName || '-'}</td>
                           <td className="px-4 py-2.5 text-xs">

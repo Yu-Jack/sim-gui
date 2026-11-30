@@ -201,7 +201,15 @@ func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
 	fmt.Fprintf(b, "- **VM**: `%s/%s` | **Status**: `%s` | **Ready**: `%v`\n",
 		vmData.VM.Namespace, vmData.VM.Name, vmData.VM.PrintableStatus, vmData.VM.Ready)
 	if vmData.VM.CPUCores > 0 || vmData.VM.Memory != "" {
-		fmt.Fprintf(b, "- **Compute**: %d vCPU / %s memory\n", vmData.VM.CPUCores, defaultString(vmData.VM.Memory, "-"))
+		fmt.Fprintf(b, "- **Compute**: %d vCPU / %s memory", vmData.VM.CPUCores, defaultString(vmData.VM.Memory, "-"))
+		if vmData.VM.EvictionStrategy != "" {
+			fmt.Fprintf(b, " | **EvictionStrategy**: `%s`", vmData.VM.EvictionStrategy)
+		}
+		b.WriteString("\n")
+	}
+	if vmData.KubeVirtConfig != nil {
+		cpuModel := defaultString(vmData.KubeVirtConfig.CPUModel, "<not set>")
+		fmt.Fprintf(b, "- **KubeVirt Config**: cpuModel=`%s`\n", cpuModel)
 	}
 	if vmData.VMI.Exists {
 		fmt.Fprintf(b, "- **VMI**: phase=`%s`, node=`%s`", vmData.VMI.Phase, defaultString(vmData.VMI.NodeName, "-"))

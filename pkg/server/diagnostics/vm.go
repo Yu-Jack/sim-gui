@@ -23,16 +23,23 @@ type VMCondition struct {
 }
 
 type VMSummaryInfo struct {
-	Name            string            `json:"name"`
-	Namespace       string            `json:"namespace"`
-	RunStrategy     string            `json:"runStrategy,omitempty"`
-	Running         *bool             `json:"running,omitempty"`
-	PrintableStatus string            `json:"printableStatus"`
-	Ready           bool              `json:"ready"`
-	CPUCores        int               `json:"cpuCores,omitempty"`
-	Memory          string            `json:"memory,omitempty"`
-	NodeSelector    map[string]string `json:"nodeSelector,omitempty"`
-	Conditions      []VMCondition     `json:"conditions"`
+	Name             string            `json:"name"`
+	Namespace        string            `json:"namespace"`
+	RunStrategy      string            `json:"runStrategy,omitempty"`
+	Running          *bool             `json:"running,omitempty"`
+	EvictionStrategy string            `json:"evictionStrategy,omitempty"`
+	PrintableStatus  string            `json:"printableStatus"`
+	Ready            bool              `json:"ready"`
+	CPUCores         int               `json:"cpuCores,omitempty"`
+	Memory           string            `json:"memory,omitempty"`
+	NodeSelector     map[string]string `json:"nodeSelector,omitempty"`
+	Conditions       []VMCondition     `json:"conditions"`
+}
+
+type KubeVirtConfigInfo struct {
+	CPUModel          string `json:"cpuModel,omitempty"`
+	AllowAutoConverge *bool  `json:"allowAutoConverge,omitempty"`
+	AllowPostCopy     *bool  `json:"allowPostCopy,omitempty"`
 }
 
 type VMIInterfaceInfo struct {
@@ -90,6 +97,7 @@ type VMVolumeChain struct {
 	PVCName            string `json:"pvcName,omitempty"`
 	PVCPhase           string `json:"pvcPhase,omitempty"`
 	StorageClass       string `json:"storageClass,omitempty"`
+	IsThirdPartyCSI    bool   `json:"isThirdPartyCSI,omitempty"`
 	Capacity           string `json:"capacity,omitempty"`
 	PVName             string `json:"pvName,omitempty"`
 	LonghornVolumeName string `json:"longhornVolumeName,omitempty"`
@@ -122,13 +130,14 @@ type VMEventInfo struct {
 }
 
 type VMInspectorData struct {
-	VM         VMSummaryInfo     `json:"vm"`
-	VMI        VMISummaryInfo    `json:"vmi"`
-	Pods       []VMPodInfo       `json:"pods"`
-	Migrations []VMMigrationInfo `json:"migrations"`
-	Volumes    []VMVolumeChain   `json:"volumes"`
-	Networks   []VMNetworkInfo   `json:"networks"`
-	Events     []VMEventInfo     `json:"events"`
+	VM             VMSummaryInfo       `json:"vm"`
+	VMI            VMISummaryInfo      `json:"vmi"`
+	KubeVirtConfig *KubeVirtConfigInfo `json:"kubeVirtConfig,omitempty"`
+	Pods           []VMPodInfo         `json:"pods"`
+	Migrations     []VMMigrationInfo   `json:"migrations"`
+	Volumes        []VMVolumeChain     `json:"volumes"`
+	Networks       []VMNetworkInfo     `json:"networks"`
+	Events         []VMEventInfo       `json:"events"`
 }
 
 type VMInventory struct {
@@ -218,6 +227,7 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	var (
 		vmRes         kubectlResult
 		vmiRes        kubectlResult
+		kvConfigRes   kubectlResult
 		podsHarvRes   kubectlResult
 		podsKVRes     kubectlResult
 		migrationsRes kubectlResult
@@ -238,6 +248,7 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 
 	run(&vmRes, "get", "virtualmachine.kubevirt.io", vmName, "-n", namespace, "-o", "json")
 	run(&vmiRes, "get", "virtualmachineinstance.kubevirt.io", vmName, "-n", namespace, "-o", "json")
+	run(&kvConfigRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
 	run(&podsHarvRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("harvesterhci.io/vmName=%s", vmName), "-o", "json")
 	run(&podsKVRes, "get", "pods", "-n", namespace, "-l", fmt.Sprintf("vm.kubevirt.io/name=%s", vmName), "-o", "json")
 	run(&migrationsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-n", namespace, "-o", "json")
@@ -255,6 +266,11 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	volSpecs, netSpecs, err := parseVMResource(vmRes.stdout, data, report)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse VirtualMachine %s/%s: %w", namespace, vmName, err)
+	}
+
+	// 1b. Parse KubeVirt cluster config (optional)
+	if kvConfigRes.err == nil && strings.TrimSpace(kvConfigRes.stdout) != "" {
+		data.KubeVirtConfig = parseKubeVirtConfig(kvConfigRes.stdout)
 	}
 
 	// 2. Parse VMI (optional — absent when VM is stopped)
@@ -348,7 +364,8 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 			Running     *bool  `json:"running"`
 			Template    struct {
 				Spec struct {
-					NodeSelector map[string]string `json:"nodeSelector"`
+					EvictionStrategy string            `json:"evictionStrategy"`
+					NodeSelector     map[string]string `json:"nodeSelector"`
 					Domain       struct {
 						CPU struct {
 							Cores   int `json:"cores"`
@@ -396,16 +413,17 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 	}
 
 	data.VM = VMSummaryInfo{
-		Name:            vm.Metadata.Name,
-		Namespace:       vm.Metadata.Namespace,
-		RunStrategy:     vm.Spec.RunStrategy,
-		Running:         vm.Spec.Running,
-		PrintableStatus: defaultString(vm.Status.PrintableStatus, "Unknown"),
-		Ready:           vm.Status.Ready,
-		CPUCores:        cores,
-		Memory:          mem,
-		NodeSelector:    vm.Spec.Template.Spec.NodeSelector,
-		Conditions:      vm.Status.Conditions,
+		Name:             vm.Metadata.Name,
+		Namespace:        vm.Metadata.Namespace,
+		RunStrategy:      vm.Spec.RunStrategy,
+		Running:          vm.Spec.Running,
+		EvictionStrategy: vm.Spec.Template.Spec.EvictionStrategy,
+		PrintableStatus:  defaultString(vm.Status.PrintableStatus, "Unknown"),
+		Ready:            vm.Status.Ready,
+		CPUCores:         cores,
+		Memory:           mem,
+		NodeSelector:     vm.Spec.Template.Spec.NodeSelector,
+		Conditions:       vm.Status.Conditions,
 	}
 	if data.VM.Conditions == nil {
 		data.VM.Conditions = []VMCondition{}
@@ -858,6 +876,9 @@ func linkVMStorage(
 			if !foundLH {
 				lh, foundLH = lhByPVC[chain.PVCName]
 			}
+			if !foundLH && chain.StorageClass != "" && !strings.Contains(strings.ToLower(chain.StorageClass), "longhorn") {
+				chain.IsThirdPartyCSI = true
+			}
 			if foundLH {
 				chain.LonghornVolumeName = lh.Name
 				chain.LonghornState = lh.State
@@ -1087,6 +1108,28 @@ func parseVMEvents(
 	}
 
 	return nil
+}
+
+func parseKubeVirtConfig(raw string) *KubeVirtConfigInfo {
+	var kv struct {
+		Spec struct {
+			Configuration struct {
+				CPUModel   string `json:"cpuModel"`
+				Migrations struct {
+					AllowAutoConverge *bool `json:"allowAutoConverge"`
+					AllowPostCopy     *bool `json:"allowPostCopy"`
+				} `json:"migrations"`
+			} `json:"configuration"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(raw), &kv); err != nil {
+		return nil
+	}
+	return &KubeVirtConfigInfo{
+		CPUModel:          kv.Spec.Configuration.CPUModel,
+		AllowAutoConverge: kv.Spec.Configuration.Migrations.AllowAutoConverge,
+		AllowPostCopy:     kv.Spec.Configuration.Migrations.AllowPostCopy,
+	}
 }
 
 func buildVMSummaryText(data *VMInspectorData, counts FindingCounts) string {

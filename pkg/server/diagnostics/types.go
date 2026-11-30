@@ -1,0 +1,166 @@
+package diagnostics
+
+import "time"
+
+type Severity string
+
+const (
+	SeverityCritical Severity = "critical"
+	SeverityWarning  Severity = "warning"
+	SeverityInfo     Severity = "info"
+)
+
+type HealthStatus string
+
+const (
+	HealthStatusHealthy  HealthStatus = "healthy"
+	HealthStatusDegraded HealthStatus = "degraded"
+	HealthStatusCritical HealthStatus = "critical"
+	HealthStatusUnknown  HealthStatus = "unknown"
+)
+
+type Finding struct {
+	Severity   Severity `json:"severity"`
+	Category   string   `json:"category"`
+	Resource   string   `json:"resource,omitempty"`
+	Title      string   `json:"title"`
+	Message    string   `json:"message"`
+	Suggestion string   `json:"suggestion,omitempty"`
+}
+
+type FindingCounts struct {
+	Critical int `json:"critical"`
+	Warning  int `json:"warning"`
+	Info     int `json:"info"`
+}
+
+type BundleMetadata struct {
+	BundleName           string `json:"bundleName,omitempty" yaml:"bundlename"`
+	BundleVersion        string `json:"bundleVersion,omitempty" yaml:"bundleversion"`
+	KubernetesVersion    string `json:"kubernetesVersion,omitempty" yaml:"kubernetesversion"`
+	ProjectNamespaceUUID string `json:"projectNamespaceUUID,omitempty" yaml:"projectnamespaceuuid"`
+	BundleCreatedAt      string `json:"bundleCreatedAt,omitempty" yaml:"bundlecreatedat"`
+	IssueURL             string `json:"issueURL,omitempty" yaml:"issueurl"`
+	IssueDescription     string `json:"issueDescription,omitempty" yaml:"issuedescription"`
+}
+
+type BundleContext struct {
+	VersionType         string          `json:"versionType"`
+	ExtractedDir        string          `json:"extractedDir,omitempty"`
+	HasExtractedFiles   bool            `json:"hasExtractedFiles"`
+	HasNodeLogs         bool            `json:"hasNodeLogs"`
+	HasPodLogs          bool            `json:"hasPodLogs"`
+	Metadata            *BundleMetadata `json:"metadata,omitempty"`
+	BundleErrorCount    int             `json:"bundleErrorCount,omitempty"`
+	ActionableErrorLogs []string        `json:"actionableErrorLogs,omitempty"`
+}
+
+type DiagnosticReport struct {
+	Module        string         `json:"module"`
+	Workspace     string         `json:"workspace"`
+	VersionID     string         `json:"versionID"`
+	GeneratedAt   time.Time      `json:"generatedAt"`
+	Status        HealthStatus   `json:"status"`
+	Summary       string         `json:"summary"`
+	Counts        FindingCounts  `json:"counts"`
+	Findings      []Finding      `json:"findings"`
+	BundleContext *BundleContext `json:"bundleContext,omitempty"`
+	Data          any            `json:"data,omitempty"`
+	Warnings      []string       `json:"warnings,omitempty"`
+}
+
+type SchemaParameter struct {
+	Name        string `json:"name"`
+	In          string `json:"in"` // path or query
+	Required    bool   `json:"required"`
+	Description string `json:"description"`
+	Default     string `json:"default,omitempty"`
+}
+
+type ModuleSchema struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Status      string            `json:"status"` // available | planned
+	Method      string            `json:"method"`
+	Endpoint    string            `json:"endpoint"`
+	Description string            `json:"description"`
+	Parameters  []SchemaParameter `json:"parameters"`
+}
+
+type DiagnosticsSchema struct {
+	Version       string         `json:"version"`
+	Description   string         `json:"description"`
+	Formats       []string       `json:"formats"`
+	SkillWorkflow []string       `json:"skillWorkflow"`
+	Modules       []ModuleSchema `json:"modules"`
+}
+
+func BuildSchema() DiagnosticsSchema {
+	commonParams := []SchemaParameter{
+		{Name: "name", In: "path", Required: true, Description: "Workspace name (ID)"},
+		{Name: "versionID", In: "path", Required: true, Description: "Version ID (e.g., v1, v2)"},
+		{Name: "format", In: "query", Required: false, Default: "json", Description: "Response format: json or markdown (also supports Accept: text/markdown)"},
+	}
+
+	return DiagnosticsSchema{
+		Version:     "v1",
+		Description: "Harvester Diagnostics Suite API for fast structured triage and AI Skill integration.",
+		Formats:     []string{"json", "markdown"},
+		SkillWorkflow: []string{
+			"1. List workspaces via GET /api/workspaces to find workspace name and versionID.",
+			"2. Call GET /api/workspaces/{name}/versions/{versionID}/diagnostics/overview?format=markdown for fast cluster-wide triage.",
+			"3. Inspect findings and bundleContext.extractedDir returned by overview.",
+			"4. Drill down into module endpoints (vm, storage, upgrade, network) or search raw logs under bundleContext.extractedDir (logs/, nodes/*/logs/) using harvester-support skills.",
+		},
+		Modules: []ModuleSchema{
+			{
+				ID:          "overview",
+				Name:        "Cluster Health Overview",
+				Status:      "available",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/overview",
+				Description: "Cluster-wide triage summary covering nodes, unhealthy pods, Longhorn volumes, VMs, Harvester upgrades, warning events, and support bundle metadata.",
+				Parameters:  commonParams,
+			},
+			{
+				ID:          "vm",
+				Name:        "VM 360° Inspector",
+				Status:      "planned",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/vm",
+				Description: "End-to-end VM inspection linking VM, VMI, virt-launcher pods, migrations, PVCs, Longhorn volumes, networks, and events.",
+				Parameters: append(append([]SchemaParameter{}, commonParams...),
+					SchemaParameter{Name: "namespace", In: "query", Required: true, Description: "VM namespace"},
+					SchemaParameter{Name: "vmName", In: "query", Required: true, Description: "VirtualMachine name"},
+				),
+			},
+			{
+				ID:          "storage",
+				Name:        "Storage / Longhorn Diagnostics",
+				Status:      "planned",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/storage",
+				Description: "Longhorn node disks, volumes, replicas, and PVC/PV binding health.",
+				Parameters:  commonParams,
+			},
+			{
+				ID:          "upgrade",
+				Name:        "Upgrade Diagnostics",
+				Status:      "planned",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/upgrade",
+				Description: "Harvester Upgrade CR state machine, per-node pre/post-draining status, system-upgrade-controller plans/jobs, and upgrade logs.",
+				Parameters:  commonParams,
+			},
+			{
+				ID:          "network",
+				Name:        "Network / VLAN Diagnostics",
+				Status:      "planned",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/network",
+				Description: "ClusterNetwork, VlanConfig, VlanStatus, and NetworkAttachmentDefinition consistency checks.",
+				Parameters:  commonParams,
+			},
+		},
+	}
+}

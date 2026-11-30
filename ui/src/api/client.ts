@@ -596,3 +596,87 @@ export const getDiagnosticsStorageApiUrl = (
 ) => {
   return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/storage?format=${format}`;
 };
+
+export interface UpgradeCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface UpgradeNodeStatus {
+  nodeName: string;
+  state: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface UpgradeDetail {
+  namespace: string;
+  name: string;
+  targetVersion: string;
+  previousVersion?: string;
+  state: string;
+  completed: boolean;
+  failed: boolean;
+  creationTime?: string;
+  conditions: UpgradeCondition[];
+  nodeStatuses: UpgradeNodeStatus[];
+}
+
+export interface UpgradePlanInfo {
+  name: string;
+  version?: string;
+  latestHash?: string;
+  applying?: string[];
+}
+
+export interface UpgradeJobInfo {
+  namespace: string;
+  name: string;
+  active: number;
+  succeeded: number;
+  failed: number;
+  status: string;
+}
+
+export interface UpgradeSummary {
+  upgradesTotal: number;
+  upgradesFailed: number;
+  upgradesActive: number;
+  plansTotal: number;
+  jobsTotal: number;
+  jobsFailed: number;
+  logFilesFound: number;
+}
+
+export interface UpgradeDiagnosticsData {
+  summary: UpgradeSummary;
+  upgrades: UpgradeDetail[];
+  plans: UpgradePlanInfo[];
+  jobs: UpgradeJobInfo[];
+  upgradeLogFiles?: string[];
+}
+
+export const getDiagnosticsUpgrade = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<DiagnosticReport<UpgradeDiagnosticsData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade`
+  );
+  return response.data;
+};
+
+export const getDiagnosticsUpgradeMarkdown = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade`,
+    { params: { format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsUpgradeApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => {
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/upgrade?format=${format}`;
+};

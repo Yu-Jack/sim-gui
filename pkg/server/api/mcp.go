@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gopkg.in/yaml.v3"
 )
 
 type emptyInput struct{}
@@ -44,6 +47,19 @@ type logScanInput struct {
 	Node       string `json:"node,omitempty" jsonschema:"Optional node name filter for node logs"`
 	MaxPerFile int    `json:"maxPerFile,omitempty" jsonschema:"Maximum matching lines returned per file (default 15, max 50)"`
 	Format     string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
+}
+
+type kubeconfigInput struct {
+	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID string `json:"versionID,omitempty" jsonschema:"Optional version ID (e.g. v1). If omitted, exports merged kubeconfig for all running versions in the workspace."`
+}
+
+type resourceHistoryInput struct {
+	Workspace    string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	ResourceType string `json:"resourceType" jsonschema:"Kubernetes resource type (e.g. virtualmachine, pod, node, setting, volume.longhorn.io)"`
+	Name         string `json:"name" jsonschema:"Resource name"`
+	Namespace    string `json:"namespace,omitempty" jsonschema:"Resource namespace (omit for cluster-scoped resources like node or setting)"`
+	Section      string `json:"section,omitempty" jsonschema:"YAML section to return: all (default), spec, or status"`
 }
 
 func (s *Server) newMCPHandler() http.Handler {
@@ -175,6 +191,74 @@ func (s *Server) newMCPHandler() http.Handler {
 		return formatMCPDiagnosticResult(report, in.Format)
 	})
 
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "sim_get_kubeconfig",
+		Description: "Write the workspace (or single version) kubeconfig to a local temp file (/tmp/sim-<workspace>.kubeconfig) and return its path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in kubeconfigInput) (*mcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		verID := strings.TrimSpace(in.VersionID)
+		if wsName == "" {
+			return nil, nil, fmt.Errorf("workspace is required")
+		}
+
+		data, contexts, err := s.buildWorkspaceKubeconfig(wsName, verID)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		safeName := sanitizeFileToken(wsName)
+		fileName := fmt.Sprintf("sim-%s.kubeconfig", safeName)
+		if verID != "" {
+			fileName = fmt.Sprintf("sim-%s-%s.kubeconfig", safeName, sanitizeFileToken(verID))
+		}
+		outPath := filepath.Join(os.TempDir(), fileName)
+		if err := os.WriteFile(outPath, data, 0o600); err != nil {
+			return nil, nil, fmt.Errorf("failed to write kubeconfig file: %w", err)
+		}
+
+		var b strings.Builder
+		fmt.Fprintf(&b, "# Kubeconfig Ready for Workspace `%s`\n\n", wsName)
+		fmt.Fprintf(&b, "- **File Path**: `%s`\n", outPath)
+		fmt.Fprintf(&b, "- **Available Contexts (%d)**: `%s`\n\n", len(contexts), strings.Join(contexts, "`, `"))
+		b.WriteString("## Usage\n\n```bash\n")
+		fmt.Fprintf(&b, "export KUBECONFIG=%s\n", outPath)
+		if len(contexts) > 0 {
+			fmt.Fprintf(&b, "kubectl --context %s get nodes\n", contexts[0])
+		}
+		b.WriteString("```\n")
+		return textToolResult(b.String()), nil, nil
+	})
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "sim_resource_history",
+		Description: "Fetch and compare a Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in resourceHistoryInput) (*mcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		resType := strings.TrimSpace(in.ResourceType)
+		resName := strings.TrimSpace(in.Name)
+		ns := strings.TrimSpace(in.Namespace)
+		if wsName == "" || resType == "" || resName == "" {
+			return nil, nil, fmt.Errorf("workspace, resourceType, and name are required")
+		}
+
+		resourceRef := fmt.Sprintf("%s/%s", resType, resName)
+		if ns != "" {
+			resourceRef = fmt.Sprintf("%s/%s/%s", ns, resType, resName)
+		}
+
+		results, err := s.collectResourceHistory(wsName, resourceRef)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		section := strings.ToLower(strings.TrimSpace(in.Section))
+		if section != "spec" && section != "status" {
+			section = "all"
+		}
+
+		return textToolResult(formatResourceHistoryMarkdown(wsName, resourceRef, section, results)), nil, nil
+	})
+
 	return mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
 		return mcpServer
 	}, &mcp.StreamableHTTPOptions{
@@ -215,4 +299,113 @@ func textToolResult(text string) *mcp.CallToolResult {
 			&mcp.TextContent{Text: text},
 		},
 	}
+}
+
+func sanitizeFileToken(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "workspace"
+	}
+	return b.String()
+}
+
+func extractCleanYAMLSection(rawYAML, section string) string {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(rawYAML), &doc); err != nil || doc == nil {
+		return rawYAML
+	}
+
+	if section == "spec" {
+		spec, ok := doc["spec"]
+		if !ok {
+			return "# (no spec field)\n"
+		}
+		out, err := yaml.Marshal(spec)
+		if err != nil {
+			return rawYAML
+		}
+		return string(out)
+	}
+
+	if section == "status" {
+		status, ok := doc["status"]
+		if !ok {
+			return "# (no status field)\n"
+		}
+		out, err := yaml.Marshal(status)
+		if err != nil {
+			return rawYAML
+		}
+		return string(out)
+	}
+
+	// Default "all": strip noisy Kubernetes metadata fields
+	if meta, ok := doc["metadata"].(map[string]any); ok {
+		delete(meta, "managedFields")
+		delete(meta, "resourceVersion")
+		delete(meta, "uid")
+		delete(meta, "generation")
+	}
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return rawYAML
+	}
+	return string(out)
+}
+
+func formatResourceHistoryMarkdown(workspace, resourceRef, section string, results []ResourceVersionResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Resource History: `%s`\n\n", resourceRef)
+	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Section**: `%s`\n\n", workspace, section)
+
+	cleaned := make([]string, len(results))
+	for i, r := range results {
+		if r.Status == "found" {
+			cleaned[i] = extractCleanYAMLSection(r.Content, section)
+		}
+	}
+
+	// Quick cross-version change summary
+	b.WriteString("## Version Comparison Summary\n\n")
+	var prevVer, prevContent string
+	for i, r := range results {
+		if r.Status != "found" {
+			fmt.Fprintf(&b, "- **`%s`**: %s (%s)\n", r.VersionID, r.Status, strings.TrimSpace(r.Error))
+			continue
+		}
+		if prevVer == "" {
+			fmt.Fprintf(&b, "- **`%s`**: found (baseline)\n", r.VersionID)
+		} else if cleaned[i] == prevContent {
+			fmt.Fprintf(&b, "- **`%s`**: identical to `%s`\n", r.VersionID, prevVer)
+		} else {
+			fmt.Fprintf(&b, "- **`%s`**: **CHANGED** compared to `%s`\n", r.VersionID, prevVer)
+		}
+		prevVer = r.VersionID
+		prevContent = cleaned[i]
+	}
+
+	// Emit YAML per version, deduplicating identical consecutive versions to save tokens
+	prevVer = ""
+	prevContent = ""
+	for i, r := range results {
+		if r.Status != "found" {
+			continue
+		}
+		if prevVer != "" && cleaned[i] == prevContent {
+			fmt.Fprintf(&b, "\n## Version `%s`\n\n*(Identical to `%s`)*\n", r.VersionID, prevVer)
+			continue
+		}
+		fmt.Fprintf(&b, "\n## Version `%s` (`%s`)\n\n```yaml\n%s```\n", r.VersionID, section, cleaned[i])
+		prevVer = r.VersionID
+		prevContent = cleaned[i]
+	}
+
+	return b.String()
 }

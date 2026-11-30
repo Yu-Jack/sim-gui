@@ -23,10 +23,11 @@ jobs:
           cache: yarn
           cache-dependency-path: ui/yarn.lock
 
-      - name: Build UI
+      - name: Lint and Build UI
         working-directory: ui
         run: |
           yarn install --frozen-lockfile
+          yarn lint
           yarn build
 
       - name: Embed UI assets

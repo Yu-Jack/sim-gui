@@ -405,9 +405,9 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
                             <div>{v.currentNodeID || '-'}</div>
                             {v.replicas && v.replicas.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1">
+                              <div className="space-y-1 mt-1">
                                 {v.replicas.map((r) => (
-                                  <span
+                                  <div
                                     key={r.name}
                                     className={`px-1.5 py-0.5 rounded text-[10px] ${
                                       r.currentState.toLowerCase() === 'running' && !r.failedAt
@@ -415,8 +415,11 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                                         : 'bg-red-50 text-red-800'
                                     }`}
                                   >
-                                    {r.nodeID || '?'} ({r.currentState})
-                                  </span>
+                                    <span className="font-semibold">{r.nodeID || '?'}</span> ({r.currentState})
+                                    {r.dataPath && (
+                                      <div className="text-[10px] opacity-80 break-all select-all">{r.dataPath}</div>
+                                    )}
+                                  </div>
                                 ))}
                               </div>
                             )}

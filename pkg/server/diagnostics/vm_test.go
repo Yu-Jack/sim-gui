@@ -148,7 +148,13 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				stdout: `{
 					"items": [{
 						"metadata": {"name": "pvc-12345-r-1"},
-						"spec": {"volumeName": "pvc-12345", "nodeID": "node-1", "desireState": "running"},
+						"spec": {
+							"volumeName": "pvc-12345",
+							"nodeID": "node-1",
+							"desireState": "running",
+							"diskPath": "/var/lib/harvester/defaultdisk",
+							"dataDirectoryName": "pvc-12345-abc123"
+						},
 						"status": {"currentState": "running", "instanceManagerName": "instance-manager-1"}
 					}]
 				}`,
@@ -210,6 +216,9 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 	}
 	if vmData.Volumes[0].AccessMode != "rwx" || vmData.Volumes[0].DataEngine != "v1" || len(vmData.Volumes[0].Replicas) != 1 {
 		t.Errorf("expected enriched Longhorn volume details and replicas, got %+v", vmData.Volumes[0])
+	}
+	if vmData.Volumes[0].Replicas[0].DataPath != "/var/lib/harvester/defaultdisk/replicas/pvc-12345-abc123" {
+		t.Errorf("unexpected replica dataPath: %q", vmData.Volumes[0].Replicas[0].DataPath)
 	}
 	if len(vmData.Networks) != 1 || vmData.Networks[0].Bridge != "mgmt-br" || vmData.Networks[0].VlanID == nil || *vmData.Networks[0].VlanID != 100 {
 		t.Errorf("unexpected networks: %+v", vmData.Networks)

@@ -484,6 +484,9 @@ export interface VMVolumeReplicaInfo {
   desireState?: string;
   currentState: string;
   instanceManagerName?: string;
+  diskPath?: string;
+  dataDirectoryName?: string;
+  dataPath?: string;
   failedAt?: string;
 }
 

@@ -102,6 +102,9 @@ type VMVolumeReplicaInfo struct {
 	DesireState         string `json:"desireState,omitempty"`
 	CurrentState        string `json:"currentState"`
 	InstanceManagerName string `json:"instanceManagerName,omitempty"`
+	DiskPath            string `json:"diskPath,omitempty"`
+	DataDirectoryName   string `json:"dataDirectoryName,omitempty"`
+	DataPath            string `json:"dataPath,omitempty"`
 	FailedAt            string `json:"failedAt,omitempty"`
 }
 
@@ -931,10 +934,12 @@ func linkVMStorage(
 					Name string `json:"name"`
 				} `json:"metadata"`
 				Spec struct {
-					VolumeName  string `json:"volumeName"`
-					NodeID      string `json:"nodeID"`
-					DesireState string `json:"desireState"`
-					FailedAt    string `json:"failedAt"`
+					VolumeName        string `json:"volumeName"`
+					NodeID            string `json:"nodeID"`
+					DesireState       string `json:"desireState"`
+					DiskPath          string `json:"diskPath"`
+					DataDirectoryName string `json:"dataDirectoryName"`
+					FailedAt          string `json:"failedAt"`
 				} `json:"spec"`
 				Status struct {
 					CurrentState        string `json:"currentState"`
@@ -947,12 +952,22 @@ func linkVMStorage(
 				if item.Spec.VolumeName == "" {
 					continue
 				}
+				dataPath := ""
+				diskPath := strings.TrimRight(item.Spec.DiskPath, "/")
+				if diskPath != "" && item.Spec.DataDirectoryName != "" {
+					dataPath = fmt.Sprintf("%s/replicas/%s", diskPath, item.Spec.DataDirectoryName)
+				} else if diskPath != "" {
+					dataPath = diskPath
+				}
 				replicasByVol[item.Spec.VolumeName] = append(replicasByVol[item.Spec.VolumeName], VMVolumeReplicaInfo{
 					Name:                item.Metadata.Name,
 					NodeID:              item.Spec.NodeID,
 					DesireState:         item.Spec.DesireState,
 					CurrentState:        item.Status.CurrentState,
 					InstanceManagerName: item.Status.InstanceManagerName,
+					DiskPath:            item.Spec.DiskPath,
+					DataDirectoryName:   item.Spec.DataDirectoryName,
+					DataPath:            dataPath,
 					FailedAt:            item.Spec.FailedAt,
 				})
 			}

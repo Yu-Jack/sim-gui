@@ -35,6 +35,12 @@ Inspects a single VirtualMachine end-to-end (VM, VMI, virt-launcher pods, migrat
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/vm?namespace=<ns>&vmName=<vm>&format=markdown"
 ```
 
+### 5. Storage / Longhorn Diagnostics
+Inspects Longhorn nodes, disk space/schedulability, volumes, failed replicas, and unbound PVCs/PVs:
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/storage?format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

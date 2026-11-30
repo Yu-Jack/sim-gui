@@ -3,6 +3,7 @@ import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network } from 
 import type { Version } from '../../types';
 import { ClusterOverview } from './diagnostics/ClusterOverview';
 import { VMInspector } from './diagnostics/VMInspector';
+import { StorageDiagnostics } from './diagnostics/StorageDiagnostics';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
 
 type DiagnosticModule = 'overview' | 'migration' | 'vm' | 'storage' | 'upgrade' | 'network';
@@ -25,8 +26,8 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
   }[] = [
     { id: 'overview', label: 'Cluster Overview', icon: Activity },
     { id: 'vm', label: 'VM Inspector', icon: Monitor },
+    { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive },
     { id: 'migration', label: 'Live Migration', icon: GitBranch },
-    { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive, planned: true },
     { id: 'upgrade', label: 'Upgrade', icon: ArrowUpCircle, planned: true },
     { id: 'network', label: 'Network / VLAN', icon: Network, planned: true },
   ];
@@ -81,12 +82,20 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
         />
       )}
 
+      {activeModule === 'storage' && (
+        <StorageDiagnostics
+          workspaceName={workspaceName}
+          versions={versions}
+          selectedVersion={effectiveVersion}
+          onVersionChange={setSelectedVersion}
+        />
+      )}
+
       {activeModule === 'migration' && (
         <LiveMigrationCheck workspaceName={workspaceName} versions={versions} />
       )}
 
-      {(activeModule === 'storage' ||
-        activeModule === 'upgrade' ||
+      {(activeModule === 'upgrade' ||
         activeModule === 'network') && (
         <div className="bg-white rounded-lg border border-dashed border-gray-300 p-8 text-center">
           <p className="text-sm font-medium text-gray-900">

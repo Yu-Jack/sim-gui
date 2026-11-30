@@ -195,6 +195,17 @@ func BuildSchema() DiagnosticsSchema {
 				Description: "ClusterNetwork, VlanConfig, VlanStatus, and NetworkAttachmentDefinition consistency checks.",
 				Parameters:  commonParams,
 			},
+			{
+				ID:          "drain",
+				Name:        "Node Drain / Maintenance Blocker",
+				Status:      "available",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/drain",
+				Description: "Identifies Maintenance Mode and Node Drain blockers: cordoned/draining nodes, Last Healthy Replica VMs, zero-disruption PDBs, stuck VMIMs, and un-evicted pods.",
+				Parameters: append(append([]SchemaParameter{}, commonParams...),
+					SchemaParameter{Name: "node", In: "query", Required: false, Description: "Optional node name to scope the drain check"},
+				),
+			},
 		},
 	}
 }

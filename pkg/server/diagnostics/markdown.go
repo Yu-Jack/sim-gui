@@ -67,6 +67,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if netData, ok := report.Data.(*NetworkDiagnosticsData); ok && netData != nil {
 		writeNetworkMarkdown(&b, netData)
 	}
+	if drainData, ok := report.Data.(*DrainDiagnosticsData); ok && drainData != nil {
+		writeDrainMarkdown(&b, drainData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -436,6 +439,39 @@ func writeNetworkMarkdown(b *strings.Builder, net *NetworkDiagnosticsData) {
 			}
 			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | `%s` | %s |\n",
 				n.Namespace, n.Name, defaultString(n.ClusterNetwork, "-"), defaultString(n.Bridge, "-"), vlan)
+		}
+	}
+}
+
+func writeDrainMarkdown(b *strings.Builder, d *DrainDiagnosticsData) {
+	b.WriteString("\n## Node Drain / Maintenance Blocker Summary\n\n")
+	fmt.Fprintf(b, "- **Cordoned/Draining Nodes**: %d | **Last-Replica Blockers**: %d | **Blocking PDBs**: %d | **Stuck Migrations**: %d | **Un-evicted Pods**: %d\n",
+		d.Summary.NodesDrainingOrCordoned, d.Summary.LastReplicaBlockers, d.Summary.BlockingPDBs, d.Summary.StuckMigrations, d.Summary.UnevictedPods)
+
+	if len(d.LastReplicaBlockers) > 0 {
+		b.WriteString("\n### Last Healthy Replica Blockers\n\n")
+		b.WriteString("| Node | VM | PVC | Longhorn Volume |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, r := range d.LastReplicaBlockers {
+			fmt.Fprintf(b, "| `%s` | `%s/%s` | `%s` | `%s` |\n", r.NodeName, r.VMNamespace, r.VMName, r.PVCName, r.LonghornVolume)
+		}
+	}
+
+	if len(d.BlockingPDBs) > 0 {
+		b.WriteString("\n### Zero-Disruption PDBs\n\n")
+		b.WriteString("| Namespace | PDB | Healthy / Desired | Expected |\n")
+		b.WriteString("| --- | --- | --- | ---: |\n")
+		for _, p := range d.BlockingPDBs {
+			fmt.Fprintf(b, "| `%s` | `%s` | %d / %d | %d |\n", p.Namespace, p.Name, p.CurrentHealthy, p.DesiredHealthy, p.ExpectedPods)
+		}
+	}
+
+	if len(d.StuckMigrations) > 0 {
+		b.WriteString("\n### Active / Stuck Migrations\n\n")
+		b.WriteString("| Migration | VM | Phase | Source → Target |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, m := range d.StuckMigrations {
+			fmt.Fprintf(b, "| `%s/%s` | `%s` | %s | `%s` → `%s` |\n", m.Namespace, m.Name, m.VMIName, m.Phase, defaultString(m.SourceNode, "-"), defaultString(m.TargetNode, "-"))
 		}
 	}
 }

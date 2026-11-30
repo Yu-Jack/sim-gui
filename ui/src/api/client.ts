@@ -178,3 +178,167 @@ export const checkLiveMigration = async (workspaceName: string, versionID: strin
   });
   return response.data;
 };
+
+export type DiagnosticSeverity = 'critical' | 'warning' | 'info';
+export type HealthStatus = 'healthy' | 'degraded' | 'critical' | 'unknown';
+
+export interface DiagnosticFinding {
+  severity: DiagnosticSeverity;
+  category: string;
+  resource?: string;
+  title: string;
+  message: string;
+  suggestion?: string;
+}
+
+export interface FindingCounts {
+  critical: number;
+  warning: number;
+  info: number;
+}
+
+export interface BundleMetadata {
+  bundleName?: string;
+  bundleVersion?: string;
+  kubernetesVersion?: string;
+  projectNamespaceUUID?: string;
+  bundleCreatedAt?: string;
+  issueURL?: string;
+  issueDescription?: string;
+}
+
+export interface BundleContext {
+  versionType: string;
+  extractedDir?: string;
+  hasExtractedFiles: boolean;
+  hasNodeLogs: boolean;
+  hasPodLogs: boolean;
+  metadata?: BundleMetadata;
+  bundleErrorCount?: number;
+  actionableErrorLogs?: string[];
+}
+
+export interface OverviewSummary {
+  nodesTotal: number;
+  nodesReady: number;
+  nodesNotReady: number;
+  nodesUnschedulable: number;
+  podsTotal: number;
+  podsUnhealthy: number;
+  volumesTotal: number;
+  volumesHealthy: number;
+  volumesDegraded: number;
+  volumesFaulted: number;
+  volumesDetached: number;
+  vmsTotal: number;
+  vmsRunning: number;
+  vmsStopped: number;
+  vmsAbnormal: number;
+  upgradesTotal: number;
+  warningEventsTotal: number;
+}
+
+export interface NodeOverview {
+  name: string;
+  ready: boolean;
+  unschedulable: boolean;
+  roles: string[];
+  kubeletVersion: string;
+  osImage: string;
+  pressures: string[];
+  taints: string[];
+  readyMessage?: string;
+}
+
+export interface UnhealthyPod {
+  namespace: string;
+  name: string;
+  phase: string;
+  reason: string;
+  restarts: number;
+  nodeName: string;
+  readyCount: string;
+}
+
+export interface UnhealthyVolume {
+  name: string;
+  state: string;
+  robustness: string;
+  nodeID: string;
+  pvcName?: string;
+  pvcNamespace?: string;
+  size?: string;
+}
+
+export interface AbnormalVM {
+  namespace: string;
+  name: string;
+  printableStatus: string;
+  ready: boolean;
+  reason?: string;
+}
+
+export interface UpgradeOverview {
+  namespace: string;
+  name: string;
+  version: string;
+  state: string;
+  completed: boolean;
+  failed: boolean;
+  message?: string;
+}
+
+export interface WarningEventOverview {
+  namespace: string;
+  reason: string;
+  involvedKind: string;
+  involvedName: string;
+  message: string;
+  count: number;
+  lastTimestamp: string;
+}
+
+export interface OverviewData {
+  harvesterVersion?: string;
+  kubernetesVersion?: string;
+  summary: OverviewSummary;
+  nodes: NodeOverview[];
+  unhealthyPods: UnhealthyPod[];
+  unhealthyVolumes: UnhealthyVolume[];
+  abnormalVMs: AbnormalVM[];
+  upgrades: UpgradeOverview[];
+  recentWarningEvents: WarningEventOverview[];
+}
+
+export interface DiagnosticReport<T = unknown> {
+  module: string;
+  workspace: string;
+  versionID: string;
+  generatedAt: string;
+  status: HealthStatus;
+  summary: string;
+  counts: FindingCounts;
+  findings: DiagnosticFinding[];
+  bundleContext?: BundleContext;
+  data?: T;
+  warnings?: string[];
+}
+
+export const getDiagnosticsOverview = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<DiagnosticReport<OverviewData>>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview`
+  );
+  return response.data;
+};
+
+export const getDiagnosticsOverviewMarkdown = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<string>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview`,
+    { params: { format: 'markdown' }, responseType: 'text' }
+  );
+  return response.data;
+};
+
+export const getDiagnosticsOverviewApiUrl = (workspaceName: string, versionID: string, format: 'json' | 'markdown' = 'markdown') => {
+  return `http://localhost:8080/api/workspaces/${workspaceName}/versions/${versionID}/diagnostics/overview?format=${format}`;
+};

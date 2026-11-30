@@ -155,7 +155,7 @@ func BuildSchema() DiagnosticsSchema {
 			{
 				ID:          "network",
 				Name:        "Network / VLAN Diagnostics",
-				Status:      "planned",
+				Status:      "available",
 				Method:      "GET",
 				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/network",
 				Description: "ClusterNetwork, VlanConfig, VlanStatus, and NetworkAttachmentDefinition consistency checks.",

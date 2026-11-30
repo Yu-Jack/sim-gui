@@ -56,6 +56,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if upData, ok := report.Data.(*UpgradeDiagnosticsData); ok && upData != nil {
 		writeUpgradeMarkdown(&b, upData)
 	}
+	if netData, ok := report.Data.(*NetworkDiagnosticsData); ok && netData != nil {
+		writeNetworkMarkdown(&b, netData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -353,6 +356,38 @@ func writeUpgradeMarkdown(b *strings.Builder, up *UpgradeDiagnosticsData) {
 		b.WriteString("\n### Bundle Upgrade Log Files\n\n")
 		for _, f := range up.UpgradeLogFiles {
 			fmt.Fprintf(b, "- `%s`\n", f)
+		}
+	}
+}
+
+func writeNetworkMarkdown(b *strings.Builder, net *NetworkDiagnosticsData) {
+	b.WriteString("\n## Network / VLAN Summary\n\n")
+	fmt.Fprintf(b, "- **Nodes**: %d | **ClusterNetworks**: %d | **VlanConfigs**: %d\n",
+		net.Summary.NodesTotal, net.Summary.ClusterNetworksTotal, net.Summary.VlanConfigsTotal)
+	fmt.Fprintf(b, "- **VlanStatuses**: %d (%d not ready) | **NADs**: %d (%d invalid)\n",
+		net.Summary.VlanStatusesTotal, net.Summary.VlanStatusesNotReady, net.Summary.NADsTotal, net.Summary.NADsInvalid)
+
+	if len(net.VlanStatuses) > 0 {
+		b.WriteString("\n### VlanStatuses\n\n")
+		b.WriteString("| ClusterNetwork | Node | VlanConfig | Ready | Message |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, vs := range net.VlanStatuses {
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %v | %s |\n",
+				vs.ClusterNetwork, vs.Node, defaultString(vs.VlanConfig, "-"), vs.Ready, defaultString(vs.Message, "-"))
+		}
+	}
+
+	if len(net.NADs) > 0 {
+		b.WriteString("\n### NetworkAttachmentDefinitions (NADs)\n\n")
+		b.WriteString("| Namespace | Name | ClusterNetwork | Bridge | VLAN |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, n := range net.NADs {
+			vlan := "-"
+			if n.VlanID != nil {
+				vlan = fmt.Sprintf("%d", *n.VlanID)
+			}
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | `%s` | %s |\n",
+				n.Namespace, n.Name, defaultString(n.ClusterNetwork, "-"), defaultString(n.Bridge, "-"), vlan)
 		}
 	}
 }

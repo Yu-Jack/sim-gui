@@ -186,10 +186,10 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               >
                 <option value="" disabled>Select a version</option>
                 {versions.map((v) => {
-                  const count = migrationCountsByVersion[v.id];
+                  const hasMigrations = (migrationCountsByVersion[v.id] ?? 0) > 0;
                   return (
                     <option key={v.id} value={v.id}>
-                      {v.id}{count && count > 0 ? ` (${count} VMIM${count > 1 ? 's' : ''})` : ''}
+                      {v.id}{hasMigrations ? ' (has VMIM)' : ''}
                     </option>
                   );
                 })}

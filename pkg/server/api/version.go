@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/kubeconfig"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
@@ -427,24 +428,24 @@ func (s *Server) monitorReadyState(workspaceName, versionID, instanceName string
 	}()
 }
 
-func (s *Server) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-
+func (s *Server) buildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte, []string, error) {
 	ws, err := s.store.GetWorkspace(name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
+		return nil, nil, err
 	}
 
 	if len(ws.Versions) == 0 {
-		http.Error(w, "No versions found in workspace", http.StatusNotFound)
-		return
+		return nil, nil, fmt.Errorf("no versions found in workspace %s", name)
 	}
 
 	var kubeconfigs []*api.Config
+	var contexts []string
 
-	// Collect kubeconfigs from all running versions
 	for _, version := range ws.Versions {
+		if versionIDFilter != "" && version.ID != versionIDFilter {
+			continue
+		}
+
 		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
 
 		if version.Type == model.VersionTypeRuntime {
@@ -457,23 +458,20 @@ func (s *Server) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.
 				continue
 			}
 			kubeconfigs = append(kubeconfigs, config)
+			contexts = append(contexts, instanceName)
 			continue
 		}
 
-		// Check if running
 		containers, err := s.docker.FindRunningContainer(instanceName)
 		if err != nil || len(containers) == 0 {
-			// Skip versions that are not running
 			continue
 		}
 
-		// Read kubeconfig
 		content, err := s.docker.ReadFile(instanceName, "/root/.sim/admin.kubeconfig")
 		if err != nil {
 			continue
 		}
 
-		// Update endpoint
 		endpoint, port, err := s.docker.QueryExposedMapping(instanceName)
 		if err != nil {
 			continue
@@ -485,19 +483,31 @@ func (s *Server) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.
 		}
 
 		kubeconfigs = append(kubeconfigs, config)
+		contexts = append(contexts, instanceName)
 	}
 
 	if len(kubeconfigs) == 0 {
-		http.Error(w, "No running versions found", http.StatusConflict)
-		return
+		return nil, nil, fmt.Errorf("no running versions found in workspace %s", name)
 	}
 
-	// Merge all kubeconfigs
 	mergedConfig := kubeconfig.MergeAllConfigs(kubeconfigs)
-
 	data, err := clientcmd.Write(*mergedConfig)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return nil, nil, err
+	}
+	return data, contexts, nil
+}
+
+func (s *Server) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+
+	data, _, err := s.buildWorkspaceKubeconfig(name, "")
+	if err != nil {
+		if strings.Contains(err.Error(), "no running versions") {
+			http.Error(w, err.Error(), http.StatusConflict)
+		} else {
+			http.Error(w, err.Error(), http.StatusNotFound)
+		}
 		return
 	}
 

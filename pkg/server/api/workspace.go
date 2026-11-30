@@ -170,37 +170,27 @@ func (s *Server) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	var req struct {
-		Resource string `json:"resource"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+type ResourceVersionResult struct {
+	VersionID string `json:"versionID"`
+	Content   string `json:"content"`
+	Error     string `json:"error,omitempty"`
+	Status    string `json:"status"` // "found", "not_found", "stopped", "error"
+}
 
+func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersionResult, error) {
 	ws, err := s.store.GetWorkspace(name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
+		return nil, err
 	}
 
-	type VersionResult struct {
-		VersionID string `json:"versionID"`
-		Content   string `json:"content"`
-		Error     string `json:"error,omitempty"`
-		Status    string `json:"status"` // "found", "not_found", "stopped", "error"
-	}
-
-	var results []VersionResult
+	var results []ResourceVersionResult
 
 	for _, v := range ws.Versions {
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
 			containers, err := s.docker.FindRunningContainer(instanceName)
 			if err != nil || len(containers) == 0 {
-				results = append(results, VersionResult{
+				results = append(results, ResourceVersionResult{
 					VersionID: v.ID,
 					Status:    "stopped",
 					Error:     "Container not running",
@@ -211,7 +201,7 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 
 		exec, err := s.GetExecutor(name, v.ID)
 		if err != nil {
-			results = append(results, VersionResult{
+			results = append(results, ResourceVersionResult{
 				VersionID: v.ID,
 				Status:    "error",
 				Error:     err.Error(),
@@ -221,7 +211,7 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 
 		// Execute kubectl get <resource> -o yaml
 		// Support format: namespace/type/name or type/name
-		parts := strings.Split(req.Resource, "/")
+		parts := strings.Split(resource, "/")
 		var args []string
 		if len(parts) == 3 {
 			namespace := parts[0]
@@ -229,13 +219,13 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 			resourceName := parts[2]
 			args = []string{"get", resourceType, resourceName, "-n", namespace, "-o", "yaml"}
 		} else {
-			args = []string{"get", req.Resource, "-o", "yaml"}
+			args = []string{"get", resource, "-o", "yaml"}
 		}
 
 		stdout, stderr, err := utils.ExecKubectl(exec, args...)
 
 		if err != nil {
-			results = append(results, VersionResult{
+			results = append(results, ResourceVersionResult{
 				VersionID: v.ID,
 				Status:    "error",
 				Error:     err.Error(),
@@ -244,7 +234,7 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 		}
 
 		if stderr != "" {
-			results = append(results, VersionResult{
+			results = append(results, ResourceVersionResult{
 				VersionID: v.ID,
 				Status:    "not_found",
 				Error:     stderr,
@@ -252,11 +242,30 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
-		results = append(results, VersionResult{
+		results = append(results, ResourceVersionResult{
 			VersionID: v.ID,
 			Status:    "found",
 			Content:   stdout,
 		})
+	}
+
+	return results, nil
+}
+
+func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req struct {
+		Resource string `json:"resource"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	results, err := s.collectResourceHistory(name, req.Resource)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")

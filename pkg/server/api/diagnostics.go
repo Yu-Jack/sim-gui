@@ -40,6 +40,41 @@ func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Req
 	writeDiagnosticResponse(w, r, report)
 }
 
+func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+	namespace := strings.TrimSpace(r.URL.Query().Get("namespace"))
+	vmName := strings.TrimSpace(r.URL.Query().Get("vmName"))
+	if vmName == "" {
+		vmName = strings.TrimSpace(r.URL.Query().Get("name"))
+	}
+
+	if namespace == "" || vmName == "" {
+		http.Error(w, "namespace and vmName query parameters are required", http.StatusBadRequest)
+		return
+	}
+
+	version, err := s.getVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	report, err := diagnostics.RunVMInspector(exec, *version, name, namespace, vmName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	writeDiagnosticResponse(w, r, report)
+}
+
 func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {

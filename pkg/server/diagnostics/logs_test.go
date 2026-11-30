@@ -58,3 +58,47 @@ func TestRunLogScanner_NodeAndPodLogs(t *testing.T) {
 		t.Errorf("unexpected markdown: %s", md)
 	}
 }
+
+type staticExec struct {
+	stdout string
+}
+
+func (s *staticExec) Exec(_ []string, _ []string) (string, string, error) {
+	return s.stdout, "", nil
+}
+
+func TestRunLogScanner_PrefersCodeServerContainer(t *testing.T) {
+	exec := &staticExec{
+		stdout: strings.Join([]string{
+			"ROOT:/home/coder/project/sample-ws-v1/supportbundle_123",
+			"NODE:node-1",
+			"FILE:node|node-1|nodes/node-1/logs/kubelet.log|2",
+			"LINE:42:E1003 PLEG is not healthy",
+			"LINE:99:E1003 I/O error on disk",
+			"SCANNED:5",
+		}, "\n"),
+	}
+
+	report, err := RunLogScanner(model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: "/nonexistent/local/path",
+	}, "sample-ws", LogScanOptions{
+		ContainerExec:    exec,
+		ContainerBaseDir: "/home/coder/project/sample-ws-v1",
+	})
+	if err != nil {
+		t.Fatalf("RunLogScanner container mode failed: %v", err)
+	}
+
+	data := report.Data.(*LogScannerData)
+	if !data.Extracted || data.ScanSource != "code-server" {
+		t.Fatalf("expected extracted=true scanSource=code-server, got %+v", data)
+	}
+	if len(data.AvailableNodes) != 1 || data.AvailableNodes[0] != "node-1" {
+		t.Fatalf("unexpected available nodes: %v", data.AvailableNodes)
+	}
+	if data.Summary.FilesMatched != 1 || data.Summary.TotalMatches != 2 || len(data.Matches[0].Lines) != 2 {
+		t.Fatalf("unexpected container matches: %+v", data)
+	}
+}

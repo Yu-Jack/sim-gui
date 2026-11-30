@@ -126,10 +126,12 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 	}
 
 	report, err := diagnostics.RunLogScanner(*version, name, diagnostics.LogScanOptions{
-		Query:      r.URL.Query().Get("query"),
-		Node:       r.URL.Query().Get("node"),
-		Scope:      r.URL.Query().Get("scope"),
-		MaxPerFile: maxPerFile,
+		Query:            r.URL.Query().Get("query"),
+		Node:             r.URL.Query().Get("node"),
+		Scope:            r.URL.Query().Get("scope"),
+		MaxPerFile:       maxPerFile,
+		ContainerExec:    s.getCodeServerExecutor(),
+		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -137,6 +139,15 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 	}
 
 	writeDiagnosticResponse(w, r, report)
+}
+
+func (s *Server) getCodeServerExecutor() executor.Executor {
+	const codeServerInstance = "sim-cli-code-server"
+	containers, err := s.docker.FindRunningContainer(codeServerInstance)
+	if err != nil || len(containers) == 0 {
+		return nil
+	}
+	return executor.NewContainerExecutor(s.docker, codeServerInstance)
 }
 
 func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {

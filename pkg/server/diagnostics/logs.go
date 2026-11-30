@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
@@ -53,6 +55,7 @@ type LogScanSummary struct {
 
 type LogScannerData struct {
 	Extracted      bool           `json:"extracted"`
+	ScanSource     string         `json:"scanSource,omitempty"` // code-server | local
 	Scope          string         `json:"scope"`
 	Query          string         `json:"query,omitempty"`
 	NodeFilter     string         `json:"nodeFilter,omitempty"`
@@ -62,14 +65,20 @@ type LogScannerData struct {
 }
 
 type LogScanOptions struct {
-	Query      string
-	Node       string
-	Scope      string // nodes | pods | all
-	MaxPerFile int
+	Query            string
+	Node             string
+	Scope            string // nodes | pods | all
+	MaxPerFile       int
+	ContainerExec    executor.Executor
+	ContainerBaseDir string
 }
+
+const defaultErrorGrepPattern = "error|fatal|panic|oom|killed process|pleg is not healthy|i/o error|call trace|segfault|timed out"
 
 // RunLogScanner scans extracted support bundle node logs (kernel, kubelet, rke2-server, containerd)
 // and optionally pod logs for error signatures or a custom keyword query.
+// Prefers scanning inside the running code-server container (where Node Explorer extracts bundles),
+// falling back to local extracted files when available.
 func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*DiagnosticReport, error) {
 	report := newReport("logs", workspaceName, version)
 
@@ -98,22 +107,33 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 		Matches:        []LogFileMatch{},
 	}
 
+	// Priority 1: Scan inside the code-server container where Node Explorer extracts files
+	if opts.ContainerExec != nil && opts.ContainerBaseDir != "" {
+		if ok, err := scanLogsInContainer(opts.ContainerExec, opts.ContainerBaseDir, data, maxPerFile); err == nil && ok {
+			data.Extracted = true
+			data.ScanSource = "code-server"
+			return finalizeLogReport(report, data), nil
+		}
+	}
+
+	// Priority 2: Fallback to locally extracted support bundle directory
 	if report.BundleContext == nil || !report.BundleContext.HasExtractedFiles || report.BundleContext.ExtractedDir == "" {
 		report.Findings = append(report.Findings, Finding{
 			Severity:   SeverityInfo,
 			Category:   "logs",
-			Title:      "Support bundle is not yet extracted on disk",
-			Message:    "Raw node/pod log scanning reads files from the extracted support bundle directory.",
-			Suggestion: "Open the Node Explorer tab once for this version to recursively extract the bundle (including nodes/*.zip), then re-run Log Scanner.",
+			Title:      "Support bundle is not yet extracted",
+			Message:    "Raw node/pod log scanning reads extracted bundle files from the Node Explorer container (or local extracted directory).",
+			Suggestion: "Open the Node Explorer tab once for this version so sim-gui extracts the bundle (including nodes/*.zip) into code-server, then re-run Log Scanner.",
 		})
 		report.Counts = countFindings(report.Findings)
 		report.Status = HealthStatusUnknown
 		report.Data = data
-		report.Summary = "Support bundle files are not extracted yet; open Node Explorer to extract first."
+		report.Summary = "Support bundle is not extracted yet; open Node Explorer first."
 		return report, nil
 	}
 
 	data.Extracted = true
+	data.ScanSource = "local"
 	root := report.BundleContext.ExtractedDir
 
 	// Discover available nodes under nodes/
@@ -226,6 +246,10 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 		}
 	}
 
+	return finalizeLogReport(report, data), nil
+}
+
+func finalizeLogReport(report *DiagnosticReport, data *LogScannerData) *DiagnosticReport {
 	sort.Slice(data.Matches, func(i, j int) bool {
 		if data.Matches[i].Source != data.Matches[j].Source {
 			return data.Matches[i].Source < data.Matches[j].Source
@@ -252,11 +276,204 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 	}
 
 	finalizeReport(report, data, fmt.Sprintf(
-		"Scanned %d log files (scope=%s): %d matches in %d files.",
-		data.Summary.FilesScanned, data.Scope, data.Summary.TotalMatches, data.Summary.FilesMatched,
+		"Scanned %d log files (source=%s, scope=%s): %d matches in %d files.",
+		data.Summary.FilesScanned, defaultString(data.ScanSource, "local"), data.Scope, data.Summary.TotalMatches, data.Summary.FilesMatched,
 	))
+	return report
+}
 
-	return report, nil
+const containerLogScanScript = `
+BASE="$1"
+SCOPE="$2"
+NODE_FILTER="$3"
+QUERY="$4"
+MAX_LINES="$5"
+DEFAULT_PAT="$6"
+MAX_FILES="$7"
+
+if [ ! -d "$BASE" ]; then
+  echo "NOT_FOUND"
+  exit 0
+fi
+
+ROOT=""
+if [ -d "$BASE/nodes" ] || [ -d "$BASE/logs" ]; then
+  ROOT="$BASE"
+else
+  for d in "$BASE"/*; do
+    if [ -d "$d/nodes" ] || [ -d "$d/logs" ]; then
+      ROOT="$d"
+      break
+    fi
+  done
+fi
+
+if [ -z "$ROOT" ]; then
+  echo "NOT_FOUND"
+  exit 0
+fi
+
+echo "ROOT:$ROOT"
+
+if [ -d "$ROOT/nodes" ]; then
+  for nd in "$ROOT/nodes"/*; do
+    if [ -d "$nd" ]; then
+      echo "NODE:$(basename "$nd")"
+    fi
+  done
+fi
+
+SCANNED=0
+MATCHED_FILES=0
+
+scan_file() {
+  SRC="$1"
+  OWNER="$2"
+  FPATH="$3"
+  REL="$4"
+  SCANNED=$((SCANNED + 1))
+
+  if [ -n "$QUERY" ]; then
+    CNT=$(grep -i -F -c -- "$QUERY" "$FPATH" 2>/dev/null || true)
+  else
+    CNT=$(grep -i -E -c -- "$DEFAULT_PAT" "$FPATH" 2>/dev/null || true)
+  fi
+
+  case "$CNT" in
+    ''|*[!0-9]*) CNT=0 ;;
+  esac
+
+  if [ "$CNT" -gt 0 ]; then
+    MATCHED_FILES=$((MATCHED_FILES + 1))
+    if [ "$MATCHED_FILES" -le "$MAX_FILES" ]; then
+      echo "FILE:$SRC|$OWNER|$REL|$CNT"
+      if [ -n "$QUERY" ]; then
+        grep -n -i -F -- "$QUERY" "$FPATH" 2>/dev/null | tail -n "$MAX_LINES" | cut -c1-420 | sed 's/^/LINE:/'
+      else
+        grep -n -i -E -- "$DEFAULT_PAT" "$FPATH" 2>/dev/null | tail -n "$MAX_LINES" | cut -c1-420 | sed 's/^/LINE:/'
+      fi
+    fi
+  fi
+}
+
+if [ "$SCOPE" = "nodes" ] || [ "$SCOPE" = "all" ]; then
+  if [ -d "$ROOT/nodes" ]; then
+    for nd in "$ROOT/nodes"/*; do
+      [ -d "$nd" ] || continue
+      NNAME=$(basename "$nd")
+      if [ -n "$NODE_FILTER" ] && [ "$NNAME" != "$NODE_FILTER" ]; then
+        continue
+      fi
+      LDIR="$nd/logs"
+      [ -d "$LDIR" ] || continue
+      for f in "$LDIR"/*.log; do
+        [ -f "$f" ] || continue
+        FNAME=$(basename "$f")
+        scan_file "node" "$NNAME" "$f" "nodes/$NNAME/logs/$FNAME"
+      done
+    done
+  fi
+fi
+
+if [ "$SCOPE" = "pods" ] || [ "$SCOPE" = "all" ]; then
+  if [ -d "$ROOT/logs" ]; then
+    POD_CNT=$(find "$ROOT/logs" -type f -name '*.log' 2>/dev/null | wc -l | tr -d ' ')
+    SCANNED=$((SCANNED + POD_CNT))
+    find "$ROOT/logs" -type f -name '*.log' 2>/dev/null | sort | while IFS= read -r f; do
+      REL="${f#$ROOT/}"
+      NS=$(echo "$REL" | cut -d'/' -f2)
+      scan_file "pod" "$NS" "$f" "$REL"
+    done
+  fi
+fi
+
+echo "SCANNED:$SCANNED"
+`
+
+func scanLogsInContainer(exec executor.Executor, containerBaseDir string, data *LogScannerData, maxPerFile int) (bool, error) {
+	stdout, _, err := exec.Exec([]string{
+		"sh", "-c", containerLogScanScript, "_",
+		containerBaseDir,
+		data.Scope,
+		data.NodeFilter,
+		data.Query,
+		strconv.Itoa(maxPerFile),
+		defaultErrorGrepPattern,
+		strconv.Itoa(maxMatchedFiles),
+	}, nil)
+	if err != nil && strings.TrimSpace(stdout) == "" {
+		return false, err
+	}
+
+	if strings.HasPrefix(strings.TrimSpace(stdout), "NOT_FOUND") {
+		return false, nil
+	}
+
+	var currentMatch *LogFileMatch
+	scanner := bufio.NewScanner(strings.NewReader(stdout))
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	foundRoot := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case strings.HasPrefix(line, "ROOT:"):
+			foundRoot = true
+		case strings.HasPrefix(line, "NODE:"):
+			node := strings.TrimSpace(strings.TrimPrefix(line, "NODE:"))
+			if node != "" {
+				data.AvailableNodes = append(data.AvailableNodes, node)
+			}
+		case strings.HasPrefix(line, "SCANNED:"):
+			if n, convErr := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "SCANNED:"))); convErr == nil {
+				if n > data.Summary.FilesScanned {
+					data.Summary.FilesScanned = n
+				}
+			}
+		case strings.HasPrefix(line, "FILE:"):
+			if currentMatch != nil {
+				data.Matches = append(data.Matches, *currentMatch)
+			}
+			parts := strings.SplitN(strings.TrimPrefix(line, "FILE:"), "|", 4)
+			if len(parts) == 4 {
+				total, _ := strconv.Atoi(parts[3])
+				data.Summary.FilesMatched++
+				data.Summary.TotalMatches += total
+				currentMatch = &LogFileMatch{
+					Source:          parts[0],
+					NodeOrNamespace: parts[1],
+					FileName:        filepath.Base(parts[2]),
+					RelativePath:    parts[2],
+					TotalMatches:    total,
+					Lines:           []LogLineMatch{},
+				}
+			} else {
+				currentMatch = nil
+			}
+		case strings.HasPrefix(line, "LINE:") && currentMatch != nil:
+			raw := strings.TrimPrefix(line, "LINE:")
+			colonIdx := strings.IndexByte(raw, ':')
+			if colonIdx > 0 {
+				ln, _ := strconv.Atoi(raw[:colonIdx])
+				txt := raw[colonIdx+1:]
+				if len(txt) > maxLineLength {
+					txt = txt[:maxLineLength] + "..."
+				}
+				currentMatch.Lines = append(currentMatch.Lines, LogLineMatch{
+					LineNumber: ln,
+					Text:       txt,
+				})
+			}
+		}
+	}
+	if currentMatch != nil {
+		data.Matches = append(data.Matches, *currentMatch)
+	}
+	if data.Summary.FilesScanned < data.Summary.FilesMatched {
+		data.Summary.FilesScanned = data.Summary.FilesMatched
+	}
+	sort.Strings(data.AvailableNodes)
+	return foundRoot, nil
 }
 
 // scanLogFile scans a single log file and keeps the LAST maxPerFile matching lines (most recent errors).

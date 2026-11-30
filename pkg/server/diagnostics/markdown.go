@@ -47,6 +47,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if ov, ok := report.Data.(*OverviewData); ok && ov != nil {
 		writeOverviewMarkdown(&b, ov)
 	}
+	if vmData, ok := report.Data.(*VMInspectorData); ok && vmData != nil {
+		writeVMInspectorMarkdown(&b, vmData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -172,6 +175,86 @@ func writeOverviewMarkdown(b *strings.Builder, ov *OverviewData) {
 		for _, e := range ov.RecentWarningEvents[:limit] {
 			fmt.Fprintf(b, "- `%s` **%s** `%s/%s` (x%d): %s\n",
 				e.LastTimestamp, e.Reason, e.InvolvedKind, e.InvolvedName, e.Count, e.Message)
+		}
+	}
+}
+
+func writeVMInspectorMarkdown(b *strings.Builder, vmData *VMInspectorData) {
+	b.WriteString("\n## VM Summary\n\n")
+	fmt.Fprintf(b, "- **VM**: `%s/%s` | **Status**: `%s` | **Ready**: `%v`\n",
+		vmData.VM.Namespace, vmData.VM.Name, vmData.VM.PrintableStatus, vmData.VM.Ready)
+	if vmData.VM.CPUCores > 0 || vmData.VM.Memory != "" {
+		fmt.Fprintf(b, "- **Compute**: %d vCPU / %s memory\n", vmData.VM.CPUCores, defaultString(vmData.VM.Memory, "-"))
+	}
+	if vmData.VMI.Exists {
+		fmt.Fprintf(b, "- **VMI**: phase=`%s`, node=`%s`", vmData.VMI.Phase, defaultString(vmData.VMI.NodeName, "-"))
+		if vmData.VMI.GuestOS != "" {
+			fmt.Fprintf(b, ", guestOS=`%s`", vmData.VMI.GuestOS)
+		}
+		b.WriteString("\n")
+	} else {
+		b.WriteString("- **VMI**: not present\n")
+	}
+
+	if len(vmData.Volumes) > 0 {
+		b.WriteString("\n### Storage Chain (Disk → PVC → Longhorn)\n\n")
+		b.WriteString("| Disk | Source | PVC | PVC Phase | Longhorn Volume | State / Robustness | Node |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+		for _, v := range vmData.Volumes {
+			lhState := "-"
+			if v.LonghornState != "" || v.LonghornRobustness != "" {
+				lhState = fmt.Sprintf("%s / %s", v.LonghornState, v.LonghornRobustness)
+			}
+			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | `%s` | %s | `%s` |\n",
+				v.DiskName, v.SourceType, defaultString(v.PVCName, "-"), defaultString(v.PVCPhase, "-"),
+				defaultString(v.LonghornVolumeName, "-"), lhState, defaultString(v.CurrentNodeID, "-"))
+		}
+	}
+
+	if len(vmData.Pods) > 0 {
+		b.WriteString("\n### virt-launcher Pods\n\n")
+		b.WriteString("| Pod | Phase | Ready | Restarts | Node | Pod IP |\n")
+		b.WriteString("| --- | --- | --- | ---: | --- | --- |\n")
+		for _, p := range vmData.Pods {
+			fmt.Fprintf(b, "| `%s` | %s | %s | %d | `%s` | `%s` |\n",
+				p.Name, p.Phase, p.ReadyCount, p.Restarts, defaultString(p.NodeName, "-"), defaultString(p.PodIP, "-"))
+		}
+	}
+
+	if len(vmData.Migrations) > 0 {
+		b.WriteString("\n### Live Migrations\n\n")
+		b.WriteString("| Migration | Phase | Source → Target | Failure Reason |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, m := range vmData.Migrations {
+			fmt.Fprintf(b, "| `%s` | %s | `%s` → `%s` | %s |\n",
+				m.Name, m.Phase, defaultString(m.SourceNode, "-"), defaultString(m.TargetNode, "-"), defaultString(m.FailureReason, "-"))
+		}
+	}
+
+	if len(vmData.Networks) > 0 {
+		b.WriteString("\n### Networks\n\n")
+		b.WriteString("| Name | Type | Multus NAD | Bridge / VLAN | IP | MAC |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		for _, n := range vmData.Networks {
+			bridgeVlan := defaultString(n.Bridge, "-")
+			if n.VlanID != nil {
+				bridgeVlan = fmt.Sprintf("%s (VLAN %d)", bridgeVlan, *n.VlanID)
+			}
+			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | `%s` | `%s` |\n",
+				n.Name, n.Type, defaultString(n.MultusNetworkName, "-"), bridgeVlan,
+				defaultString(n.IPAddress, "-"), defaultString(n.MAC, "-"))
+		}
+	}
+
+	if len(vmData.Events) > 0 {
+		b.WriteString("\n### Associated Events (Top 15)\n\n")
+		limit := len(vmData.Events)
+		if limit > 15 {
+			limit = 15
+		}
+		for _, e := range vmData.Events[:limit] {
+			fmt.Fprintf(b, "- `%s` [%s] **%s** `%s/%s` (x%d): %s\n",
+				e.LastTimestamp, e.Type, e.Reason, e.InvolvedKind, e.InvolvedName, e.Count, e.Message)
 		}
 	}
 }

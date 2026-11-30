@@ -125,7 +125,7 @@ func BuildSchema() DiagnosticsSchema {
 			{
 				ID:          "vm",
 				Name:        "VM 360° Inspector",
-				Status:      "planned",
+				Status:      "available",
 				Method:      "GET",
 				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/vm",
 				Description: "End-to-end VM inspection linking VM, VMI, virt-launcher pods, migrations, PVCs, Longhorn volumes, networks, and events.",

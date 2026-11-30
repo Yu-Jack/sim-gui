@@ -1,0 +1,217 @@
+package diagnostics
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+)
+
+func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get virtualmachine.kubevirt.io web-01 -n default -o json": {
+				stdout: `{
+					"metadata": {"name": "web-01", "namespace": "default"},
+					"spec": {
+						"runStrategy": "RerunOnFailure",
+						"template": {
+							"spec": {
+								"domain": {
+									"cpu": {"cores": 4, "sockets": 1},
+									"memory": {"guest": "8Gi"}
+								},
+								"volumes": [
+									{"name": "disk-0", "persistentVolumeClaim": {"claimName": "web-01-disk-0"}},
+									{"name": "cloudinitdisk", "cloudInitNoCloud": {}}
+								],
+								"networks": [
+									{"name": "nic-1", "multus": {"networkName": "default/vlan100"}}
+								]
+							}
+						}
+					},
+					"status": {
+						"printableStatus": "Running",
+						"ready": true,
+						"conditions": [{"type": "Ready", "status": "True"}]
+					}
+				}`,
+			},
+			"kubectl get virtualmachineinstance.kubevirt.io web-01 -n default -o json": {
+				stdout: `{
+					"status": {
+						"phase": "Running",
+						"nodeName": "node-1",
+						"guestOSInfo": {"prettyName": "Ubuntu 24.04 LTS"},
+						"interfaces": [{"name": "nic-1", "ipAddress": "10.0.100.25", "mac": "52:54:00:aa:bb:cc"}],
+						"migrationState": {"sourceNode": "node-1", "targetNode": "node-2", "failed": true, "completed": true}
+					}
+				}`,
+			},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=web-01 -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "virt-launcher-web-01-abc", "creationTimestamp": "2026-09-24T10:00:00Z"},
+						"spec": {"nodeName": "node-1"},
+						"status": {
+							"phase": "Running",
+							"podIP": "10.42.0.15",
+							"containerStatuses": [{"ready": true, "restartCount": 0}]
+						}
+					}]
+				}`,
+			},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=web-01 -o json": {
+				stdout: `{"items": []}`,
+			},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "web-01-mig-1", "creationTimestamp": "2026-09-24T11:00:00Z"},
+						"spec": {"vmiName": "web-01"},
+						"status": {
+							"phase": "Failed",
+							"migrationState": {
+								"sourceNode": "node-1",
+								"targetNode": "node-2",
+								"sourcePod": "virt-launcher-web-01-abc",
+								"targetPod": "virt-launcher-web-01-xyz",
+								"failed": true,
+								"failureReason": "incompatible CPU features"
+							}
+						}
+					}]
+				}`,
+			},
+			"kubectl get pvc -n default -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "web-01-disk-0"},
+						"spec": {"storageClassName": "harvester-longhorn", "volumeName": "pvc-12345"},
+						"status": {"phase": "Bound", "capacity": {"storage": "40Gi"}}
+					}]
+				}`,
+			},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "pvc-12345"},
+						"spec": {"numberOfReplicas": 3},
+						"status": {
+							"state": "attached",
+							"robustness": "degraded",
+							"currentNodeID": "node-1",
+							"kubernetesStatus": {"namespace": "default", "pvcName": "web-01-disk-0"}
+						}
+					}]
+				}`,
+			},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"name": "vlan100", "namespace": "default"},
+						"spec": {"config": "{\"cniVersion\":\"0.3.1\",\"type\":\"bridge\",\"bridge\":\"mgmt-br\",\"vlan\":100}"}
+					}]
+				}`,
+			},
+			"kubectl get events -n default -o json": {
+				stdout: `{
+					"items": [
+						{
+							"type": "Warning",
+							"reason": "MigrationFailed",
+							"message": "Target pod unschedulable",
+							"count": 2,
+							"lastTimestamp": "2026-09-24T11:05:00Z",
+							"involvedObject": {"kind": "VirtualMachineInstanceMigration", "name": "web-01-mig-1"}
+						},
+						{
+							"type": "Warning",
+							"reason": "Unrelated",
+							"message": "Should be ignored",
+							"count": 1,
+							"lastTimestamp": "2026-09-24T11:06:00Z",
+							"involvedObject": {"kind": "Pod", "name": "other-vm-pod"}
+						}
+					]
+				}`,
+			},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "sample-ws", "default", "web-01")
+	if err != nil {
+		t.Fatalf("RunVMInspector failed: %v", err)
+	}
+
+	if report.Status != HealthStatusDegraded {
+		t.Errorf("expected status degraded, got %q (findings=%+v)", report.Status, report.Findings)
+	}
+
+	vmData, ok := report.Data.(*VMInspectorData)
+	if !ok {
+		t.Fatalf("expected *VMInspectorData, got %T", report.Data)
+	}
+	if vmData.VM.CPUCores != 4 || vmData.VM.Memory != "8Gi" {
+		t.Errorf("unexpected compute spec: cores=%d mem=%s", vmData.VM.CPUCores, vmData.VM.Memory)
+	}
+	if len(vmData.Volumes) != 2 || vmData.Volumes[0].LonghornVolumeName != "pvc-12345" || vmData.Volumes[0].LonghornRobustness != "degraded" {
+		t.Errorf("unexpected volume chain: %+v", vmData.Volumes)
+	}
+	if len(vmData.Networks) != 1 || vmData.Networks[0].Bridge != "mgmt-br" || vmData.Networks[0].VlanID == nil || *vmData.Networks[0].VlanID != 100 {
+		t.Errorf("unexpected networks: %+v", vmData.Networks)
+	}
+	if len(vmData.Events) != 1 || vmData.Events[0].InvolvedName != "web-01-mig-1" {
+		t.Errorf("expected exactly 1 filtered event, got %+v", vmData.Events)
+	}
+
+	md := FormatMarkdown(report)
+	for _, needle := range []string{"# Harvester Diagnostics: vm", "web-01", "pvc-12345", "mgmt-br (VLAN 100)", "web-01-mig-1"} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q", needle)
+		}
+	}
+}
+
+func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get virtualmachine.kubevirt.io stopped-vm -n default -o json": {
+				stdout: `{
+					"metadata": {"name": "stopped-vm", "namespace": "default"},
+					"spec": {"runStrategy": "Halted", "template": {"spec": {"volumes": [], "networks": []}}},
+					"status": {"printableStatus": "Stopped", "ready": false}
+				}`,
+			},
+			"kubectl get virtualmachineinstance.kubevirt.io stopped-vm -n default -o json": {
+				stderr: "NotFound",
+				err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=stopped-vm -o json": {stdout: `{"items": []}`},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=stopped-vm -o json":   {stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {stdout: `{"items": []}`},
+			"kubectl get pvc -n default -o json":                                      {stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":              {stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":   {stdout: `{"items": []}`},
+			"kubectl get events -n default -o json":                                   {stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "ws", "default", "stopped-vm")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.Status != HealthStatusHealthy {
+		t.Errorf("expected stopped VM to be healthy, got %q (findings=%+v)", report.Status, report.Findings)
+	}
+}

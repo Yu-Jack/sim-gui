@@ -42,8 +42,12 @@ func Run(addr string, dataDir string, dev bool) error {
 		}
 	}
 
-	log.Printf("Server listening on http://localhost%s", addr)
-	return http.ListenAndServe(addr, enableCors(mux))
+	displayAddr := addr
+	if strings.HasPrefix(displayAddr, ":") {
+		displayAddr = "localhost" + displayAddr
+	}
+	log.Printf("Server listening on http://%s", displayAddr)
+	return http.ListenAndServe(addr, enableCors(mux, dev))
 }
 
 func registerUIHandler(mux *http.ServeMux) error {
@@ -81,15 +85,29 @@ func registerUIHandler(mux *http.ServeMux) error {
 	return nil
 }
 
-func enableCors(next http.Handler) http.Handler {
+var allowedDevOrigins = map[string]bool{
+	"http://localhost:5173": true,
+	"http://127.0.0.1:5173": true,
+	"http://localhost:8080": true,
+	"http://127.0.0.1:8080": true,
+}
+
+func enableCors(next http.Handler, dev bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Allow all origins for development
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id")
+		origin := r.Header.Get("Origin")
+		if dev && allowedDevOrigins[origin] {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id")
+		}
 
 		// Handle preflight requests
-		if r.Method == "OPTIONS" {
+		if r.Method == http.MethodOptions {
+			if origin != "" && (!dev || !allowedDevOrigins[origin]) {
+				http.Error(w, "CORS origin not allowed", http.StatusForbidden)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 			return
 		}

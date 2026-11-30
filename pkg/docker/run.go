@@ -36,7 +36,7 @@ func (c *Client) RunContainer(instanceName, bundlePath string) error {
 		PortBindings: map[nat.Port][]nat.PortBinding{
 			"6443/tcp": {
 				{
-					HostIP: "0.0.0.0",
+					HostIP: "127.0.0.1",
 				},
 			},
 		},
@@ -274,7 +274,7 @@ func (c *Client) RunCodeServer(instanceName string) (string, string, error) {
 			PortBindings: map[nat.Port][]nat.PortBinding{
 				"8080/tcp": {
 					{
-						HostIP:   "0.0.0.0",
+						HostIP:   "127.0.0.1",
 						HostPort: "0", // Random port
 					},
 				},

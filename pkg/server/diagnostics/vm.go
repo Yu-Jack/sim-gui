@@ -130,6 +130,58 @@ type VMInspectorData struct {
 	Events     []VMEventInfo     `json:"events"`
 }
 
+type VMInventory struct {
+	Namespaces     []string            `json:"namespaces"`
+	VMsByNamespace map[string][]string `json:"vmsByNamespace"`
+}
+
+// ListVMInventory queries all VirtualMachines across all namespaces in a single kubectl call
+// and returns only namespaces that contain at least one VM, along with their sorted VM names.
+func ListVMInventory(exec executor.Executor) (*VMInventory, error) {
+	stdout, stderr, err := utils.ExecKubectl(exec, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
+	if err != nil && strings.TrimSpace(stdout) == "" {
+		if isMissingResourceErr(stderr, err) {
+			return &VMInventory{
+				Namespaces:     []string{},
+				VMsByNamespace: map[string][]string{},
+			}, nil
+		}
+		return nil, fmt.Errorf("failed to list VirtualMachines: %s", formatKubectlErr(err, stderr))
+	}
+
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name      string `json:"name"`
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		return nil, fmt.Errorf("failed to parse VirtualMachine list: %w", err)
+	}
+
+	vmsByNS := map[string][]string{}
+	for _, item := range list.Items {
+		if item.Metadata.Namespace == "" || item.Metadata.Name == "" {
+			continue
+		}
+		vmsByNS[item.Metadata.Namespace] = append(vmsByNS[item.Metadata.Namespace], item.Metadata.Name)
+	}
+
+	namespaces := make([]string, 0, len(vmsByNS))
+	for ns := range vmsByNS {
+		sort.Strings(vmsByNS[ns])
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+
+	return &VMInventory{
+		Namespaces:     namespaces,
+		VMsByNamespace: vmsByNS,
+	}, nil
+}
+
 // RunVMInspector inspects a single VirtualMachine end-to-end across VM, VMI,
 // virt-launcher pods, migrations, PVC -> PV -> Longhorn Volume chain, NAD networks, and events.
 func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*DiagnosticReport, error) {

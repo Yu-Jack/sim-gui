@@ -219,3 +219,34 @@ func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
 		t.Errorf("expected non-nil empty Events slice so JSON encodes as [] instead of null")
 	}
 }
+
+func TestListVMInventory_OnlyNamespacesWithVMs(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get virtualmachines.kubevirt.io -A -o json": {
+				stdout: `{
+					"items": [
+						{"metadata": {"namespace": "prod", "name": "vm-b"}},
+						{"metadata": {"namespace": "default", "name": "vm-1"}},
+						{"metadata": {"namespace": "prod", "name": "vm-a"}}
+					]
+				}`,
+			},
+		},
+	}
+
+	inv, err := ListVMInventory(exec)
+	if err != nil {
+		t.Fatalf("ListVMInventory failed: %v", err)
+	}
+	if len(inv.Namespaces) != 2 || inv.Namespaces[0] != "default" || inv.Namespaces[1] != "prod" {
+		t.Fatalf("unexpected namespaces: %v", inv.Namespaces)
+	}
+	if len(inv.VMsByNamespace["prod"]) != 2 || inv.VMsByNamespace["prod"][0] != "vm-a" {
+		t.Fatalf("unexpected prod VMs: %v", inv.VMsByNamespace["prod"])
+	}
+}

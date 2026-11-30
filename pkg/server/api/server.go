@@ -63,6 +63,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// Diagnostics Suite API (UI + AI Skill integration)
 	mux.HandleFunc("GET /api/diagnostics/schema", s.handleGetDiagnosticsSchema)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/overview", s.handleGetDiagnosticsOverview)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/vms", s.handleGetDiagnosticsVMs)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/vm", s.handleGetDiagnosticsVM)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/storage", s.handleGetDiagnosticsStorage)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/upgrade", s.handleGetDiagnosticsUpgrade)

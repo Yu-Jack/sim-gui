@@ -40,6 +40,31 @@ func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Req
 	writeDiagnosticResponse(w, r, report)
 }
 
+func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	if _, err := s.getVersion(name, versionID); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	exec, err := s.GetExecutor(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	inv, err := diagnostics.ListVMInventory(exec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(inv)
+}
+
 func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")

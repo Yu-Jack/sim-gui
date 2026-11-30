@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
-import { checkLiveMigration, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
+import { checkLiveMigration, getDiagnosticsMigrationVMInventory, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { Version } from '../../types';
 import { SearchableDropdown } from './SearchableDropdown';
@@ -20,6 +20,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [selectedPod, setSelectedPod] = useState<string | null>(null);
   const [selectedMigrationYaml, setSelectedMigrationYaml] = useState<string | null>(null);
   const [result, setResult] = useState<LiveMigrationCheckResult | null>(null);
+  const [onlyWithMigrations, setOnlyWithMigrations] = useState(true);
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
   const [loadingInventory, setLoadingInventory] = useState(false);
@@ -39,7 +40,9 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
     const load = async () => {
       setLoadingInventory(true);
       try {
-        const inv = await getDiagnosticsVMInventory(workspaceName, selectedVersion);
+        const inv = onlyWithMigrations
+          ? await getDiagnosticsMigrationVMInventory(workspaceName, selectedVersion)
+          : await getDiagnosticsVMInventory(workspaceName, selectedVersion);
         if (!cancelled) {
           setAvailableNamespaces(inv.namespaces || []);
           setVmsByNamespace(inv.vmsByNamespace || {});
@@ -60,7 +63,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
     return () => {
       cancelled = true;
     };
-  }, [workspaceName, selectedVersion]);
+  }, [workspaceName, selectedVersion, onlyWithMigrations]);
 
   const availableVMs = namespace ? (vmsByNamespace[namespace] || []) : [];
 
@@ -135,22 +138,41 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
         <h3 className="text-lg font-medium text-gray-900 mb-4">Live Migration Check</h3>
         
         <form onSubmit={handleSearch} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Version
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex-1">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Version
+              </label>
+              <select
+                value={selectedVersion}
+                onChange={(e) => {
+                  setSelectedVersion(e.target.value);
+                  setNamespace('');
+                  setVmName('');
+                }}
+                className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
+              >
+                <option value="" disabled>Select a version</option>
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-gray-700 pb-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyWithMigrations}
+                onChange={(e) => {
+                  setOnlyWithMigrations(e.target.checked);
+                  setNamespace('');
+                  setVmName('');
+                }}
+                className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              Only VMs with migration records (VMIM)
             </label>
-            <select
-              value={selectedVersion}
-              onChange={(e) => setSelectedVersion(e.target.value)}
-              className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border p-2"
-            >
-              <option value="" disabled>Select a version</option>
-              {versions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.id}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -166,8 +188,8 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               }}
               options={availableNamespaces}
               loading={loadingInventory}
-              placeholder="Select namespace with VMs"
-              emptyMessage="No namespaces with VirtualMachines found"
+              placeholder={onlyWithMigrations ? 'Select namespace with migrations' : 'Select namespace with VMs'}
+              emptyMessage={onlyWithMigrations ? 'No VirtualMachineInstanceMigrations found' : 'No namespaces with VirtualMachines found'}
             />
 
             <SearchableDropdown
@@ -178,7 +200,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               loading={loadingInventory}
               disabled={!namespace.trim()}
               placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
-              emptyMessage="No VirtualMachines in this namespace"
+              emptyMessage={onlyWithMigrations ? 'No migrated VMs in this namespace' : 'No VirtualMachines in this namespace'}
               inputRef={vmInputRef}
             />
           </div>

@@ -482,6 +482,13 @@ export const getDiagnosticsVMInventory = async (workspaceName: string, versionID
   return response.data;
 };
 
+export const getDiagnosticsMigrationVMInventory = async (workspaceName: string, versionID: string) => {
+  const response = await client.get<VMInventory>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/migration-vms`
+  );
+  return response.data;
+};
+
 export const getDiagnosticsVM = async (
   workspaceName: string,
   versionID: string,

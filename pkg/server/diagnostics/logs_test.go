@@ -108,3 +108,49 @@ func TestRunLogScanner_PrefersCodeServerContainer(t *testing.T) {
 		t.Fatalf("unexpected container matches: %+v", data)
 	}
 }
+
+func TestReadLogTail_LocalAndContainer(t *testing.T) {
+	tmpDir := t.TempDir()
+	nodeLogDir := filepath.Join(tmpDir, "supportbundle_t", "nodes", "node-1", "logs")
+	if err := os.MkdirAll(nodeLogDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeLogDir, "kubelet.log"), []byte("line1\nline2\nline3\nline4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pathLabel, out, err := ReadLogTail(model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: tmpDir,
+	}, LogTailOptions{
+		Node:      "node-1",
+		LogFile:   "kubelet.log",
+		TailLines: 2,
+	})
+	if err != nil {
+		t.Fatalf("ReadLogTail local failed: %v", err)
+	}
+	if pathLabel != "nodes/node-1/logs/kubelet.log" || out != "line3\nline4" {
+		t.Fatalf("unexpected local tail result: path=%q out=%q", pathLabel, out)
+	}
+
+	cExec := &staticExec{stdout: "PATH:logs/longhorn-system/im-1.log\nerrA\nerrB\n"}
+	cPath, cOut, err := ReadLogTail(model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: "/nonexistent",
+	}, LogTailOptions{
+		Namespace:        "longhorn-system",
+		PodName:          "im-1",
+		TailLines:        10,
+		ContainerExec:    cExec,
+		ContainerBaseDir: "/home/coder/project/sample-ws-v1",
+	})
+	if err != nil {
+		t.Fatalf("ReadLogTail container failed: %v", err)
+	}
+	if cPath != "logs/longhorn-system/im-1.log" || strings.TrimSpace(cOut) != "errA\nerrB" {
+		t.Fatalf("unexpected container tail result: path=%q out=%q", cPath, cOut)
+	}
+}

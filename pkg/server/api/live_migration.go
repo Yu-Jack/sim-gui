@@ -84,74 +84,59 @@ func (s *Server) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	exec, err := s.GetExecutor(name, req.VersionID)
+	result := s.checkLiveMigration(name, req.VersionID, req.Namespace, req.PodName)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+func (s *Server) checkLiveMigration(workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
+	exec, err := s.GetExecutor(workspaceName, versionID)
 	if err != nil {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get executor: %v", err),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	// Get pod spec
-	podYAML, stderr, err := utils.ExecKubectl(exec, "get", "pod", req.PodName, "-n", req.Namespace, "-o", "yaml")
+	podYAML, stderr, err := utils.ExecKubectl(exec, "get", "pod", podName, "-n", namespace, "-o", "yaml")
 	if err != nil {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get pod: %v", err),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	if stderr != "" {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Pod not found: %s", stderr),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	var pod PodSpec
 	if err := yaml.Unmarshal([]byte(podYAML), &pod); err != nil {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to parse pod spec: %v", err),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	// Get all nodes
 	nodesYAML, stderr, err := utils.ExecKubectl(exec, "get", "nodes", "-o", "yaml")
 	if err != nil {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get nodes: %v", err),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	if stderr != "" {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to list nodes: %s", stderr),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	var nodeList NodeList
 	if err := yaml.Unmarshal([]byte(nodesYAML), &nodeList); err != nil {
-		result := LiveMigrationCheckResult{
+		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to parse nodes: %v", err),
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
-		return
 	}
 
 	// Check compatibility for each node
@@ -192,15 +177,12 @@ func (s *Server) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	result := LiveMigrationCheckResult{
+	return LiveMigrationCheckResult{
 		PodName:                   pod.Metadata.Name,
 		NodeSelector:              pod.Spec.NodeSelector,
 		NodeResults:               nodeResults,
 		NodeToNodeCompatibilities: nodeToNodeResults,
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
 }
 
 type CompatibilityCheck struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 const (
@@ -543,4 +544,210 @@ func scanLogFile(path, queryLower string, maxPerFile int) (int, []LogLineMatch) 
 	}
 
 	return total, ring
+}
+
+type LogTailOptions struct {
+	Namespace        string
+	PodName          string
+	Container        string
+	Node             string
+	LogFile          string
+	TailLines        int
+	RuntimeExec      executor.Executor
+	ContainerExec    executor.Executor
+	ContainerBaseDir string
+}
+
+const containerLogTailScript = `
+BASE="$1"
+MODE="$2"
+A="$3"
+B="$4"
+C="$5"
+TAIL="$6"
+
+if [ ! -d "$BASE" ]; then
+  echo "NOT_EXTRACTED"
+  exit 0
+fi
+
+ROOT=""
+if [ -d "$BASE/nodes" ] || [ -d "$BASE/logs" ]; then
+  ROOT="$BASE"
+else
+  for d in "$BASE"/*; do
+    if [ -d "$d/nodes" ] || [ -d "$d/logs" ]; then
+      ROOT="$d"
+      break
+    fi
+  done
+fi
+
+if [ -z "$ROOT" ]; then
+  echo "NOT_EXTRACTED"
+  exit 0
+fi
+
+TARGET=""
+if [ "$MODE" = "node" ]; then
+  CAND="$ROOT/nodes/$A/logs/$B"
+  if [ -f "$CAND" ]; then
+    TARGET="$CAND"
+  fi
+elif [ "$MODE" = "pod" ]; then
+  PDIR="$ROOT/logs/$A/$B"
+  if [ -d "$PDIR" ]; then
+    if [ -n "$C" ] && [ -f "$PDIR/$C.log" ]; then
+      TARGET="$PDIR/$C.log"
+    else
+      for f in "$PDIR"/*.log; do
+        [ -f "$f" ] || continue
+        TARGET="$f"
+        break
+      done
+    fi
+  elif [ -f "$ROOT/logs/$A/$B.log" ]; then
+    TARGET="$ROOT/logs/$A/$B.log"
+  fi
+fi
+
+if [ -z "$TARGET" ]; then
+  echo "FILE_NOT_FOUND"
+  exit 0
+fi
+
+REL="${TARGET#$ROOT/}"
+echo "PATH:$REL"
+tail -n "$TAIL" "$TARGET"
+`
+
+// ReadLogTail reads the last N lines of a specific Pod log or Node log file.
+// For runtime clusters, Pod logs are fetched via kubectl logs --tail=N.
+// For support bundles, files are read from code-server first and local extracted dir second.
+func ReadLogTail(version model.Version, opts LogTailOptions) (string, string, error) {
+	tailLines := opts.TailLines
+	if tailLines <= 0 {
+		tailLines = 100
+	}
+	if tailLines > 300 {
+		tailLines = 300
+	}
+
+	isNode := strings.TrimSpace(opts.Node) != "" && strings.TrimSpace(opts.LogFile) != ""
+	isPod := strings.TrimSpace(opts.Namespace) != "" && strings.TrimSpace(opts.PodName) != ""
+	if !isNode && !isPod {
+		return "", "", fmt.Errorf("specify either (namespace + podName) or (node + logFile)")
+	}
+
+	// Runtime cluster pod logs via kubectl logs
+	if version.Type == model.VersionTypeRuntime && isPod && opts.RuntimeExec != nil {
+		args := []string{"logs", opts.PodName, "-n", opts.Namespace, fmt.Sprintf("--tail=%d", tailLines)}
+		if strings.TrimSpace(opts.Container) != "" {
+			args = append(args, "-c", strings.TrimSpace(opts.Container))
+		}
+		stdout, stderr, err := utils.ExecKubectl(opts.RuntimeExec, args...)
+		if err != nil {
+			return "", "", fmt.Errorf("kubectl logs failed: %s", formatKubectlErr(err, stderr))
+		}
+		return fmt.Sprintf("pod/%s/%s (kubectl logs)", opts.Namespace, opts.PodName), stdout, nil
+	}
+
+	mode := "pod"
+	argA, argB, argC := strings.TrimSpace(opts.Namespace), strings.TrimSpace(opts.PodName), strings.TrimSpace(opts.Container)
+	if isNode {
+		mode = "node"
+		argA, argB, argC = strings.TrimSpace(opts.Node), filepath.Base(strings.TrimSpace(opts.LogFile)), ""
+	}
+
+	// Priority 1: code-server container
+	if opts.ContainerExec != nil && opts.ContainerBaseDir != "" {
+		stdout, _, err := opts.ContainerExec.Exec([]string{
+			"sh", "-c", containerLogTailScript, "_",
+			opts.ContainerBaseDir, mode, argA, argB, argC, strconv.Itoa(tailLines),
+		}, nil)
+		if err == nil {
+			trimmed := strings.TrimSpace(stdout)
+			if trimmed == "FILE_NOT_FOUND" {
+				return "", "", fmt.Errorf("log file not found in extracted bundle for %s (%s/%s)", mode, argA, argB)
+			}
+			if strings.HasPrefix(stdout, "PATH:") {
+				idx := strings.IndexByte(stdout, '\n')
+				if idx > 0 {
+					return strings.TrimSpace(strings.TrimPrefix(stdout[:idx], "PATH:")), stdout[idx+1:], nil
+				}
+				return strings.TrimSpace(strings.TrimPrefix(stdout, "PATH:")), "", nil
+			}
+		}
+	}
+
+	// Priority 2: local extracted dir
+	ctx := InspectBundleContext(version)
+	if ctx == nil || !ctx.HasExtractedFiles || ctx.ExtractedDir == "" {
+		return "", "", fmt.Errorf("support bundle is not extracted yet; open Node Explorer once for version %s first", version.ID)
+	}
+
+	var targetPath string
+	if isNode {
+		cand := filepath.Join(ctx.ExtractedDir, "nodes", argA, "logs", argB)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			targetPath = cand
+		}
+	} else {
+		pdir := filepath.Join(ctx.ExtractedDir, "logs", argA, argB)
+		if argC != "" {
+			cand := filepath.Join(pdir, argC+".log")
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				targetPath = cand
+			}
+		}
+		if targetPath == "" {
+			if entries, err := os.ReadDir(pdir); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() && strings.HasSuffix(e.Name(), ".log") {
+						targetPath = filepath.Join(pdir, e.Name())
+						break
+					}
+				}
+			}
+		}
+		if targetPath == "" {
+			cand := filepath.Join(ctx.ExtractedDir, "logs", argA, argB+".log")
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				targetPath = cand
+			}
+		}
+	}
+
+	if targetPath == "" {
+		return "", "", fmt.Errorf("log file not found in local extracted bundle for %s (%s/%s)", mode, argA, argB)
+	}
+
+	lines, err := readLastNLines(targetPath, tailLines)
+	if err != nil {
+		return "", "", err
+	}
+	rel, _ := filepath.Rel(ctx.ExtractedDir, targetPath)
+	return filepath.ToSlash(rel), strings.Join(lines, "\n"), nil
+}
+
+func readLastNLines(path string, n int) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	ring := make([]string, 0, n)
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if len(ring) < n {
+			ring = append(ring, line)
+		} else {
+			copy(ring, ring[1:])
+			ring[n-1] = line
+		}
+	}
+	return ring, scanner.Err()
 }

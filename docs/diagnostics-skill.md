@@ -41,6 +41,12 @@ Inspects Longhorn nodes, disk space/schedulability, volumes, failed replicas, an
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/storage?format=markdown"
 ```
 
+### 6. Upgrade Diagnostics
+Inspects Harvester Upgrade CRs, per-node pre/post-draining stages, system-upgrade-controller Plans, upgrade Jobs, and local bundle upgrade log files:
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/upgrade?format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

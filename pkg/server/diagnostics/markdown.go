@@ -70,6 +70,9 @@ func FormatMarkdown(report *DiagnosticReport) string {
 	if drainData, ok := report.Data.(*DrainDiagnosticsData); ok && drainData != nil {
 		writeDrainMarkdown(&b, drainData)
 	}
+	if logsData, ok := report.Data.(*LogScannerData); ok && logsData != nil {
+		writeLogsMarkdown(&b, logsData)
+	}
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
@@ -473,5 +476,19 @@ func writeDrainMarkdown(b *strings.Builder, d *DrainDiagnosticsData) {
 		for _, m := range d.StuckMigrations {
 			fmt.Fprintf(b, "| `%s/%s` | `%s` | %s | `%s` → `%s` |\n", m.Namespace, m.Name, m.VMIName, m.Phase, defaultString(m.SourceNode, "-"), defaultString(m.TargetNode, "-"))
 		}
+	}
+}
+
+func writeLogsMarkdown(b *strings.Builder, l *LogScannerData) {
+	b.WriteString("\n## Raw Bundle Log Scan\n\n")
+	fmt.Fprintf(b, "- **Scope**: `%s` | **Query**: `%s` | **Files Scanned**: %d | **Matches**: %d in %d files\n",
+		l.Scope, defaultString(l.Query, "<default error signatures>"), l.Summary.FilesScanned, l.Summary.TotalMatches, l.Summary.FilesMatched)
+
+	for _, m := range l.Matches {
+		fmt.Fprintf(b, "\n### `%s` (%d matches)\n\n```text\n", m.RelativePath, m.TotalMatches)
+		for _, line := range m.Lines {
+			fmt.Fprintf(b, "L%d: %s\n", line.LineNumber, line.Text)
+		}
+		b.WriteString("```\n")
 	}
 }

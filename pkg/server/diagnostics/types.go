@@ -206,6 +206,20 @@ func BuildSchema() DiagnosticsSchema {
 					SchemaParameter{Name: "node", In: "query", Required: false, Description: "Optional node name to scope the drain check"},
 				),
 			},
+			{
+				ID:          "logs",
+				Name:        "Raw Bundle Log Quick Scanner",
+				Status:      "available",
+				Method:      "GET",
+				Endpoint:    "/api/workspaces/{name}/versions/{versionID}/diagnostics/logs",
+				Description: "Scans extracted support bundle node logs (kernel, kubelet, rke2-server, containerd) and pod logs for error signatures or custom keywords.",
+				Parameters: append(append([]SchemaParameter{}, commonParams...),
+					SchemaParameter{Name: "query", In: "query", Required: false, Description: "Optional case-insensitive keyword filter (defaults to error signatures)"},
+					SchemaParameter{Name: "scope", In: "query", Required: false, Default: "nodes", Description: "Log scope: nodes, pods, or all"},
+					SchemaParameter{Name: "node", In: "query", Required: false, Description: "Optional node name filter for node logs"},
+					SchemaParameter{Name: "maxPerFile", In: "query", Required: false, Default: "15", Description: "Maximum matching lines returned per file (max 50)"},
+				),
+			},
 		},
 	}
 }

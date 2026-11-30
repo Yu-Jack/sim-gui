@@ -1,0 +1,319 @@
+package diagnostics
+
+import (
+	"archive/zip"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+)
+
+type mockExecutor struct {
+	responses map[string]struct {
+		stdout string
+		stderr string
+		err    error
+	}
+}
+
+func (m *mockExecutor) Exec(command []string, env []string) (string, string, error) {
+	key := strings.Join(command, " ")
+	if resp, ok := m.responses[key]; ok {
+		return resp.stdout, resp.stderr, resp.err
+	}
+	return "", "not mocked: " + key, fmt.Errorf("command not mocked: %s", key)
+}
+
+func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get nodes -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "node-1", "labels": {"node-role.kubernetes.io/control-plane": "true"}},
+							"spec": {"unschedulable": false},
+							"status": {
+								"nodeInfo": {"kubeletVersion": "v1.33.5+rke2r1", "osImage": "SLE Micro"},
+								"conditions": [{"type": "Ready", "status": "True"}]
+							}
+						},
+						{
+							"metadata": {"name": "node-2", "labels": {"node-role.kubernetes.io/worker": "true"}},
+							"spec": {"unschedulable": true, "taints": [{"key": "node.kubernetes.io/unschedulable", "effect": "NoSchedule"}]},
+							"status": {
+								"nodeInfo": {"kubeletVersion": "v1.33.5+rke2r1", "osImage": "SLE Micro"},
+								"conditions": [
+									{"type": "Ready", "status": "False", "reason": "KubeletNotReady", "message": "PLEG is not healthy"},
+									{"type": "DiskPressure", "status": "True"}
+								]
+							}
+						}
+					]
+				}`,
+			},
+			"kubectl get pods -A -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "healthy-pod", "namespace": "default"},
+							"spec": {"nodeName": "node-1"},
+							"status": {"phase": "Running", "containerStatuses": [{"name": "app", "ready": true, "restartCount": 0}]}
+						},
+						{
+							"metadata": {"name": "broken-pod", "namespace": "harvester-system"},
+							"spec": {"nodeName": "node-2"},
+							"status": {
+								"phase": "Running",
+								"containerStatuses": [{
+									"name": "harvester",
+									"ready": false,
+									"restartCount": 8,
+									"state": {"waiting": {"reason": "CrashLoopBackOff"}}
+								}]
+							}
+						}
+					]
+				}`,
+			},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "pvc-healthy"},
+							"spec": {"size": "10737418240"},
+							"status": {"state": "attached", "robustness": "healthy", "currentNodeID": "node-1"}
+						},
+						{
+							"metadata": {"name": "pvc-degraded"},
+							"spec": {"size": "10737418240"},
+							"status": {
+								"state": "attached",
+								"robustness": "degraded",
+								"currentNodeID": "node-1",
+								"kubernetesStatus": {"namespace": "default", "pvcName": "vm-disk-0"}
+							}
+						},
+						{
+							"metadata": {"name": "pvc-faulted"},
+							"spec": {"size": "10737418240"},
+							"status": {"state": "detached", "robustness": "faulted", "currentNodeID": "node-2"}
+						}
+					]
+				}`,
+			},
+			"kubectl get virtualmachines.kubevirt.io -A -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "vm-ok", "namespace": "default"},
+							"status": {"printableStatus": "Running", "ready": true}
+						},
+						{
+							"metadata": {"name": "vm-stuck", "namespace": "default"},
+							"status": {
+								"printableStatus": "Starting",
+								"ready": false,
+								"conditions": [{"type": "Ready", "status": "False", "reason": "PodNotExists", "message": "VMI does not exist"}]
+							}
+						}
+					]
+				}`,
+			},
+			"kubectl get upgrades.harvesterhci.io -A -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "hvst-upgrade-abc", "namespace": "harvester-system", "labels": {"harvesterhci.io/upgradeState": "Failed"}},
+							"spec": {"version": "v1.7.3"},
+							"status": {"conditions": [{"type": "Completed", "status": "False", "message": "Pre-draining node-2 timed out"}]}
+						}
+					]
+				}`,
+			},
+			"kubectl get events -A --field-selector type=Warning -o json": {
+				stdout: `{
+					"items": [
+						{
+							"metadata": {"namespace": "harvester-system"},
+							"reason": "BackOff",
+							"message": "Back-off restarting failed container",
+							"count": 12,
+							"lastTimestamp": "2026-09-24T11:39:00Z",
+							"involvedObject": {"kind": "Pod", "name": "broken-pod"}
+						}
+					]
+				}`,
+			},
+			"kubectl get settings.harvesterhci.io server-version -o json": {
+				stdout: `{"value": "v1.7.2"}`,
+			},
+		},
+	}
+
+	version := model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeRuntime,
+	}
+
+	report, err := RunOverview(exec, version, "sample-ws")
+	if err != nil {
+		t.Fatalf("RunOverview returned unexpected error: %v", err)
+	}
+
+	if report.Status != HealthStatusCritical {
+		t.Errorf("expected status %q, got %q", HealthStatusCritical, report.Status)
+	}
+	if report.Counts.Critical != 4 {
+		// NotReady node + critical unhealthy pod + faulted volume + failed upgrade
+		t.Errorf("expected 4 critical findings, got %d (%+v)", report.Counts.Critical, report.Findings)
+	}
+
+	ov, ok := report.Data.(*OverviewData)
+	if !ok {
+		t.Fatalf("expected *OverviewData, got %T", report.Data)
+	}
+	if ov.HarvesterVersion != "v1.7.2" {
+		t.Errorf("expected harvester version v1.7.2, got %q", ov.HarvesterVersion)
+	}
+	if ov.Summary.NodesNotReady != 1 || ov.Summary.NodesUnschedulable != 1 {
+		t.Errorf("unexpected node summary: %+v", ov.Summary)
+	}
+	if ov.Summary.PodsUnhealthy != 1 {
+		t.Errorf("expected 1 unhealthy pod, got %d", ov.Summary.PodsUnhealthy)
+	}
+	if ov.Summary.VolumesDegraded != 1 || ov.Summary.VolumesFaulted != 1 {
+		t.Errorf("unexpected volume summary: %+v", ov.Summary)
+	}
+	if ov.Summary.VMsAbnormal != 1 {
+		t.Errorf("expected 1 abnormal VM, got %d", ov.Summary.VMsAbnormal)
+	}
+
+	md := FormatMarkdown(report)
+	for _, needle := range []string{"# Harvester Diagnostics: overview", "v1.7.2", "node-2", "broken-pod", "pvc-faulted", "vm-stuck", "hvst-upgrade-abc"} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown output to contain %q", needle)
+		}
+	}
+}
+
+func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
+	exec := &mockExecutor{
+		responses: map[string]struct {
+			stdout string
+			stderr string
+			err    error
+		}{
+			"kubectl get nodes -o json": {
+				stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
+			},
+			"kubectl get pods -A -o json": {
+				stdout: `{"items": []}`,
+			},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
+				stderr: `error: the server doesn't have a resource type "volumes"`,
+				err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get virtualmachines.kubevirt.io -A -o json": {
+				stderr: `error: the server doesn't have a resource type "virtualmachines"`,
+				err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get upgrades.harvesterhci.io -A -o json": {
+				stderr: `error: the server doesn't have a resource type "upgrades"`,
+				err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get events -A --field-selector type=Warning -o json": {
+				stdout: `{"items": []}`,
+			},
+			"kubectl get settings.harvesterhci.io server-version -o json": {
+				stderr: `error: the server doesn't have a resource type "settings"`,
+				err:    fmt.Errorf("exit status 1"),
+			},
+		},
+	}
+
+	report, err := RunOverview(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "plain-k8s")
+	if err != nil {
+		t.Fatalf("expected graceful handling of missing CRDs, got error: %v", err)
+	}
+	if report.Status != HealthStatusHealthy {
+		t.Errorf("expected healthy status, got %q", report.Status)
+	}
+	if len(report.Warnings) != 0 {
+		t.Errorf("expected no warnings for missing optional CRDs, got %v", report.Warnings)
+	}
+}
+
+func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
+	tmpDir := t.TempDir()
+	bundleDir := filepath.Join(tmpDir, "supportbundle_test")
+	if err := os.MkdirAll(filepath.Join(bundleDir, "nodes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(bundleDir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	metaYAML := "bundlename: bundle-1\nkubernetesversion: v1.33.5+rke2r1\nissuedescription: test issue\n"
+	if err := os.WriteFile(filepath.Join(bundleDir, "metadata.yaml"), []byte(metaYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	errLog := strings.Join([]string{
+		"Failed to get /api/v1/namespaces/default/bindings: the server does not allow this method on the requested resource",
+		"Failed to collect node logs from node-2: connection timeout",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(bundleDir, "bundleGenerationError.log"), []byte(errLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := InspectBundleContext(model.Version{
+		ID:   "v1",
+		Type: model.VersionTypeSupportBundle,
+		Path: tmpDir,
+	})
+	if !ctx.HasExtractedFiles || !ctx.HasNodeLogs || !ctx.HasPodLogs {
+		t.Fatalf("expected extracted dir with nodes and logs, got %+v", ctx)
+	}
+	if ctx.Metadata == nil || ctx.Metadata.KubernetesVersion != "v1.33.5+rke2r1" {
+		t.Fatalf("unexpected metadata: %+v", ctx.Metadata)
+	}
+	if ctx.BundleErrorCount != 2 || len(ctx.ActionableErrorLogs) != 1 {
+		t.Fatalf("expected 2 total errors and 1 actionable error, got total=%d actionable=%v", ctx.BundleErrorCount, ctx.ActionableErrorLogs)
+	}
+
+	// Test zip fallback when not extracted
+	zipPath := filepath.Join(tmpDir, "bundle.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	w, err := zw.Create("supportbundle_zip/metadata.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("bundlename: zip-bundle\nkubernetesversion: v1.32.1+rke2r1\n"))
+	zw.Close()
+	zf.Close()
+
+	zipCtx := InspectBundleContext(model.Version{
+		ID:         "v2",
+		Type:       model.VersionTypeSupportBundle,
+		Path:       filepath.Join(tmpDir, "not-extracted"),
+		BundlePath: zipPath,
+	})
+	if zipCtx.HasExtractedFiles {
+		t.Errorf("expected HasExtractedFiles=false")
+	}
+	if zipCtx.Metadata == nil || zipCtx.Metadata.BundleName != "zip-bundle" {
+		t.Fatalf("expected metadata from zip fallback, got %+v", zipCtx.Metadata)
+	}
+}

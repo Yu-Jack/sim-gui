@@ -94,11 +94,12 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	var (
-		nodesRes   kubectlResult
-		cnRes      kubectlResult
-		vcRes      kubectlResult
-		vsRes      kubectlResult
-		nadsRes    kubectlResult
+		nodesRes      kubectlResult
+		namespacesRes kubectlResult
+		cnRes         kubectlResult
+		vcRes         kubectlResult
+		vsRes         kubectlResult
+		nadsRes       kubectlResult
 	)
 
 	var wg sync.WaitGroup
@@ -111,6 +112,7 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	run(&nodesRes, "get", "nodes", "-o", "json")
+	run(&namespacesRes, "get", "namespaces", "-o", "json")
 	run(&cnRes, "get", "clusternetworks.network.harvesterhci.io", "-o", "json")
 	run(&vcRes, "get", "vlanconfigs.network.harvesterhci.io", "-o", "json")
 	run(&vsRes, "get", "vlanstatuses.network.harvesterhci.io", "-o", "json")
@@ -119,6 +121,10 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 
 	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
 		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
+	}
+
+	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
+		report.BundleContext.PopulateUncollectedNamespaces(parseNodeNames(namespacesRes.stdout))
 	}
 
 	nodeNames := parseNodeNames(nodesRes.stdout)

@@ -329,4 +329,8 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 	if len(zipCtx.CollectedNamespaces) != 2 || !zipCtx.IsNamespaceCollected("default") || zipCtx.IsNamespaceCollected("infrastructure") {
 		t.Fatalf("unexpected collected namespaces from zip: %v", zipCtx.CollectedNamespaces)
 	}
+	zipCtx.PopulateUncollectedNamespaces([]string{"default", "harvester-system", "infrastructure", "kube-public"})
+	if len(zipCtx.UncollectedNamespaces) != 2 || zipCtx.UncollectedNamespaces[0] != "infrastructure" || zipCtx.UncollectedNamespaces[1] != "kube-public" {
+		t.Fatalf("unexpected uncollected namespaces: %v", zipCtx.UncollectedNamespaces)
+	}
 }

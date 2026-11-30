@@ -142,13 +142,14 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	}
 
 	var (
-		nodesRes    kubectlResult
-		podsRes     kubectlResult
-		volumesRes  kubectlResult
-		vmsRes      kubectlResult
-		upgradesRes kubectlResult
-		eventsRes   kubectlResult
-		settingRes  kubectlResult
+		nodesRes      kubectlResult
+		namespacesRes kubectlResult
+		podsRes       kubectlResult
+		volumesRes    kubectlResult
+		vmsRes        kubectlResult
+		upgradesRes   kubectlResult
+		eventsRes     kubectlResult
+		settingRes    kubectlResult
 	)
 
 	var wg sync.WaitGroup
@@ -161,6 +162,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	}
 
 	run(&nodesRes, "get", "nodes", "-o", "json")
+	run(&namespacesRes, "get", "namespaces", "-o", "json")
 	run(&podsRes, "get", "pods", "-A", "-o", "json")
 	run(&volumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	run(&vmsRes, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
@@ -177,6 +179,22 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	// 1. Harvester server-version setting (optional)
 	if settingRes.err == nil && strings.TrimSpace(settingRes.stdout) != "" {
 		data.HarvesterVersion = parseHarvesterServerVersion(settingRes.stdout)
+	}
+
+	// 1b. Compare cluster namespaces vs collected bundle namespaces
+	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
+		clusterNS := parseNodeNames(namespacesRes.stdout)
+		report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
+		if len(report.BundleContext.UncollectedNamespaces) > 0 {
+			report.Findings = append(report.Findings, Finding{
+				Severity:   SeverityInfo,
+				Category:   "bundle",
+				Resource:   fmt.Sprintf("namespaces (%d/%d collected)", len(report.BundleContext.CollectedNamespaces), len(clusterNS)),
+				Title:      fmt.Sprintf("%d cluster namespaces were not collected in this support bundle", len(report.BundleContext.UncollectedNamespaces)),
+				Message:    "Uncollected: " + strings.Join(report.BundleContext.UncollectedNamespaces, ", "),
+				Suggestion: "Namespaced resources (Pods, VMs, PVCs, NADs, Events) in uncollected namespaces are not present in this bundle.",
+			})
+		}
 	}
 
 	// 2. Nodes

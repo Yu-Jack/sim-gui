@@ -46,6 +46,10 @@ func FormatMarkdown(report *DiagnosticReport) string {
 			fmt.Fprintf(&b, "- **Collected Namespaces (%d)**: `%s`\n",
 				len(report.BundleContext.CollectedNamespaces), strings.Join(report.BundleContext.CollectedNamespaces, "`, `"))
 		}
+		if len(report.BundleContext.UncollectedNamespaces) > 0 {
+			fmt.Fprintf(&b, "- **Uncollected Namespaces (%d)**: `%s`\n",
+				len(report.BundleContext.UncollectedNamespaces), strings.Join(report.BundleContext.UncollectedNamespaces, "`, `"))
+		}
 	}
 
 	if ov, ok := report.Data.(*OverviewData); ok && ov != nil {

@@ -45,15 +45,16 @@ type BundleMetadata struct {
 }
 
 type BundleContext struct {
-	VersionType         string          `json:"versionType"`
-	ExtractedDir        string          `json:"extractedDir,omitempty"`
-	HasExtractedFiles   bool            `json:"hasExtractedFiles"`
-	HasNodeLogs         bool            `json:"hasNodeLogs"`
-	HasPodLogs          bool            `json:"hasPodLogs"`
-	Metadata            *BundleMetadata `json:"metadata,omitempty"`
-	CollectedNamespaces []string        `json:"collectedNamespaces,omitempty"`
-	BundleErrorCount    int             `json:"bundleErrorCount,omitempty"`
-	ActionableErrorLogs []string        `json:"actionableErrorLogs,omitempty"`
+	VersionType           string          `json:"versionType"`
+	ExtractedDir          string          `json:"extractedDir,omitempty"`
+	HasExtractedFiles     bool            `json:"hasExtractedFiles"`
+	HasNodeLogs           bool            `json:"hasNodeLogs"`
+	HasPodLogs            bool            `json:"hasPodLogs"`
+	Metadata              *BundleMetadata `json:"metadata,omitempty"`
+	CollectedNamespaces   []string        `json:"collectedNamespaces,omitempty"`
+	UncollectedNamespaces []string        `json:"uncollectedNamespaces,omitempty"`
+	BundleErrorCount      int             `json:"bundleErrorCount,omitempty"`
+	ActionableErrorLogs   []string        `json:"actionableErrorLogs,omitempty"`
 }
 
 // IsNamespaceCollected reports whether namespaced resources for ns were collected.
@@ -68,6 +69,24 @@ func (b *BundleContext) IsNamespaceCollected(ns string) bool {
 		}
 	}
 	return false
+}
+
+// PopulateUncollectedNamespaces computes cluster namespaces that were not collected in this support bundle.
+func (b *BundleContext) PopulateUncollectedNamespaces(clusterNamespaces []string) {
+	if b == nil || b.VersionType == "runtime" || len(b.CollectedNamespaces) == 0 || len(clusterNamespaces) == 0 {
+		return
+	}
+	collected := make(map[string]struct{}, len(b.CollectedNamespaces))
+	for _, ns := range b.CollectedNamespaces {
+		collected[ns] = struct{}{}
+	}
+	uncollected := []string{}
+	for _, ns := range clusterNamespaces {
+		if _, ok := collected[ns]; !ok {
+			uncollected = append(uncollected, ns)
+		}
+	}
+	b.UncollectedNamespaces = uncollected
 }
 
 type DiagnosticReport struct {

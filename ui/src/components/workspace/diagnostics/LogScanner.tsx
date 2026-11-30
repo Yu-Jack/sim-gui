@@ -87,7 +87,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
 
   const handleScan = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!selectedVersion) return;
+    if (!selectedVersion || !query.trim()) return;
     setLoading(true);
     setError(null);
     try {
@@ -202,10 +202,11 @@ export const LogScanner: React.FC<LogScannerProps> = ({
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-end">
           <div className="flex-1">
             <label className="block text-xs font-medium text-gray-700 mb-1">
-              Keyword / Error Message (optional — leave empty to scan common error signatures)
+              Keyword / Error Message <span className="text-red-500">*</span>
             </label>
             <textarea
               rows={2}
+              required
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -213,14 +214,14 @@ export const LogScanner: React.FC<LogScannerProps> = ({
                   handleScan();
                 }
               }}
-              placeholder="Paste an error message, PVC/VM/pod name, or leave empty to scan error signatures... (Ctrl/Cmd + Enter to scan)"
+              placeholder="Enter a keyword, error message, PVC/VM/pod name... (Ctrl/Cmd + Enter to scan)"
               className="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm border px-3 py-2 font-mono text-xs resize-y"
             />
           </div>
 
           <button
             type="submit"
-            disabled={loading || !selectedVersion}
+            disabled={loading || !selectedVersion || !query.trim()}
             className="inline-flex justify-center items-center px-5 py-2.5 h-fit border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Search className="h-4 w-4 mr-1.5" />}

@@ -111,6 +111,11 @@ func (s *Server) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
+	query := strings.TrimSpace(r.URL.Query().Get("query"))
+	if query == "" {
+		http.Error(w, "query parameter is required", http.StatusBadRequest)
+		return
+	}
 
 	version, err := s.getVersion(name, versionID)
 	if err != nil {
@@ -126,7 +131,7 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 	}
 
 	report, err := diagnostics.RunLogScanner(*version, name, diagnostics.LogScanOptions{
-		Query:            r.URL.Query().Get("query"),
+		Query:            query,
 		Node:             r.URL.Query().Get("node"),
 		Scope:            r.URL.Query().Get("scope"),
 		MaxPerFile:       maxPerFile,

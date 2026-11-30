@@ -80,6 +80,11 @@ const defaultErrorGrepPattern = "error|fatal|panic|oom|killed process|pleg is no
 // Prefers scanning inside the running code-server container (where Node Explorer extracts bundles),
 // falling back to local extracted files when available.
 func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*DiagnosticReport, error) {
+	query := strings.TrimSpace(opts.Query)
+	if query == "" {
+		return nil, fmt.Errorf("query parameter is required")
+	}
+
 	report := newReport("logs", workspaceName, version)
 
 	scope := strings.ToLower(strings.TrimSpace(opts.Scope))
@@ -97,7 +102,7 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 
 	data := &LogScannerData{
 		Scope:          scope,
-		Query:          strings.TrimSpace(opts.Query),
+		Query:          query,
 		NodeFilter:     strings.TrimSpace(opts.Node),
 		AvailableNodes: []string{},
 		Matches:        []LogFileMatch{},

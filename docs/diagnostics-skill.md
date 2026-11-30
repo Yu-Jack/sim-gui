@@ -29,6 +29,12 @@ curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/d
 ```
 You can also pass `Accept: text/markdown` instead of `?format=markdown`.
 
+### 4. VM 360° Inspector
+Inspects a single VirtualMachine end-to-end (VM, VMI, virt-launcher pods, migrations, PVC → PV → Longhorn Volume chain, Multus NADs, and associated events):
+```bash
+curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/vm?namespace=<ns>&vmName=<vm>&format=markdown"
+```
+
 ## Recommended Skill Workflow
 
 1. Call `GET /api/workspaces` to identify the target `<workspace>` and `<versionID>`.

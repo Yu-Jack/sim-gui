@@ -1,10 +1,41 @@
-# sim-gui Diagnostics API & AI Skill Integration
+# sim-gui Diagnostics API, MCP Server & AI Skill Integration
 
-`sim-gui` exposes a structured Diagnostics API designed to work alongside troubleshooting Skills (such as [harvester/harvester-support](https://github.com/harvester/harvester-support)).
+`sim-gui` exposes both a **Streamable HTTP MCP server (`/mcp`)** and a **RESTful Diagnostics API (`/api/...`)** designed to work alongside troubleshooting Skills (such as `.github/skills/sim-gui-harvester-triage/SKILL.md` and [harvester/harvester-support](https://github.com/harvester/harvester-support)).
 
-Instead of having an AI agent run 10–15 sequential `kubectl` commands and parse noisy YAML, the agent can call one `sim-gui` endpoint for fast, denoised triage and then drill into specific resources or raw logs under `bundleContext.extractedDir`.
+Instead of having an AI agent run 10–15 sequential `kubectl` commands and parse noisy YAML, the agent calls `sim-gui` via MCP (or falls back to `curl`) for fast, denoised triage and then drills into specific resources or raw logs.
 
-## Endpoints
+## Option 1: MCP Server (Recommended)
+
+While `sim-gui` is running on `http://localhost:8080`, connect any MCP-compatible client (VS Code Copilot, Claude Code, Cursor, Gemini CLI) to:
+
+```text
+http://localhost:8080/mcp
+```
+
+Example `.vscode/mcp.json`:
+```json
+{
+  "servers": {
+    "sim-gui": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp"
+    }
+  }
+}
+```
+
+Available MCP tools:
+- `sim_list_workspaces`
+- `sim_list_vms`
+- `sim_diagnostics_overview`
+- `sim_diagnostics_vm`
+- `sim_diagnostics_storage`
+- `sim_diagnostics_upgrade`
+- `sim_diagnostics_network`
+- `sim_diagnostics_drain`
+- `sim_diagnostics_logs`
+
+## Option 2: REST API (`curl` Fallback)
 
 ### 1. Discover Available Diagnostic Modules
 ```bash

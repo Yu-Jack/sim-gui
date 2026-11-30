@@ -556,6 +556,7 @@ export interface StorageVolumeInfo {
   robustness: string;
   currentNodeID?: string;
   numberOfReplicas: number;
+  expectedSCReplicas?: number;
   runningReplicas: number;
   failedReplicas: number;
   size?: string;
@@ -569,7 +570,9 @@ export interface FailedReplicaInfo {
   volumeName: string;
   nodeID?: string;
   diskID?: string;
+  desireState?: string;
   currentState: string;
+  instanceManagerName?: string;
   failedAt?: string;
 }
 
@@ -655,10 +658,37 @@ export interface UpgradeJobInfo {
   status: string;
 }
 
+export interface NonReadyResourceInfo {
+  kind: string;
+  namespace?: string;
+  name: string;
+  message?: string;
+}
+
+export interface ManagedChartInfo {
+  name: string;
+  ready: boolean;
+  readyCount: number;
+  desiredReady: number;
+  nonReadyResources: NonReadyResourceInfo[];
+  message?: string;
+}
+
+export interface UpgradeV2PlanInfo {
+  namespace: string;
+  name: string;
+  version?: string;
+  currentPhase?: string;
+  conditions: UpgradeCondition[];
+}
+
 export interface UpgradeSummary {
   upgradesTotal: number;
   upgradesFailed: number;
   upgradesActive: number;
+  upgradeV2PlansTotal: number;
+  managedChartsTotal: number;
+  managedChartsNotReady: number;
   plansTotal: number;
   jobsTotal: number;
   jobsFailed: number;
@@ -668,6 +698,8 @@ export interface UpgradeSummary {
 export interface UpgradeDiagnosticsData {
   summary: UpgradeSummary;
   upgrades: UpgradeDetail[];
+  upgradeV2Plans: UpgradeV2PlanInfo[];
+  managedCharts: ManagedChartInfo[];
   plans: UpgradePlanInfo[];
   jobs: UpgradeJobInfo[];
   upgradeLogFiles?: string[];

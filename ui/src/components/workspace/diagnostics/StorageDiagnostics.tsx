@@ -543,7 +543,8 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                         <th className="px-4 py-2.5 text-left">Replica</th>
                         <th className="px-4 py-2.5 text-left">Volume</th>
                         <th className="px-4 py-2.5 text-left">Node</th>
-                        <th className="px-4 py-2.5 text-left">State</th>
+                        <th className="px-4 py-2.5 text-left">Desire → Current</th>
+                        <th className="px-4 py-2.5 text-left">Instance Manager</th>
                         <th className="px-4 py-2.5 text-left">Failed At</th>
                       </tr>
                     </thead>
@@ -553,7 +554,10 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{r.name}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{r.volumeName}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{r.nodeID || '-'}</td>
-                          <td className="px-4 py-2.5 text-xs text-red-700 font-medium">{r.currentState}</td>
+                          <td className="px-4 py-2.5 text-xs text-red-700 font-medium">
+                            {r.desireState ? `${r.desireState} → ` : ''}{r.currentState}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{r.instanceManagerName || '-'}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.failedAt || '-'}</td>
                         </tr>
                       ))}

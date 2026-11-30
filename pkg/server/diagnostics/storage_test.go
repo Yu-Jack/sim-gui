@@ -73,11 +73,14 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 						},
 						{
 							"metadata": {"name": "pvc-bad-r-1"},
-							"spec": {"volumeName": "pvc-bad", "nodeID": "node-1", "failedAt": "2026-09-24T11:30:00Z"},
-							"status": {"currentState": "stopped"}
+							"spec": {"volumeName": "pvc-bad", "nodeID": "node-1", "desireState": "running", "failedAt": "2026-09-24T11:30:00Z"},
+							"status": {"currentState": "stopped", "instanceManagerName": "instance-manager-abc123"}
 						}
 					]
 				}`,
+			},
+			"kubectl get storageclass -o json": {
+				stdout: `{"items": [{"metadata": {"name": "harvester-longhorn"}, "parameters": {"numberOfReplicas": "3"}}]}`,
 			},
 			"kubectl get pvc -A -o json": {
 				stdout: `{
@@ -115,7 +118,7 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 	}
 
 	md := FormatMarkdown(report)
-	for _, needle := range []string{"# Harvester Diagnostics: storage", "pvc-bad", "pvc-bad-r-1", "new-disk", "96.0%"} {
+	for _, needle := range []string{"# Harvester Diagnostics: storage", "pvc-bad", "pvc-bad-r-1", "instance-manager-abc123", "new-disk", "96.0%"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)
 		}

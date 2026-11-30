@@ -319,12 +319,14 @@ func writeStorageMarkdown(b *strings.Builder, st *StorageDiagnosticsData) {
 	}
 
 	if len(st.FailedReplicas) > 0 {
-		b.WriteString("\n### Failed Replicas\n\n")
-		b.WriteString("| Replica | Volume | Node | State | Failed At |\n")
-		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		b.WriteString("\n### Failed / Mismatched Replicas\n\n")
+		b.WriteString("| Replica | Volume | Node | Desire → Current | Instance Manager | Failed At |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
 		for _, r := range st.FailedReplicas {
-			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %s | `%s` |\n",
-				r.Name, r.VolumeName, defaultString(r.NodeID, "-"), r.CurrentState, defaultString(r.FailedAt, "-"))
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %s → %s | `%s` | `%s` |\n",
+				r.Name, r.VolumeName, defaultString(r.NodeID, "-"),
+				defaultString(r.DesireState, "-"), r.CurrentState,
+				defaultString(r.InstanceManagerName, "-"), defaultString(r.FailedAt, "-"))
 		}
 	}
 
@@ -353,6 +355,30 @@ func writeUpgradeMarkdown(b *strings.Builder, up *UpgradeDiagnosticsData) {
 			for _, ns := range u.NodeStatuses {
 				fmt.Fprintf(b, "| `%s` | %s | %s |\n", ns.NodeName, ns.State, defaultString(ns.Message, defaultString(ns.Reason, "-")))
 			}
+		}
+	}
+
+	if len(up.ManagedCharts) > 0 {
+		b.WriteString("\n### ManagedCharts (fleet-local)\n\n")
+		b.WriteString("| ManagedChart | Ready | Summary | Non-Ready Details |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, mc := range up.ManagedCharts {
+			detail := defaultString(mc.Message, "-")
+			if len(mc.NonReadyResources) > 0 {
+				nr := mc.NonReadyResources[0]
+				detail = fmt.Sprintf("%s/%s: %s", nr.Kind, nr.Name, nr.Message)
+			}
+			fmt.Fprintf(b, "| `%s` | %v | %d/%d | %s |\n",
+				mc.Name, mc.Ready, mc.ReadyCount, mc.DesiredReady, detail)
+		}
+	}
+
+	if len(up.UpgradeV2Plans) > 0 {
+		b.WriteString("\n### Upgrade V2 Plans\n\n")
+		b.WriteString("| Plan | Target Version | Phase |\n")
+		b.WriteString("| --- | --- | --- |\n")
+		for _, p := range up.UpgradeV2Plans {
+			fmt.Fprintf(b, "| `%s/%s` | `%s` | %s |\n", p.Namespace, p.Name, p.Version, defaultString(p.CurrentPhase, "-"))
 		}
 	}
 

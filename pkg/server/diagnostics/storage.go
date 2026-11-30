@@ -54,26 +54,29 @@ type LonghornNodeInfo struct {
 }
 
 type StorageVolumeInfo struct {
-	Name             string `json:"name"`
-	State            string `json:"state"`
-	Robustness       string `json:"robustness"`
-	CurrentNodeID    string `json:"currentNodeID,omitempty"`
-	NumberOfReplicas int    `json:"numberOfReplicas"`
-	RunningReplicas  int    `json:"runningReplicas"`
-	FailedReplicas   int    `json:"failedReplicas"`
-	Size             string `json:"size,omitempty"`
-	PVCNamespace     string `json:"pvcNamespace,omitempty"`
-	PVCName          string `json:"pvcName,omitempty"`
-	PVName           string `json:"pvName,omitempty"`
+	Name               string `json:"name"`
+	State              string `json:"state"`
+	Robustness         string `json:"robustness"`
+	CurrentNodeID      string `json:"currentNodeID,omitempty"`
+	NumberOfReplicas   int    `json:"numberOfReplicas"`
+	ExpectedSCReplicas int    `json:"expectedSCReplicas,omitempty"`
+	RunningReplicas    int    `json:"runningReplicas"`
+	FailedReplicas     int    `json:"failedReplicas"`
+	Size               string `json:"size,omitempty"`
+	PVCNamespace       string `json:"pvcNamespace,omitempty"`
+	PVCName            string `json:"pvcName,omitempty"`
+	PVName             string `json:"pvName,omitempty"`
 }
 
 type FailedReplicaInfo struct {
-	Name         string `json:"name"`
-	VolumeName   string `json:"volumeName"`
-	NodeID       string `json:"nodeID,omitempty"`
-	DiskID       string `json:"diskID,omitempty"`
-	CurrentState string `json:"currentState"`
-	FailedAt     string `json:"failedAt,omitempty"`
+	Name                string `json:"name"`
+	VolumeName          string `json:"volumeName"`
+	NodeID              string `json:"nodeID,omitempty"`
+	DiskID              string `json:"diskID,omitempty"`
+	DesireState         string `json:"desireState,omitempty"`
+	CurrentState        string `json:"currentState"`
+	InstanceManagerName string `json:"instanceManagerName,omitempty"`
+	FailedAt            string `json:"failedAt,omitempty"`
 }
 
 type UnboundPVCInfo struct {
@@ -122,6 +125,7 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 		lhReplicasRes kubectlResult
 		pvcsRes       kubectlResult
 		pvsRes        kubectlResult
+		scsRes        kubectlResult
 	)
 
 	var wg sync.WaitGroup
@@ -138,6 +142,7 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	run(&lhReplicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
 	run(&pvsRes, "get", "pv", "-o", "json")
+	run(&scsRes, "get", "storageclass", "-o", "json")
 	wg.Wait()
 
 	// If even PVCs fail and Longhorn fails, cluster is likely unreachable.
@@ -165,23 +170,25 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %v", err))
 	}
 
+	// Build StorageClass -> expected numberOfReplicas and PVC -> StorageClass maps
+	scReplicas := parseStorageClassReplicas(scsRes.stdout)
+	pvcSCMap := map[string]string{}
+	if pvcsRes.err == nil && strings.TrimSpace(pvcsRes.stdout) != "" {
+		if err := analyzeStoragePVCs(pvcsRes.stdout, data, report, pvcSCMap); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %v", err))
+		}
+	}
+
 	// 3. Longhorn Volumes
 	if lhVolumesRes.err != nil && strings.TrimSpace(lhVolumesRes.stdout) == "" {
 		if !isMissingResourceErr(lhVolumesRes.stderr, lhVolumesRes.err) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", formatKubectlErr(lhVolumesRes.err, lhVolumesRes.stderr)))
 		}
-	} else if err := analyzeStorageVolumes(lhVolumesRes.stdout, data, report, volRunningReps, volFailedReps); err != nil {
+	} else if err := analyzeStorageVolumes(lhVolumesRes.stdout, data, report, volRunningReps, volFailedReps, pvcSCMap, scReplicas); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %v", err))
 	}
 
-	// 4. PVCs
-	if pvcsRes.err == nil && strings.TrimSpace(pvcsRes.stdout) != "" {
-		if err := analyzeStoragePVCs(pvcsRes.stdout, data, report); err != nil {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %v", err))
-		}
-	}
-
-	// 5. PVs
+	// 4. PVs
 	if pvsRes.err == nil && strings.TrimSpace(pvsRes.stdout) != "" {
 		if err := analyzeStoragePVs(pvsRes.stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("pvs: %v", err))
@@ -360,13 +367,15 @@ func analyzeLonghornReplicas(
 				Name string `json:"name"`
 			} `json:"metadata"`
 			Spec struct {
-				VolumeName string `json:"volumeName"`
-				NodeID     string `json:"nodeID"`
-				DiskID     string `json:"diskID"`
-				FailedAt   string `json:"failedAt"`
+				VolumeName  string `json:"volumeName"`
+				NodeID      string `json:"nodeID"`
+				DiskID      string `json:"diskID"`
+				DesireState string `json:"desireState"`
+				FailedAt    string `json:"failedAt"`
 			} `json:"spec"`
 			Status struct {
-				CurrentState string `json:"currentState"`
+				CurrentState        string `json:"currentState"`
+				InstanceManagerName string `json:"instanceManagerName"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -378,19 +387,24 @@ func analyzeLonghornReplicas(
 	data.Summary.ReplicasTotal = len(list.Items)
 	for _, item := range list.Items {
 		state := strings.ToLower(item.Status.CurrentState)
+		desire := strings.ToLower(item.Spec.DesireState)
+		stateMismatch := desire != "" && desire != state
+
 		if state == "running" && item.Spec.FailedAt == "" {
 			volRunningReps[item.Spec.VolumeName]++
 		}
-		if item.Spec.FailedAt != "" || state == "error" {
+		if item.Spec.FailedAt != "" || state == "error" || stateMismatch {
 			data.Summary.ReplicasFailed++
 			volFailedReps[item.Spec.VolumeName]++
 			data.FailedReplicas = append(data.FailedReplicas, FailedReplicaInfo{
-				Name:         item.Metadata.Name,
-				VolumeName:   item.Spec.VolumeName,
-				NodeID:       item.Spec.NodeID,
-				DiskID:       item.Spec.DiskID,
-				CurrentState: item.Status.CurrentState,
-				FailedAt:     item.Spec.FailedAt,
+				Name:                item.Metadata.Name,
+				VolumeName:          item.Spec.VolumeName,
+				NodeID:              item.Spec.NodeID,
+				DiskID:              item.Spec.DiskID,
+				DesireState:         item.Spec.DesireState,
+				CurrentState:        item.Status.CurrentState,
+				InstanceManagerName: item.Status.InstanceManagerName,
+				FailedAt:            item.Spec.FailedAt,
 			})
 		}
 	}
@@ -398,17 +412,49 @@ func analyzeLonghornReplicas(
 	sort.Slice(data.FailedReplicas, func(i, j int) bool { return data.FailedReplicas[i].Name < data.FailedReplicas[j].Name })
 
 	if data.Summary.ReplicasFailed > 0 {
+		ex := data.FailedReplicas[0]
+		imHint := "Check instance-manager logs on affected nodes and Longhorn manager logs for replica rebuild failures."
+		if ex.InstanceManagerName != "" {
+			imHint = fmt.Sprintf("Check logs/longhorn-system/%s.log and grep for %s.", ex.InstanceManagerName, ex.Name)
+		}
 		report.Findings = append(report.Findings, Finding{
 			Severity:   SeverityWarning,
 			Category:   "storage",
-			Resource:   fmt.Sprintf("longhorn-replicas (%d failed)", data.Summary.ReplicasFailed),
-			Title:      fmt.Sprintf("%d Longhorn replicas have failed", data.Summary.ReplicasFailed),
-			Message:    fmt.Sprintf("Example: %s (volume=%s, node=%s, state=%s)", data.FailedReplicas[0].Name, data.FailedReplicas[0].VolumeName, data.FailedReplicas[0].NodeID, data.FailedReplicas[0].CurrentState),
-			Suggestion: "Check instance-manager logs on affected nodes and Longhorn manager logs for replica rebuild failures.",
+			Resource:   fmt.Sprintf("longhorn-replicas (%d unhealthy)", data.Summary.ReplicasFailed),
+			Title:      fmt.Sprintf("%d Longhorn replicas failed or mismatched desireState", data.Summary.ReplicasFailed),
+			Message:    fmt.Sprintf("Example: %s (volume=%s, node=%s, desire=%s, current=%s, instanceManager=%s)", ex.Name, ex.VolumeName, ex.NodeID, defaultString(ex.DesireState, "-"), ex.CurrentState, defaultString(ex.InstanceManagerName, "-")),
+			Suggestion: imHint,
 		})
 	}
 
 	return nil
+}
+
+func parseStorageClassReplicas(raw string) map[string]int {
+	res := map[string]int{}
+	if strings.TrimSpace(raw) == "" {
+		return res
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Parameters map[string]string `json:"parameters"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return res
+	}
+	for _, item := range list.Items {
+		if v, ok := item.Parameters["numberOfReplicas"]; ok {
+			var n int
+			if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil && n > 0 {
+				res[item.Metadata.Name] = n
+			}
+		}
+	}
+	return res
 }
 
 func analyzeStorageVolumes(
@@ -417,6 +463,8 @@ func analyzeStorageVolumes(
 	report *DiagnosticReport,
 	volRunningReps map[string]int,
 	volFailedReps map[string]int,
+	pvcSCMap map[string]string,
+	scReplicas map[string]int,
 ) error {
 	var list struct {
 		Items []struct {
@@ -454,18 +502,25 @@ func analyzeStorageVolumes(
 			nodeID = item.Spec.NodeID
 		}
 
+		pvcKey := fmt.Sprintf("%s/%s", item.Status.KubernetesStatus.Namespace, item.Status.KubernetesStatus.PVCName)
+		expectedSCReps := 0
+		if scName, ok := pvcSCMap[pvcKey]; ok {
+			expectedSCReps = scReplicas[scName]
+		}
+
 		v := StorageVolumeInfo{
-			Name:             item.Metadata.Name,
-			State:            item.Status.State,
-			Robustness:       item.Status.Robustness,
-			CurrentNodeID:    nodeID,
-			NumberOfReplicas: item.Spec.NumberOfReplicas,
-			RunningReplicas:  volRunningReps[item.Metadata.Name],
-			FailedReplicas:   volFailedReps[item.Metadata.Name],
-			Size:             item.Spec.Size,
-			PVCNamespace:     item.Status.KubernetesStatus.Namespace,
-			PVCName:          item.Status.KubernetesStatus.PVCName,
-			PVName:           item.Status.KubernetesStatus.PVName,
+			Name:               item.Metadata.Name,
+			State:              item.Status.State,
+			Robustness:         item.Status.Robustness,
+			CurrentNodeID:      nodeID,
+			NumberOfReplicas:   item.Spec.NumberOfReplicas,
+			ExpectedSCReplicas: expectedSCReps,
+			RunningReplicas:    volRunningReps[item.Metadata.Name],
+			FailedReplicas:     volFailedReps[item.Metadata.Name],
+			Size:               item.Spec.Size,
+			PVCNamespace:       item.Status.KubernetesStatus.Namespace,
+			PVCName:            item.Status.KubernetesStatus.PVCName,
+			PVName:             item.Status.KubernetesStatus.PVName,
 		}
 		data.Volumes = append(data.Volumes, v)
 
@@ -527,7 +582,7 @@ func analyzeStorageVolumes(
 	return nil
 }
 
-func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *DiagnosticReport) error {
+func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *DiagnosticReport, pvcSCMap map[string]string) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -550,6 +605,9 @@ func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *Diagno
 
 	data.Summary.PVCsTotal = len(list.Items)
 	for _, item := range list.Items {
+		if item.Spec.StorageClassName != "" {
+			pvcSCMap[fmt.Sprintf("%s/%s", item.Metadata.Namespace, item.Metadata.Name)] = item.Spec.StorageClassName
+		}
 		if item.Status.Phase != "Bound" {
 			data.Summary.PVCsUnbound++
 			data.UnboundPVCs = append(data.UnboundPVCs, UnboundPVCInfo{

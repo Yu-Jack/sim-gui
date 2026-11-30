@@ -71,6 +71,9 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/drain", s.handleGetDiagnosticsDrain)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/logs", s.handleGetDiagnosticsLogs)
 
+	// Streamable HTTP MCP endpoint for AI agents and Skills
+	mux.Handle("/mcp", s.newMCPHandler())
+
 	mux.HandleFunc("POST /api/workspaces/{name}/versions", s.handleUploadVersion)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/start", s.handleStartSimulator)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/stop", s.handleStopSimulator)

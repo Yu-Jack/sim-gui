@@ -56,7 +56,7 @@ func registerUIHandler(mux *http.ServeMux) error {
 	fileServer := http.FileServer(http.FS(assetsFS))
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api") {
+		if strings.HasPrefix(r.URL.Path, "/api") || strings.HasPrefix(r.URL.Path, "/mcp") {
 			http.NotFound(w, r)
 			return
 		}
@@ -86,7 +86,7 @@ func enableCors(next http.Handler) http.Handler {
 		// Allow all origins for development
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id")
 
 		// Handle preflight requests
 		if r.Method == "OPTIONS" {

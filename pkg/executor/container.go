@@ -1,6 +1,10 @@
 package executor
 
-import "github.com/Yu-Jack/sim-gui/pkg/docker"
+import (
+	"context"
+
+	"github.com/Yu-Jack/sim-gui/pkg/docker"
+)
 
 type ContainerExecutor struct {
 	client        *docker.Client
@@ -16,4 +20,8 @@ func NewContainerExecutor(client *docker.Client, containerName string) *Containe
 
 func (e *ContainerExecutor) Exec(command []string, env []string) (string, string, error) {
 	return e.client.ExecContainer(e.containerName, command, env)
+}
+
+func (e *ContainerExecutor) ExecContext(ctx context.Context, command []string, env []string) (string, string, error) {
+	return e.client.ExecContainerContext(ctx, e.containerName, command, env)
 }

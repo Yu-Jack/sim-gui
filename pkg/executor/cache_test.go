@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -130,5 +131,23 @@ func TestExecCache_InvalidationAndDisabled(t *testing.T) {
 	disabled.Set("ws/v1", "k", "v", "")
 	if _, _, ok := disabled.Get("k"); ok {
 		t.Error("disabled cache should not store entries")
+	}
+}
+
+func TestWithContext_CancelsBeforeExec(t *testing.T) {
+	inner := &stubExecutor{stdout: "ok"}
+	cache := NewExecCache(1024 * 1024)
+	cached := NewCachedExecutor(inner, cache, "ws/v1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	bound := WithContext(ctx, cached)
+	_, _, err := bound.Exec([]string{"kubectl", "get", "nodes"}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if inner.calls != 0 {
+		t.Errorf("expected inner executor not to be called on canceled ctx, got %d calls", inner.calls)
 	}
 }

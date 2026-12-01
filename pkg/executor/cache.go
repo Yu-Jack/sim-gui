@@ -2,6 +2,7 @@ package executor
 
 import (
 	"container/list"
+	"context"
 	"strings"
 	"sync"
 )
@@ -226,8 +227,25 @@ func NewCachedExecutor(inner Executor, cache *ExecCache, scope string) *CachedEx
 }
 
 func (e *CachedExecutor) Exec(command []string, env []string) (string, string, error) {
-	if e.cache == nil || !isCacheableCommand(command) {
+	return e.ExecContext(context.Background(), command, env)
+}
+
+func (e *CachedExecutor) ExecContext(ctx context.Context, command []string, env []string) (string, string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+
+	execInner := func() (string, string, error) {
+		if ctx != nil {
+			if ce, ok := e.inner.(ContextExecutor); ok {
+				return ce.ExecContext(ctx, command, env)
+			}
+		}
 		return e.inner.Exec(command, env)
+	}
+
+	if e.cache == nil || !isCacheableCommand(command) {
+		return execInner()
 	}
 
 	key := buildExecCacheKey(e.scope, command, env)
@@ -235,7 +253,7 @@ func (e *CachedExecutor) Exec(command []string, env []string) (string, string, e
 		return stdout, stderr, nil
 	}
 
-	stdout, stderr, err := e.inner.Exec(command, env)
+	stdout, stderr, err := execInner()
 	if err == nil {
 		e.cache.Set(e.scope, key, stdout, stderr)
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -107,6 +108,10 @@ func (s *Server) clearExecCache() {
 }
 
 func (s *Server) GetExecutor(workspaceName, versionID string) (executor.Executor, error) {
+	return s.GetExecutorContext(context.Background(), workspaceName, versionID)
+}
+
+func (s *Server) GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {
 		return nil, err
@@ -124,15 +129,30 @@ func (s *Server) GetExecutor(workspaceName, versionID string) (executor.Executor
 		return nil, fmt.Errorf("version %s not found in workspace %s", versionID, workspaceName)
 	}
 
+	var exec executor.Executor
 	if targetVersion.Type == model.VersionTypeRuntime {
-		return executor.NewRuntimeExecutor(targetVersion.KubeconfigPath), nil
+		exec = executor.NewRuntimeExecutor(targetVersion.KubeconfigPath)
+	} else {
+		// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
+		instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
+		containerExec := executor.NewContainerExecutor(s.docker, instanceName)
+		if s.execCache != nil {
+			exec = executor.NewCachedExecutor(containerExec, s.execCache, versionCacheScope(workspaceName, versionID))
+		} else {
+			exec = containerExec
+		}
 	}
 
-	// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
-	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
-	containerExec := executor.NewContainerExecutor(s.docker, instanceName)
-	if s.execCache != nil {
-		return executor.NewCachedExecutor(containerExec, s.execCache, versionCacheScope(workspaceName, versionID)), nil
+	return executor.WithContext(ctx, exec), nil
+}
+
+// isVersionRunning reports whether a version's simulator container is currently running.
+// Runtime versions have no local simulator container and return false (handled separately by callers).
+func (s *Server) isVersionRunning(workspaceName string, v model.Version) bool {
+	if v.Type == model.VersionTypeRuntime || s.docker == nil {
+		return false
 	}
-	return containerExec, nil
+	instanceName := fmt.Sprintf("%s-%s", workspaceName, v.ID)
+	containers, err := s.docker.FindRunningContainer(instanceName)
+	return err == nil && len(containers) > 0
 }

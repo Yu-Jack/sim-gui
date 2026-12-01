@@ -7,6 +7,7 @@ interface DiagnosticFindingsPanelProps {
   counts: FindingCounts;
   showCategory?: boolean;
   emptyMessage?: string;
+  renderActions?: (finding: DiagnosticFinding) => React.ReactNode;
 }
 
 const severityBadge = (sev: DiagnosticSeverity) => {
@@ -36,6 +37,7 @@ export const DiagnosticFindingsPanel: React.FC<DiagnosticFindingsPanelProps> = (
   counts,
   showCategory = false,
   emptyMessage = 'No findings matching the selected severity.',
+  renderActions,
 }) => {
   const [severityFilter, setSeverityFilter] = useState<'all' | DiagnosticSeverity>('all');
 
@@ -101,6 +103,7 @@ export const DiagnosticFindingsPanel: React.FC<DiagnosticFindingsPanelProps> = (
                 {f.suggestion && (
                   <p className="text-xs text-indigo-700 mt-1.5">Next step: {f.suggestion}</p>
                 )}
+                {renderActions?.(f)}
               </div>
             </div>
           ))

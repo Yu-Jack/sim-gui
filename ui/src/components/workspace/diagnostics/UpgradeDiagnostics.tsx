@@ -16,6 +16,7 @@ interface UpgradeDiagnosticsProps {
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  onOpenDrain: () => void;
 }
 
 type UpgradeDetailTab = 'upgrades' | 'charts' | 'plans' | 'jobs' | 'logs';
@@ -25,6 +26,7 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  onOpenDrain,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -49,6 +51,15 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
         apiUrl={getDiagnosticsUpgradeApiUrl(workspaceName, selectedVersion, 'markdown')}
         markdownSuccessMessage="Copied Upgrade Diagnostics Markdown to clipboard!"
         curlSuccessMessage="Copied Upgrade Diagnostics API cURL to clipboard!"
+        extraActions={
+          <button
+            type="button"
+            onClick={onOpenDrain}
+            className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100"
+          >
+            Check Drain Blockers →
+          </button>
+        }
       />
 
       {error && (
@@ -79,6 +90,21 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
           <DiagnosticFindingsPanel
             findings={report.findings}
             counts={report.counts}
+            renderActions={(finding) => {
+              const text = `${finding.title} ${finding.message} ${finding.suggestion || ''}`.toLowerCase();
+              if (!text.includes('pre-draining') && !text.includes('drain')) return null;
+              return (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={onOpenDrain}
+                    className="text-xs font-medium text-indigo-700 hover:underline"
+                  >
+                    Check Drain Blockers →
+                  </button>
+                </div>
+              );
+            }}
           />
 
           {/* Detail Tabs */}

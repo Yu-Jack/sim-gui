@@ -58,7 +58,11 @@ func FormatMarkdown(report *DiagnosticReport) string {
 
 	b.WriteString("\n## Findings\n\n")
 	if len(report.Findings) == 0 {
-		b.WriteString("No issues detected.\n")
+		if report.Status == HealthStatusUnknown {
+			b.WriteString("No findings reported, but diagnostic checks were incomplete (see details/warnings).\n")
+		} else {
+			b.WriteString("No issues detected.\n")
+		}
 	} else {
 		for _, f := range report.Findings {
 			res := ""
@@ -467,11 +471,18 @@ func (net *NetworkDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 
 func (d *DrainDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Node Drain / Maintenance Blocker Summary\n\n")
-	fmt.Fprintf(b, "- **Cordoned/Draining Nodes**: %d | **Last-Replica Blockers**: %d | **Blocking PDBs**: %d | **Stuck Migrations**: %d | **Un-evicted Pods**: %d\n",
+	fmt.Fprintf(b, "- **Cordoned/Draining Nodes**: %d | **Potential Last-Replica Risks**: %d | **Zero-Disruption PDBs**: %d | **Active Migrations**: %d | **Pods on Selected Nodes**: %d\n",
 		d.Summary.NodesDrainingOrCordoned, d.Summary.LastReplicaBlockers, d.Summary.BlockingPDBs, d.Summary.StuckMigrations, d.Summary.UnevictedPods)
+	if !d.LastReplicaCheck.Complete {
+		fmt.Fprintf(b, "\n- **Last-replica check incomplete**: %s\n", strings.Join(d.LastReplicaCheck.Reasons, "; "))
+	}
+	if !d.PDBCheck.Complete {
+		fmt.Fprintf(b, "- **PDB matching incomplete**: %s\n", strings.Join(d.PDBCheck.Reasons, "; "))
+	}
 
 	if len(d.LastReplicaBlockers) > 0 {
-		b.WriteString("\n### Last Healthy Replica Blockers\n\n")
+		b.WriteString("\n### Potential Last-Replica Risks\n\n")
+		b.WriteString("Only running, non-failed replicas with a node are counted; verify Longhorn health independently.\n\n")
 		b.WriteString("| Node | VM | PVC | Longhorn Volume |\n")
 		b.WriteString("| --- | --- | --- | --- |\n")
 		for _, r := range d.LastReplicaBlockers {
@@ -481,10 +492,12 @@ func (d *DrainDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 
 	if len(d.BlockingPDBs) > 0 {
 		b.WriteString("\n### Zero-Disruption PDBs\n\n")
-		b.WriteString("| Namespace | PDB | Healthy / Desired | Expected |\n")
-		b.WriteString("| --- | --- | --- | ---: |\n")
+		b.WriteString("| Namespace | PDB | Healthy / Desired | Expected | Matching nodes | Selected/draining nodes |\n")
+		b.WriteString("| --- | --- | --- | ---: | --- | --- |\n")
 		for _, p := range d.BlockingPDBs {
-			fmt.Fprintf(b, "| `%s` | `%s` | %d / %d | %d |\n", p.Namespace, p.Name, p.CurrentHealthy, p.DesiredHealthy, p.ExpectedPods)
+			fmt.Fprintf(b, "| `%s` | `%s` | %d / %d | %d | %s | %s |\n",
+				p.Namespace, p.Name, p.CurrentHealthy, p.DesiredHealthy, p.ExpectedPods,
+				defaultString(strings.Join(p.MatchingNodes, ", "), "-"), defaultString(strings.Join(p.TargetNodes, ", "), "-"))
 		}
 	}
 

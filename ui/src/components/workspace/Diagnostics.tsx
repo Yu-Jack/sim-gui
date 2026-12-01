@@ -12,6 +12,11 @@ import { LiveMigrationCheck } from './LiveMigrationCheck';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
+export interface VMSelection {
+  namespace: string;
+  vmName: string;
+}
+
 interface DiagnosticsProps {
   workspaceName: string;
   versions: Version[];
@@ -20,7 +25,19 @@ interface DiagnosticsProps {
 export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, versions }) => {
   const [activeModule, setActiveModule] = useState<DiagnosticModule>('overview');
   const [selectedVersion, setSelectedVersion] = useState<string>('');
+  const [vmSelection, setVMSelection] = useState<VMSelection | undefined>();
+  const [navigationId, setNavigationId] = useState(0);
   const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
+
+  const changeVersion = (version: string) => {
+    setVMSelection(undefined);
+    setSelectedVersion(version);
+  };
+  const openVM = (module: 'vm' | 'migration', selection: VMSelection) => {
+    setVMSelection(selection);
+    setNavigationId((id) => id + 1);
+    setActiveModule(module);
+  };
 
   const modules: {
     id: DiagnosticModule;
@@ -29,13 +46,13 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
     planned?: boolean;
   }[] = [
     { id: 'overview', label: 'Cluster Overview', icon: Activity },
-    { id: 'vm', label: 'VM Inspector', icon: Monitor },
-    { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive },
     { id: 'upgrade', label: 'Upgrade', icon: ArrowUpCircle },
-    { id: 'network', label: 'Network / VLAN', icon: Network },
     { id: 'drain', label: 'Drain Blockers', icon: ShieldAlert },
-    { id: 'logs', label: 'Log Scanner', icon: FileSearch },
+    { id: 'vm', label: 'VM Inspector', icon: Monitor },
     { id: 'migration', label: 'Live Migration', icon: GitBranch },
+    { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive },
+    { id: 'network', label: 'Network / VLAN', icon: Network },
+    { id: 'logs', label: 'Log Scanner', icon: FileSearch },
   ];
 
   return (
@@ -47,7 +64,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           return (
             <button
               key={m.id}
-              onClick={() => setActiveModule(m.id)}
+              onClick={() => { if (!active) { setVMSelection(undefined); setActiveModule(m.id); } }}
               className={`inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
                 active
                   ? 'bg-indigo-600 text-white shadow-sm'
@@ -75,16 +92,18 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
         />
       )}
 
       {activeModule === 'vm' && (
         <VMInspector
+          key={`${effectiveVersion}-${navigationId}`}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
+          initialSelection={vmSelection}
         />
       )}
 
@@ -93,7 +112,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
         />
       )}
 
@@ -102,7 +121,8 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
+          onOpenDrain={() => setActiveModule('drain')}
         />
       )}
 
@@ -111,16 +131,20 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
         />
       )}
 
       {activeModule === 'drain' && (
         <DrainDiagnostics
+          key={effectiveVersion}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
+          onOpenVM={(selection) => openVM('vm', selection)}
+          onOpenMigration={(selection) => openVM('migration', selection)}
+          onOpenStorage={() => { setVMSelection(undefined); setActiveModule('storage'); }}
         />
       )}
 
@@ -129,12 +153,19 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
-          onVersionChange={setSelectedVersion}
+          onVersionChange={changeVersion}
         />
       )}
 
       {activeModule === 'migration' && (
-        <LiveMigrationCheck workspaceName={workspaceName} versions={versions} />
+        <LiveMigrationCheck
+          key={`${effectiveVersion}-${navigationId}`}
+          workspaceName={workspaceName}
+          versions={versions}
+          selectedVersion={effectiveVersion}
+          onVersionChange={changeVersion}
+          initialSelection={vmSelection}
+        />
       )}
     </div>
   );

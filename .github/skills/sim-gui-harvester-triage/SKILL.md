@@ -37,7 +37,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 3. **Drill Down Based on Findings**
    - **VM / Live Migration issue**: Call `sim_list_vms` → `sim_diagnostics_vm` for the affected VM. Check `evictionStrategy`, `kubeVirtConfig.cpuModel`, PVC → Longhorn Volume health, and Multus NAD status.
    - **Storage / Longhorn issue**: Call `sim_diagnostics_storage`. Note any full/unschedulable disks, faulted/degraded volumes, and failed/mismatched replicas along with their `instanceManagerName`.
-   - **Node stuck in Maintenance Mode / Drain**: Call `sim_diagnostics_drain`. Check Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted pods.
+   - **Node stuck in Maintenance Mode / Drain**: Call `sim_diagnostics_drain`. Check potential last-replica VM risks, zero-disruption PDBs and their matching nodes, active VMIMs, and un-evicted pods. A risk is not a confirmed blocker; verify replica health and eviction events, and heed incomplete-check reasons and uncollected namespaces.
    - **Upgrade failure / stuck**: Call `sim_diagnostics_upgrade`. Inspect V1 Upgrade CR node stages, V2 `UpgradePlan` phase, `ManagedChart` `nonReadyResources`, and failed upgrade Jobs.
    - **Network / VLAN issue**: Call `sim_diagnostics_network`. Check NotReady `VlanStatus` and partial ClusterNetwork node coverage.
 4. **Compare a Resource Across Versions or Drop Into `kubectl`**

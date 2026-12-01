@@ -90,7 +90,7 @@ curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/d
 ```
 
 ### 8. Node Drain / Maintenance Blocker Diagnostics
-Identifies cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted non-DaemonSet pods:
+Identifies cordoned/draining nodes, potential last-replica VM risks, zero-disruption PDBs, active VMIMs, and un-evicted non-DaemonSet pods. A PDB is a potential drain risk when its selector matches a pod on a selected or cordoned/draining node; zero disruptions alone does not confirm a blocker. Replica risks count running, non-failed replicas and require independent Longhorn health verification. The report flags incomplete checks, including missing namespace coverage:
 ```bash
 curl -s "http://localhost:8080/api/workspaces/<workspace>/versions/<versionID>/diagnostics/drain?format=markdown"
 ```

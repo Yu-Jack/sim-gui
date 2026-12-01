@@ -8,6 +8,10 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 type DrainNodeStatus struct {
@@ -35,15 +39,18 @@ type LastReplicaBlocker struct {
 	PVCName        string `json:"pvcName"`
 	LonghornVolume string `json:"longhornVolume"`
 	HealthyCount   int    `json:"healthyCount"`
+	OnTargetNode   bool   `json:"onTargetNode"`
 }
 
 type BlockingPDB struct {
-	Namespace          string `json:"namespace"`
-	Name               string `json:"name"`
-	CurrentHealthy     int    `json:"currentHealthy"`
-	DesiredHealthy     int    `json:"desiredHealthy"`
-	ExpectedPods       int    `json:"expectedPods"`
-	DisruptionsAllowed int    `json:"disruptionsAllowed"`
+	Namespace          string   `json:"namespace"`
+	Name               string   `json:"name"`
+	CurrentHealthy     int      `json:"currentHealthy"`
+	DesiredHealthy     int      `json:"desiredHealthy"`
+	ExpectedPods       int      `json:"expectedPods"`
+	DisruptionsAllowed int      `json:"disruptionsAllowed"`
+	MatchingNodes      []string `json:"matchingNodes"`
+	TargetNodes        []string `json:"targetNodes"`
 }
 
 type StuckMigrationInfo struct {
@@ -72,6 +79,23 @@ type DrainDiagnosticsData struct {
 	BlockingPDBs        []BlockingPDB        `json:"blockingPDBs"`
 	StuckMigrations     []StuckMigrationInfo `json:"stuckMigrations"`
 	UnevictedPods       []DrainBlockingPod   `json:"unevictedPods"`
+	LastReplicaCheck    DrainCheckStatus     `json:"lastReplicaCheck"`
+	PDBCheck            DrainCheckStatus     `json:"pdbCheck"`
+}
+
+type DrainCheckStatus struct {
+	Complete bool     `json:"complete"`
+	Reasons  []string `json:"reasons"`
+}
+
+func incompleteDrainCheck(check *DrainCheckStatus, reason string) {
+	check.Complete = false
+	for _, existing := range check.Reasons {
+		if existing == reason {
+			return
+		}
+	}
+	check.Reasons = append(check.Reasons, reason)
 }
 
 // RunDrainDiagnostics identifies Maintenance Mode and Node Drain blockers:
@@ -87,17 +111,21 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 		BlockingPDBs:        []BlockingPDB{},
 		StuckMigrations:     []StuckMigrationInfo{},
 		UnevictedPods:       []DrainBlockingPod{},
+		LastReplicaCheck:    DrainCheckStatus{Complete: true, Reasons: []string{}},
+		PDBCheck:            DrainCheckStatus{Complete: true, Reasons: []string{}},
 	}
 
 	var (
-		nodesRes    kubectlResult
-		podsRes     kubectlResult
-		vmisRes     kubectlResult
-		vmimsRes    kubectlResult
-		pvcsRes     kubectlResult
-		replicasRes kubectlResult
-		pdbsRes     kubectlResult
-		kvRes       kubectlResult
+		nodesRes      kubectlResult
+		podsRes       kubectlResult
+		vmisRes       kubectlResult
+		vmimsRes      kubectlResult
+		pvcsRes       kubectlResult
+		replicasRes   kubectlResult
+		pdbsRes       kubectlResult
+		kvRes         kubectlResult
+		pvsRes        kubectlResult
+		namespacesRes kubectlResult
 	)
 
 	batch := newKubectlBatch(exec)
@@ -106,12 +134,16 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	batch.Run(&vmisRes, "get", "virtualmachineinstances.kubevirt.io", "-A", "-o", "json")
 	batch.Run(&vmimsRes, "get", "virtualmachineinstancemigrations.kubevirt.io", "-A", "-o", "json")
 	batch.Run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
+	batch.Run(&pvsRes, "get", "pv", "-o", "json")
 	batch.Run(&replicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	batch.Run(&pdbsRes, "get", "pdb", "-A", "-o", "json")
 	batch.Run(&kvRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
+	if version.Type != model.VersionTypeRuntime {
+		batch.Run(&namespacesRes, "get", "namespaces", "-o", "json")
+	}
 	batch.Wait()
 
-	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
+	if nodesRes.err != nil {
 		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
 	}
 
@@ -123,12 +155,35 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 
 	// 1. Parse Nodes & find target/draining nodes
 	drainingNodes := map[string]bool{}
-	analyzeDrainNodes(nodesRes.stdout, targetNode, data, report, drainingNodes)
+	if err := analyzeDrainNodes(nodesRes.stdout, targetNode, data, report, drainingNodes); err != nil {
+		return nil, err
+	}
+
+	if version.Type != model.VersionTypeRuntime {
+		var namespaces corev1.NamespaceList
+		if namespacesRes.err != nil || json.Unmarshal([]byte(namespacesRes.stdout), &namespaces) != nil || namespaces.Items == nil || report.BundleContext == nil || len(report.BundleContext.CollectedNamespaces) == 0 {
+			incompleteDrainCheck(&data.LastReplicaCheck, "Bundle namespace coverage could not be determined.")
+			incompleteDrainCheck(&data.PDBCheck, "Bundle namespace coverage could not be determined.")
+		} else {
+			names := make([]string, 0, len(namespaces.Items))
+			for _, ns := range namespaces.Items {
+				names = append(names, ns.Name)
+			}
+			report.BundleContext.PopulateUncollectedNamespaces(names)
+			if len(report.BundleContext.UncollectedNamespaces) > 0 {
+				reason := "Namespaces not collected in bundle: " + strings.Join(report.BundleContext.UncollectedNamespaces, ", ")
+				incompleteDrainCheck(&data.LastReplicaCheck, reason)
+				incompleteDrainCheck(&data.PDBCheck, reason)
+			}
+		}
+	}
 
 	// 2. Un-evicted non-DaemonSet pods on draining/target nodes
-	if podsRes.err != nil && strings.TrimSpace(podsRes.stdout) == "" {
+	if podsRes.err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", formatKubectlErr(podsRes.err, podsRes.stderr)))
-	} else if strings.TrimSpace(podsRes.stdout) != "" {
+		incompleteDrainCheck(&data.PDBCheck, "Pod data could not be retrieved.")
+	}
+	if strings.TrimSpace(podsRes.stdout) != "" {
 		analyzeDrainPods(podsRes.stdout, targetNode, drainingNodes, data)
 	}
 
@@ -139,16 +194,27 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	if replicasRes.err != nil && strings.TrimSpace(replicasRes.stdout) == "" && !isMissingResourceErr(replicasRes.stderr, replicasRes.err) {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("replicas: %s", formatKubectlErr(replicasRes.err, replicasRes.stderr)))
 	}
-	if vmisRes.err == nil && strings.TrimSpace(vmisRes.stdout) != "" &&
-		replicasRes.err == nil && strings.TrimSpace(replicasRes.stdout) != "" {
-		analyzeLastHealthyReplicas(vmisRes.stdout, pvcsRes.stdout, replicasRes.stdout, targetNode, drainingNodes, data, report)
+	for _, input := range []struct {
+		name   string
+		result kubectlResult
+	}{{"VMIs", vmisRes}, {"PVCs", pvcsRes}, {"PVs", pvsRes}, {"Longhorn replicas", replicasRes}} {
+		if input.result.err != nil || strings.TrimSpace(input.result.stdout) == "" {
+			incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("%s could not be retrieved: %s", input.name, formatKubectlErr(input.result.err, input.result.stderr)))
+		}
+	}
+	if vmisRes.err == nil && pvcsRes.err == nil && pvsRes.err == nil && replicasRes.err == nil {
+		if err := analyzeLastHealthyReplicas(vmisRes.stdout, pvcsRes.stdout, pvsRes.stdout, replicasRes.stdout, targetNode, drainingNodes, data, report); err != nil {
+			incompleteDrainCheck(&data.LastReplicaCheck, err.Error())
+		}
 	}
 
 	// 4. Blocking PDBs (disruptionsAllowed == 0)
-	if pdbsRes.err != nil && strings.TrimSpace(pdbsRes.stdout) == "" {
+	if pdbsRes.err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pdbs: %s", formatKubectlErr(pdbsRes.err, pdbsRes.stderr)))
-	} else if strings.TrimSpace(pdbsRes.stdout) != "" {
-		analyzeBlockingPDBs(pdbsRes.stdout, data, report)
+		incompleteDrainCheck(&data.PDBCheck, "PDB data could not be retrieved.")
+	}
+	if err := analyzeBlockingPDBs(pdbsRes.stdout, podsRes.stdout, targetNode, drainingNodes, data, report); err != nil {
+		incompleteDrainCheck(&data.PDBCheck, err.Error())
 	}
 
 	// 5. Stuck VM Migrations
@@ -159,15 +225,18 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	}
 
 	finalizeReport(report, data, fmt.Sprintf(
-		"%d cordoned/draining nodes, %d last-healthy-replica blockers, %d zero-disruption PDBs, %d active/stuck migrations, %d un-evicted pods.",
+		"%d cordoned/draining nodes, %d potential last-replica risks, %d zero-disruption PDBs, %d active migrations, %d non-DaemonSet pods on selected nodes.",
 		data.Summary.NodesDrainingOrCordoned, data.Summary.LastReplicaBlockers,
 		data.Summary.BlockingPDBs, data.Summary.StuckMigrations, data.Summary.UnevictedPods,
 	))
+	if report.Status == HealthStatusHealthy && (!data.LastReplicaCheck.Complete || !data.PDBCheck.Complete) {
+		report.Status = HealthStatusUnknown
+	}
 
 	return report, nil
 }
 
-func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, report *DiagnosticReport, drainingNodes map[string]bool) {
+func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, report *DiagnosticReport, drainingNodes map[string]bool) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -186,7 +255,10 @@ func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, repor
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return
+		return fmt.Errorf("cannot parse node data: %w", err)
+	}
+	if list.Items == nil {
+		return fmt.Errorf("node data is not a valid list")
 	}
 
 	for _, item := range list.Items {
@@ -213,10 +285,11 @@ func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, repor
 		}
 		data.Nodes = append(data.Nodes, ns)
 
-		if ns.Unschedulable || ns.DrainRequested || ns.MaintainStatus != "" {
+		isActiveMaintenance := ns.MaintainStatus != "" && !strings.EqualFold(ns.MaintainStatus, "completed")
+		if ns.Unschedulable || ns.DrainRequested || isActiveMaintenance {
 			drainingNodes[ns.Name] = true
 			data.Summary.NodesDrainingOrCordoned++
-			if ns.DrainRequested || (ns.MaintainStatus != "" && !strings.EqualFold(ns.MaintainStatus, "completed")) {
+			if ns.DrainRequested || isActiveMaintenance {
 				report.Findings = append(report.Findings, Finding{
 					Severity:   SeverityWarning,
 					Category:   "drain",
@@ -230,6 +303,7 @@ func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, repor
 	}
 
 	sort.Slice(data.Nodes, func(i, j int) bool { return data.Nodes[i].Name < data.Nodes[j].Name })
+	return nil
 }
 
 func analyzeDrainPods(raw, targetNode string, drainingNodes map[string]bool, data *DrainDiagnosticsData) {
@@ -300,11 +374,11 @@ func analyzeDrainPods(raw, targetNode string, drainingNodes map[string]bool, dat
 }
 
 func analyzeLastHealthyReplicas(
-	vmisRaw, pvcsRaw, replicasRaw, targetNode string,
+	vmisRaw, pvcsRaw, pvsRaw, replicasRaw, targetNode string,
 	drainingNodes map[string]bool,
 	data *DrainDiagnosticsData,
 	report *DiagnosticReport,
-) {
+) error {
 	// Map ns/pvcName -> pvName
 	pvcToPV := map[string]string{}
 	if strings.TrimSpace(pvcsRaw) != "" {
@@ -319,17 +393,42 @@ func analyzeLastHealthyReplicas(
 				} `json:"spec"`
 			} `json:"items"`
 		}
-		if err := json.Unmarshal([]byte(pvcsRaw), &pvcList); err == nil {
-			for _, p := range pvcList.Items {
-				if p.Spec.VolumeName != "" {
-					pvcToPV[fmt.Sprintf("%s/%s", p.Metadata.Namespace, p.Metadata.Name)] = p.Spec.VolumeName
-				}
+		if err := json.Unmarshal([]byte(pvcsRaw), &pvcList); err != nil {
+			return fmt.Errorf("cannot parse PVC data: %w", err)
+		}
+		if pvcList.Items == nil {
+			return fmt.Errorf("PVC data is not a valid list")
+		}
+		for _, p := range pvcList.Items {
+			if p.Spec.VolumeName != "" {
+				pvcToPV[fmt.Sprintf("%s/%s", p.Metadata.Namespace, p.Metadata.Name)] = p.Spec.VolumeName
 			}
 		}
+	} else {
+		return fmt.Errorf("PVC data is empty")
 	}
 
+	var pvs corev1.PersistentVolumeList
+	if err := json.Unmarshal([]byte(pvsRaw), &pvs); err != nil {
+		return fmt.Errorf("cannot parse PV data: %w", err)
+	}
+	if pvs.Items == nil {
+		return fmt.Errorf("PV data is not a valid list")
+	}
+	pvToVolume := make(map[string]string, len(pvs.Items))
+	for _, pv := range pvs.Items {
+		if pv.Spec.CSI != nil && pv.Spec.CSI.Driver == "driver.longhorn.io" {
+			pvToVolume[pv.Name] = pv.Spec.CSI.VolumeHandle
+			if pv.Spec.CSI.VolumeHandle == "" {
+				incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("Longhorn PV %s has no volume handle.", pv.Name))
+			}
+		} else {
+			pvToVolume[pv.Name] = ""
+		}
+	}
 	// Map longhorn volumeName -> nodes hosting healthy running replicas
 	volHealthyNodes := map[string][]string{}
+	replicasWithoutNode := map[string]bool{}
 	var repList struct {
 		Items []struct {
 			Spec struct {
@@ -343,11 +442,20 @@ func analyzeLastHealthyReplicas(
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(replicasRaw), &repList); err != nil {
-		return
+		return fmt.Errorf("cannot parse Longhorn replica data: %w", err)
+	}
+	if repList.Items == nil {
+		return fmt.Errorf("Longhorn replica data is not a valid list")
 	}
 	for _, r := range repList.Items {
-		if strings.EqualFold(r.Status.CurrentState, "running") && r.Spec.FailedAt == "" && r.Spec.NodeID != "" {
-			volHealthyNodes[r.Spec.VolumeName] = append(volHealthyNodes[r.Spec.VolumeName], r.Spec.NodeID)
+		if strings.EqualFold(r.Status.CurrentState, "running") && r.Spec.FailedAt == "" {
+			if r.Spec.VolumeName == "" {
+				incompleteDrainCheck(&data.LastReplicaCheck, "A running replica has no volume name.")
+			} else if r.Spec.NodeID == "" {
+				replicasWithoutNode[r.Spec.VolumeName] = true
+			} else {
+				volHealthyNodes[r.Spec.VolumeName] = append(volHealthyNodes[r.Spec.VolumeName], r.Spec.NodeID)
+			}
 		}
 	}
 
@@ -367,7 +475,10 @@ func analyzeLastHealthyReplicas(
 		} `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(vmisRaw), &vmiList); err != nil {
-		return
+		return fmt.Errorf("cannot parse VMI data: %w", err)
+	}
+	if vmiList.Items == nil {
+		return fmt.Errorf("VMI data is not a valid list")
 	}
 
 	for _, vmi := range vmiList.Items {
@@ -390,67 +501,105 @@ func analyzeLastHealthyReplicas(
 			}
 			pvName := pvcToPV[fmt.Sprintf("%s/%s", vmi.Metadata.Namespace, pvcName)]
 			if pvName == "" {
+				incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("PVC %s/%s is missing or not bound.", vmi.Metadata.Namespace, pvcName))
 				continue
 			}
-			healthyNodes := volHealthyNodes[pvName]
+			volumeName, found := pvToVolume[pvName]
+			if !found {
+				incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("PV %s was not found.", pvName))
+				continue
+			}
+			if volumeName == "" {
+				continue
+			}
+			if replicasWithoutNode[volumeName] {
+				incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("A running replica for Longhorn volume %s has no node.", volumeName))
+			}
+			healthyNodes := volHealthyNodes[volumeName]
+			if len(healthyNodes) == 0 {
+				incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("No running, non-failed replicas found for Longhorn volume %s; replica health could not be determined.", volumeName))
+				continue
+			}
 			if len(healthyNodes) == 1 && healthyNodes[0] == node {
 				blocker := LastReplicaBlocker{
 					NodeName:       node,
 					VMNamespace:    vmi.Metadata.Namespace,
 					VMName:         vmi.Metadata.Name,
 					PVCName:        pvcName,
-					LonghornVolume: pvName,
+					LonghornVolume: volumeName,
 					HealthyCount:   1,
+					OnTargetNode:   drainingNodes[node] || targetNode == node,
 				}
 				data.LastReplicaBlockers = append(data.LastReplicaBlockers, blocker)
-				sev := SeverityWarning
-				if drainingNodes[node] || targetNode == node {
-					sev = SeverityCritical
-				}
 				report.Findings = append(report.Findings, Finding{
-					Severity:   sev,
+					Severity:   SeverityWarning,
 					Category:   "drain",
 					Resource:   fmt.Sprintf("vm/%s/%s", blocker.VMNamespace, blocker.VMName),
-					Title:      fmt.Sprintf("Last healthy Longhorn replica on node %s blocks drain", node),
-					Message:    fmt.Sprintf("VM %s/%s PVC %s (volume %s) has only 1 healthy replica, located on %s.", blocker.VMNamespace, blocker.VMName, pvcName, pvName, node),
-					Suggestion: "Wait for Longhorn to rebuild replicas on another node or check Storage Diagnostics for disk/scheduling blocks.",
+					Title:      fmt.Sprintf("Potential last-replica risk on node %s", node),
+					Message:    fmt.Sprintf("VM %s/%s PVC %s (volume %s) has only one running, non-failed replica in the available data, on %s. This does not confirm a blocked drain.", blocker.VMNamespace, blocker.VMName, pvcName, volumeName, node),
+					Suggestion: "Verify Longhorn volume and replica health and whether replicas can be rebuilt on another node.",
 				})
 			}
 		}
 	}
 
 	data.Summary.LastReplicaBlockers = len(data.LastReplicaBlockers)
+	return nil
 }
 
-func analyzeBlockingPDBs(raw string, data *DrainDiagnosticsData, report *DiagnosticReport) {
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Namespace string `json:"namespace"`
-				Name      string `json:"name"`
-			} `json:"metadata"`
-			Status struct {
-				CurrentHealthy     int `json:"currentHealthy"`
-				DesiredHealthy     int `json:"desiredHealthy"`
-				ExpectedPods       int `json:"expectedPods"`
-				DisruptionsAllowed int `json:"disruptionsAllowed"`
-			} `json:"status"`
-		} `json:"items"`
-	}
+func analyzeBlockingPDBs(raw, podsRaw, targetNode string, drainingNodes map[string]bool, data *DrainDiagnosticsData, report *DiagnosticReport) error {
+	var list policyv1.PodDisruptionBudgetList
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return
+		return fmt.Errorf("cannot parse PDB data: %w", err)
+	}
+	if list.Items == nil {
+		return fmt.Errorf("PDB data is not a valid list")
 	}
 
+	var pods corev1.PodList
+	podsAvailable := json.Unmarshal([]byte(podsRaw), &pods) == nil && pods.Items != nil
+	if !podsAvailable {
+		incompleteDrainCheck(&data.PDBCheck, "Pod data could not be parsed for PDB matching.")
+	}
+	relatedCount := 0
 	for _, item := range list.Items {
-		if item.Status.ExpectedPods > 0 && item.Status.DisruptionsAllowed == 0 {
-			data.BlockingPDBs = append(data.BlockingPDBs, BlockingPDB{
-				Namespace:          item.Metadata.Namespace,
-				Name:               item.Metadata.Name,
-				CurrentHealthy:     item.Status.CurrentHealthy,
-				DesiredHealthy:     item.Status.DesiredHealthy,
-				ExpectedPods:       item.Status.ExpectedPods,
-				DisruptionsAllowed: item.Status.DisruptionsAllowed,
-			})
+		if item.Status.ObservedGeneration < item.Generation {
+			incompleteDrainCheck(&data.PDBCheck, fmt.Sprintf("PDB %s/%s status is not current.", item.Namespace, item.Name))
+		}
+		if item.Status.DisruptionsAllowed == 0 {
+			entry := BlockingPDB{
+				Namespace: item.Namespace, Name: item.Name,
+				CurrentHealthy: int(item.Status.CurrentHealthy), DesiredHealthy: int(item.Status.DesiredHealthy),
+				ExpectedPods: int(item.Status.ExpectedPods), DisruptionsAllowed: int(item.Status.DisruptionsAllowed),
+				MatchingNodes: []string{}, TargetNodes: []string{},
+			}
+			selector, err := metav1.LabelSelectorAsSelector(item.Spec.Selector)
+			if err != nil {
+				incompleteDrainCheck(&data.PDBCheck, fmt.Sprintf("Invalid selector for PDB %s/%s: %v", item.Namespace, item.Name, err))
+			} else if podsAvailable {
+				nodes, targets := map[string]bool{}, map[string]bool{}
+				for _, pod := range pods.Items {
+					if pod.Namespace != item.Namespace || pod.Spec.NodeName == "" || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed || isDaemonSetPod(pod.OwnerReferences) || !selector.Matches(labels.Set(pod.Labels)) {
+						continue
+					}
+					nodes[pod.Spec.NodeName] = true
+					if (targetNode != "" && pod.Spec.NodeName == targetNode) || (targetNode == "" && drainingNodes[pod.Spec.NodeName]) {
+						targets[pod.Spec.NodeName] = true
+					}
+				}
+				for node := range nodes {
+					entry.MatchingNodes = append(entry.MatchingNodes, node)
+				}
+				for node := range targets {
+					entry.TargetNodes = append(entry.TargetNodes, node)
+				}
+				sort.Strings(entry.MatchingNodes)
+				sort.Strings(entry.TargetNodes)
+				if len(entry.TargetNodes) > 0 {
+					relatedCount++
+				}
+			}
+			data.BlockingPDBs = append(data.BlockingPDBs, entry)
 		}
 	}
 
@@ -463,24 +612,38 @@ func analyzeBlockingPDBs(raw string, data *DrainDiagnosticsData, report *Diagnos
 
 	data.Summary.BlockingPDBs = len(data.BlockingPDBs)
 	if len(data.BlockingPDBs) > 0 {
-		ex := data.BlockingPDBs[0]
+		severity := SeverityInfo
+		if relatedCount > 0 {
+			severity = SeverityWarning
+		}
 		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+			Severity:   severity,
 			Category:   "drain",
 			Resource:   fmt.Sprintf("pdb (%d with 0 disruptions allowed)", len(data.BlockingPDBs)),
 			Title:      fmt.Sprintf("%d PodDisruptionBudgets allow 0 disruptions", len(data.BlockingPDBs)),
-			Message:    fmt.Sprintf("Example: %s/%s (healthy=%d/%d, expected=%d) may block node eviction.", ex.Namespace, ex.Name, ex.CurrentHealthy, ex.DesiredHealthy, ex.ExpectedPods),
-			Suggestion: "Check if pods matching these PDBs are on a draining node; restore unhealthy replicas or temporarily relax maxUnavailable.",
+			Message:    fmt.Sprintf("%d have matching pods on selected or cordoned/draining nodes. A matching PDB indicates potential eviction impact, not a confirmed blocker.", relatedCount),
+			Suggestion: "Inspect matching pods and eviction events; verify workload availability before changing a PDB.",
 		})
 	}
+	return nil
+}
+
+func isDaemonSetPod(refs []metav1.OwnerReference) bool {
+	for _, ref := range refs {
+		if ref.Kind == "DaemonSet" {
+			return true
+		}
+	}
+	return false
 }
 
 func analyzeStuckMigrations(raw, targetNode string, data *DrainDiagnosticsData, report *DiagnosticReport) {
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Namespace string `json:"namespace"`
-				Name      string `json:"name"`
+				Namespace   string            `json:"namespace"`
+				Name        string            `json:"name"`
+				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
 			Spec struct {
 				VMIName string `json:"vmiName"`
@@ -503,15 +666,20 @@ func analyzeStuckMigrations(raw, targetNode string, data *DrainDiagnosticsData, 
 		if phase == "Succeeded" || phase == "Failed" || phase == "" {
 			continue
 		}
-		if targetNode != "" && item.Status.MigrationState.SourceNode != targetNode && item.Status.MigrationState.TargetNode != targetNode {
+		sourceNode := item.Status.MigrationState.SourceNode
+		evacuationNode := item.Metadata.Annotations["kubevirt.io/evacuationMigration"]
+		if targetNode != "" && sourceNode != targetNode && item.Status.MigrationState.TargetNode != targetNode && evacuationNode != targetNode {
 			continue
+		}
+		if sourceNode == "" {
+			sourceNode = evacuationNode
 		}
 		data.StuckMigrations = append(data.StuckMigrations, StuckMigrationInfo{
 			Namespace:  item.Metadata.Namespace,
 			Name:       item.Metadata.Name,
 			VMIName:    item.Spec.VMIName,
 			Phase:      phase,
-			SourceNode: item.Status.MigrationState.SourceNode,
+			SourceNode: sourceNode,
 			TargetNode: item.Status.MigrationState.TargetNode,
 		})
 	}

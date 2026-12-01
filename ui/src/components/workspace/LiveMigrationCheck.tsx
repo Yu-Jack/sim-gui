@@ -4,18 +4,21 @@ import { checkLiveMigration, getDiagnosticsMigrationVMInventory, getDiagnosticsV
 import { useToast } from '../../contexts/ToastContext';
 import type { Version } from '../../types';
 import { SearchableDropdown } from './SearchableDropdown';
+import type { VMSelection } from './Diagnostics';
 
 interface Props {
   workspaceName: string;
   versions: Version[];
+  selectedVersion: string;
+  onVersionChange: (versionID: string) => void;
+  initialSelection?: VMSelection;
 }
 
-export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions }) => {
-  const [selectedVersion, setSelectedVersion] = useState<string>('');
-  const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
-  const [namespace, setNamespace] = useState('');
-  const [vmName, setVmName] = useState('');
-  const [loading, setLoading] = useState(false);
+export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, selectedVersion, onVersionChange, initialSelection }) => {
+  const effectiveVersion = selectedVersion;
+  const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
+  const [vmName, setVmName] = useState(initialSelection?.vmName || '');
+  const [loading, setLoading] = useState(Boolean(initialSelection && selectedVersion));
   const [vmPods, setVmPods] = useState<PodInfo[]>([]);
   const [vmMigrations, setVmMigrations] = useState<MigrationInfo[]>([]);
   const [selectedPod, setSelectedPod] = useState<string | null>(null);
@@ -27,7 +30,26 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
   const [migrationCountsByVersion, setMigrationCountsByVersion] = useState<Record<string, number>>({});
   const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
+  const searchReqRef = useRef(0);
+  const podCheckReqRef = useRef(0);
   const { showError } = useToast();
+
+  useEffect(() => {
+    if (!initialSelection || !effectiveVersion) return;
+    let cancelled = false;
+    getVirtualMachinePods(workspaceName, effectiveVersion, initialSelection.namespace, initialSelection.vmName)
+      .then((data) => {
+        if (cancelled) return;
+        if (data.error) showError(data.error);
+        else {
+          setVmPods(data.pods);
+          setVmMigrations(data.migrations || []);
+        }
+      })
+      .catch(() => { if (!cancelled) showError('Failed to get VirtualMachine pods'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [workspaceName, effectiveVersion, initialSelection, showError]);
 
   // Fetch VMIM counts per version to display in the Version dropdown
   useEffect(() => {
@@ -93,19 +115,26 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
 
   const availableVMs = namespace ? (vmsByNamespace[namespace] || []) : [];
 
-
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!effectiveVersion || !namespace || !vmName) return;
-
-    setLoading(true);
+  const clearResults = () => {
+    searchReqRef.current += 1;
+    podCheckReqRef.current += 1;
     setVmPods([]);
     setVmMigrations([]);
     setSelectedPod(null);
     setSelectedMigrationYaml(null);
     setResult(null);
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveVersion || !namespace || !vmName) return;
+
+    clearResults();
+    const reqId = ++searchReqRef.current;
+    setLoading(true);
     try {
       const data = await getVirtualMachinePods(workspaceName, effectiveVersion, namespace, vmName);
+      if (searchReqRef.current !== reqId) return;
       if (data.error) {
         showError(data.error);
       } else {
@@ -113,24 +142,30 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
         setVmMigrations(data.migrations || []);
       }
     } catch (error) {
+      if (searchReqRef.current !== reqId) return;
       console.error('Failed to get VM pods', error);
       const errorMessage = (error as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to get VirtualMachine pods';
       showError(errorMessage);
     } finally {
-      setLoading(false);
+      if (searchReqRef.current === reqId) {
+        setLoading(false);
+      }
     }
   };
 
   const handlePodCheck = async (podName: string) => {
     if (!effectiveVersion || !namespace) return;
 
+    const reqId = ++podCheckReqRef.current;
     setSelectedPod(podName);
     setSelectedMigrationYaml(null);
     setResult(null);
     try {
       const data = await checkLiveMigration(workspaceName, effectiveVersion, namespace, podName);
+      if (podCheckReqRef.current !== reqId) return;
       setResult(data);
     } catch (error) {
+      if (podCheckReqRef.current !== reqId) return;
       console.error('Failed to check live migration', error);
       const errorMessage = (error as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to check live migration';
       showError(errorMessage);
@@ -172,7 +207,7 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               <select
                 value={effectiveVersion}
                 onChange={(e) => {
-                  setSelectedVersion(e.target.value);
+                  onVersionChange(e.target.value);
                   setNamespace('');
                   setVmName('');
                 }}
@@ -193,10 +228,12 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               <input
                 type="checkbox"
                 checked={onlyWithMigrations}
+                disabled={loading}
                 onChange={(e) => {
                   setOnlyWithMigrations(e.target.checked);
                   setNamespace('');
                   setVmName('');
+                  clearResults();
                 }}
                 className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
               />
@@ -211,12 +248,14 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
               onChange={(val) => {
                 setNamespace(val);
                 setVmName('');
+                clearResults();
               }}
               onSelect={() => {
                 setTimeout(() => vmInputRef.current?.focus(), 0);
               }}
               options={availableNamespaces}
               loading={loadingInventory}
+              disabled={loading}
               placeholder={onlyWithMigrations ? 'Select namespace with migrations' : 'Select namespace with VMs'}
               emptyMessage={onlyWithMigrations ? 'No VirtualMachineInstanceMigrations found' : 'No namespaces with VirtualMachines found'}
             />
@@ -224,10 +263,10 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions })
             <SearchableDropdown
               label="VirtualMachine Name"
               value={vmName}
-              onChange={setVmName}
+              onChange={(val) => { setVmName(val); clearResults(); }}
               options={availableVMs}
               loading={loadingInventory}
-              disabled={!namespace.trim()}
+              disabled={loading || !namespace.trim()}
               placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
               emptyMessage={onlyWithMigrations ? 'No migrated VMs in this namespace' : 'No VirtualMachines in this namespace'}
               inputRef={vmInputRef}

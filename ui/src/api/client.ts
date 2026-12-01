@@ -872,6 +872,7 @@ export interface LastReplicaBlocker {
   pvcName: string;
   longhornVolume: string;
   healthyCount: number;
+  onTargetNode: boolean;
 }
 
 export interface BlockingPDB {
@@ -881,6 +882,13 @@ export interface BlockingPDB {
   desiredHealthy: number;
   expectedPods: number;
   disruptionsAllowed: number;
+  matchingNodes: string[];
+  targetNodes: string[];
+}
+
+export interface DrainCheckStatus {
+  complete: boolean;
+  reasons: string[];
 }
 
 export interface StuckMigrationInfo {
@@ -909,6 +917,8 @@ export interface DrainDiagnosticsData {
   blockingPDBs: BlockingPDB[];
   stuckMigrations: StuckMigrationInfo[];
   unevictedPods: DrainBlockingPod[];
+  lastReplicaCheck: DrainCheckStatus;
+  pdbCheck: DrainCheckStatus;
 }
 
 export const getDiagnosticsDrain = (workspaceName: string, versionID: string, node?: string) =>

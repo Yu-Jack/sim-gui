@@ -24,6 +24,7 @@ import {
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { SearchableDropdown } from '../SearchableDropdown';
+import type { VMSelection } from '../Diagnostics';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { VMTopology } from './VMTopology';
@@ -34,6 +35,7 @@ interface VMInspectorProps {
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  initialSelection?: VMSelection;
 }
 
 type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
@@ -43,20 +45,31 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  initialSelection,
 }) => {
-  const [namespace, setNamespace] = useState('');
-  const [vmName, setVmName] = useState('');
+  const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
+  const [vmName, setVmName] = useState(initialSelection?.vmName || '');
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
   const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
 
   const [report, setReport] = useState<DiagnosticReport<VMInspectorData> | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(initialSelection && selectedVersion));
   const [error, setError] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<VMDetailTab>('topology');
   const [copyingMd, setCopyingMd] = useState(false);
   const { showSuccess, showError } = useToast();
+
+  useEffect(() => {
+    if (!initialSelection || !selectedVersion) return;
+    let cancelled = false;
+    getDiagnosticsVM(workspaceName, selectedVersion, initialSelection.namespace, initialSelection.vmName)
+      .then((data) => { if (!cancelled) setReport(data); })
+      .catch((err: unknown) => { if (!cancelled) setError(extractApiError(err, 'Failed to inspect VirtualMachine')); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [workspaceName, selectedVersion, initialSelection]);
 
   useEffect(() => {
     if (!selectedVersion) return;
@@ -162,12 +175,14 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
             onChange={(val) => {
               setNamespace(val);
               setVmName('');
+              setReport(null);
             }}
             onSelect={() => {
               setTimeout(() => vmInputRef.current?.focus(), 0);
             }}
             options={availableNamespaces}
             loading={loadingInventory}
+            disabled={loading}
             placeholder="Select namespace with VMs"
             emptyMessage="No namespaces with VirtualMachines found"
           />
@@ -175,10 +190,10 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
           <SearchableDropdown
             label="VirtualMachine"
             value={vmName}
-            onChange={setVmName}
+            onChange={(val) => { setVmName(val); setReport(null); }}
             options={availableVMs}
             loading={loadingInventory}
-            disabled={!namespace.trim()}
+            disabled={loading || !namespace.trim()}
             placeholder={namespace ? 'Select or search VM' : 'Select a namespace first'}
             emptyMessage="No VirtualMachines in this namespace"
             inputRef={vmInputRef}

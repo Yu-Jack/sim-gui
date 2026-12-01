@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Loader2, XCircle } from 'lucide-react';
 import {
   getDiagnosticsDrain,
@@ -10,12 +10,16 @@ import { DiagnosticToolbar } from './DiagnosticToolbar';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
+import type { VMSelection } from '../Diagnostics';
 
 interface DrainDiagnosticsProps {
   workspaceName: string;
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  onOpenVM: (selection: VMSelection) => void;
+  onOpenMigration: (selection: VMSelection) => void;
+  onOpenStorage: () => void;
 }
 
 type DrainDetailTab = 'blockers' | 'pdbs' | 'migrations' | 'pods' | 'nodes';
@@ -25,6 +29,9 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  onOpenVM,
+  onOpenMigration,
+  onOpenStorage,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -32,9 +39,19 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
     getDiagnosticsDrain,
     'Failed to run drain diagnostics'
   );
-  const [detailTab, setDetailTab] = useState<DrainDetailTab>('blockers');
+  const [selectedTab, setDetailTab] = useState<DrainDetailTab | null>(null);
+  const detailRef = useRef<HTMLDivElement | null>(null);
 
   const data = report?.data;
+  const detailTab = selectedTab ?? (data?.lastReplicaBlockers.length ? 'blockers' :
+    data?.stuckMigrations.length ? 'migrations' : data?.blockingPDBs.length ? 'pdbs' :
+    data?.unevictedPods.length ? 'pods' : 'nodes');
+  const vmActions = (namespace: string, vmName: string) => vmName ? (
+    <span className="inline-flex flex-wrap gap-2 mt-2">
+      <button type="button" onClick={() => onOpenVM({ namespace, vmName })} className="text-xs font-medium text-indigo-700 hover:underline">Inspect VM</button>
+      <button type="button" onClick={() => onOpenMigration({ namespace, vmName })} className="text-xs font-medium text-indigo-700 hover:underline">Check Live Migration</button>
+    </span>
+  ) : null;
 
   return (
     <div className="space-y-6">
@@ -84,16 +101,59 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
           <DiagnosticFindingsPanel
             findings={report.findings}
             counts={report.counts}
-            emptyMessage="No drain blockers detected."
+            emptyMessage="No findings in the available data."
+            renderActions={(finding) => {
+              if (finding.resource?.startsWith('vmim/') && data.stuckMigrations.length > 0) {
+                if (data.stuckMigrations.length === 1) {
+                  const migration = data.stuckMigrations[0];
+                  return vmActions(migration.namespace, migration.vmiName);
+                }
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailTab('migrations');
+                      detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }}
+                    className="mt-2 text-xs font-medium text-indigo-700 hover:underline"
+                  >
+                    View Active Migrations ({data.stuckMigrations.length})
+                  </button>
+                );
+              }
+              if (finding.resource?.startsWith('vm/')) {
+                const parts = finding.resource.split('/');
+                if (parts.length === 3 && parts[1] && parts[2]) {
+                  return (
+                    <span className="inline-flex flex-wrap gap-3 mt-2">
+                      <button type="button" onClick={() => onOpenVM({ namespace: parts[1], vmName: parts[2] })} className="text-xs font-medium text-indigo-700 hover:underline">Inspect VM</button>
+                      <button type="button" onClick={onOpenStorage} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
+                    </span>
+                  );
+                }
+              }
+              return null;
+            }}
           />
 
+          {(!data.lastReplicaCheck.complete || !data.pdbCheck.complete || (report.warnings?.length ?? 0) > 0) && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <p className="font-medium">Some diagnostic data is incomplete</p>
+              <ul className="mt-1 list-disc pl-5">
+                {data.lastReplicaCheck.reasons.map((reason) => <li key={`replica-${reason}`}>Last-replica check: {reason}</li>)}
+                {data.pdbCheck.reasons.map((reason) => <li key={`pdb-${reason}`}>PDB check: {reason}</li>)}
+                {report.warnings?.map((warning) => <li key={warning}>{warning}</li>)}
+              </ul>
+            </div>
+          )}
+
           {/* Detail Tabs */}
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+          <div ref={detailRef} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
             <div className="px-4 border-b border-gray-200 bg-gray-50 flex overflow-x-auto gap-6">
               {(
                 [
-                  { id: 'blockers', label: `Last-Replica VMs (${data.lastReplicaBlockers.length})` },
-                  { id: 'pdbs', label: `Blocking PDBs (${data.blockingPDBs.length})` },
+                  { id: 'blockers', label: `Last-Replica Risks (${data.lastReplicaBlockers.length})` },
+                  { id: 'pdbs', label: `Zero-Disruption PDBs (${data.blockingPDBs.length})` },
                   { id: 'migrations', label: `Active Migrations (${data.stuckMigrations.length})` },
                   { id: 'pods', label: `Un-evicted Pods (${data.unevictedPods.length})` },
                   { id: 'nodes', label: `Nodes (${data.nodes.length})` },
@@ -116,8 +176,10 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
             <div className="overflow-x-auto">
               {detailTab === 'blockers' && (
                 data.lastReplicaBlockers.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No VMs blocked by a last healthy Longhorn replica.</div>
+                  <div className="p-6 text-center text-sm text-gray-500">{data.lastReplicaCheck.complete ? 'No potential last-replica risks found in the available data.' : 'Last-replica check incomplete; absence of risks cannot be confirmed.'}</div>
                 ) : (
+                  <>
+                  <p className="px-4 py-3 text-xs text-gray-600">Potential risks only: the available data has one running, non-failed replica on the VM node. Verify Longhorn health; this does not confirm a blocked drain.</p>
                   <table className="min-w-full divide-y divide-gray-200 text-sm">
                     <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                       <tr>
@@ -125,6 +187,8 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                         <th className="px-4 py-2.5 text-left">VM</th>
                         <th className="px-4 py-2.5 text-left">PVC</th>
                         <th className="px-4 py-2.5 text-left">Longhorn Volume</th>
+                        <th className="px-4 py-2.5 text-left">Node context</th>
+                        <th className="px-4 py-2.5 text-left">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -134,17 +198,27 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-900">{b.vmNamespace}/{b.vmName}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{b.pvcName}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{b.longhornVolume}</td>
+                          <td className="px-4 py-2.5 text-xs">{b.onTargetNode ? 'Selected / cordoned / draining' : 'Not selected or draining'}</td>
+                          <td className="px-4 py-2.5">
+                            <span className="inline-flex flex-wrap gap-2">
+                              <button type="button" onClick={() => onOpenVM({ namespace: b.vmNamespace, vmName: b.vmName })} className="text-xs font-medium text-indigo-700 hover:underline">Inspect VM</button>
+                              <button type="button" onClick={onOpenStorage} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  </>
                 )
               )}
 
               {detailTab === 'pdbs' && (
                 data.blockingPDBs.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No zero-disruption PodDisruptionBudgets found.</div>
+                  <div className="p-6 text-center text-sm text-gray-500">{data.pdbCheck.complete ? 'No zero-disruption PodDisruptionBudgets found in the available data.' : 'PDB check incomplete; absence of risks cannot be confirmed.'}</div>
                 ) : (
+                  <>
+                  <p className="px-4 py-3 text-xs text-gray-600">Healthy / Desired shows healthy pods versus the required number. Zero allowed disruptions may affect eviction of matching pods; it does not confirm a blocked drain.</p>
                   <table className="min-w-full divide-y divide-gray-200 text-sm">
                     <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                       <tr>
@@ -152,6 +226,8 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                         <th className="px-4 py-2.5 text-left">Healthy / Desired</th>
                         <th className="px-4 py-2.5 text-right">Expected Pods</th>
                         <th className="px-4 py-2.5 text-right">Disruptions Allowed</th>
+                        <th className="px-4 py-2.5 text-left">Matching nodes</th>
+                        <th className="px-4 py-2.5 text-left">Selected / draining nodes</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -161,10 +237,13 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{p.currentHealthy} / {p.desiredHealthy}</td>
                           <td className="px-4 py-2.5 text-right font-mono text-xs">{p.expectedPods}</td>
                           <td className="px-4 py-2.5 text-right font-mono text-xs text-red-600 font-semibold">{p.disruptionsAllowed}</td>
+                          <td className="px-4 py-2.5 text-xs">{p.matchingNodes.join(', ') || '—'}</td>
+                          <td className="px-4 py-2.5 text-xs">{p.targetNodes.join(', ') || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
+                  </>
                 )
               )}
 
@@ -179,6 +258,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                         <th className="px-4 py-2.5 text-left">VM</th>
                         <th className="px-4 py-2.5 text-left">Phase</th>
                         <th className="px-4 py-2.5 text-left">Source → Target</th>
+                        <th className="px-4 py-2.5 text-left">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -188,6 +268,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{m.vmiName}</td>
                           <td className="px-4 py-2.5 text-xs"><span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">{m.phase}</span></td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{m.sourceNode || '-'} → {m.targetNode || '-'}</td>
+                          <td className="px-4 py-2.5">{vmActions(m.namespace, m.vmiName)}</td>
                         </tr>
                       ))}
                     </tbody>

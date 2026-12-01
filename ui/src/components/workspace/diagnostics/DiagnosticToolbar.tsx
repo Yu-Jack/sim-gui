@@ -14,6 +14,7 @@ interface DiagnosticToolbarProps {
   apiUrl: string;
   markdownSuccessMessage: string;
   curlSuccessMessage: string;
+  extraActions?: React.ReactNode;
 }
 
 export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
@@ -27,6 +28,7 @@ export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
   apiUrl,
   markdownSuccessMessage,
   curlSuccessMessage,
+  extraActions,
 }) => {
   const [copyingMd, setCopyingMd] = useState(false);
   const { showSuccess, showError } = useToast();
@@ -76,7 +78,8 @@ export const DiagnosticToolbar: React.FC<DiagnosticToolbarProps> = ({
         </button>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        {extraActions}
         <button
           onClick={handleCopyMarkdown}
           disabled={copyingMd || !selectedVersion}

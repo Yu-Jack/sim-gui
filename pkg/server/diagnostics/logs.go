@@ -350,7 +350,7 @@ scan_file() {
     MATCHED_FILES=$((MATCHED_FILES + 1))
     if [ "$MATCHED_FILES" -le "$MAX_FILES" ]; then
       echo "FILE:$SRC|$OWNER|$REL|$CNT"
-      tail -n "$MAX_LINES" "$TMPF" | cut -c1-420 | sed 's/^/LINE:/'
+      tail -n "$MAX_LINES" "$TMPF" | sed 's/^/LINE:/'
     fi
   fi
   rm -f "$TMPF"

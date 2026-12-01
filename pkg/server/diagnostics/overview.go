@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -859,7 +860,86 @@ func analyzeUpgrades(raw string, data *OverviewData, report *DiagnosticReport) e
 		}
 	}
 
+	sort.Slice(data.Upgrades, func(i, j int) bool {
+		if cmp := compareTargetVersions(data.Upgrades[i].Version, data.Upgrades[j].Version); cmp != 0 {
+			return cmp > 0
+		}
+		return data.Upgrades[i].Name > data.Upgrades[j].Name
+	})
+
 	return nil
+}
+
+type parsedVersion struct {
+	nums []int
+	pre  string
+	ok   bool
+}
+
+func parseTargetVersion(raw string) parsedVersion {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "v"), "V")
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		s = s[:idx]
+	}
+	pre := ""
+	if idx := strings.IndexByte(s, '-'); idx >= 0 {
+		pre = s[idx+1:]
+		s = s[:idx]
+	}
+	if s == "" {
+		return parsedVersion{}
+	}
+	parts := strings.Split(s, ".")
+	nums := make([]int, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return parsedVersion{}
+		}
+		nums = append(nums, n)
+	}
+	return parsedVersion{nums: nums, pre: pre, ok: true}
+}
+
+func compareTargetVersions(a, b string) int {
+	pa, pb := parseTargetVersion(a), parseTargetVersion(b)
+	if pa.ok != pb.ok {
+		if pa.ok {
+			return 1
+		}
+		return -1
+	}
+	if !pa.ok {
+		return strings.Compare(a, b)
+	}
+	maxLen := len(pa.nums)
+	if len(pb.nums) > maxLen {
+		maxLen = len(pb.nums)
+	}
+	for i := 0; i < maxLen; i++ {
+		va, vb := 0, 0
+		if i < len(pa.nums) {
+			va = pa.nums[i]
+		}
+		if i < len(pb.nums) {
+			vb = pb.nums[i]
+		}
+		if va != vb {
+			if va > vb {
+				return 1
+			}
+			return -1
+		}
+	}
+	// Stable release ranks higher than pre-release of the same version.
+	if (pa.pre == "") != (pb.pre == "") {
+		if pa.pre == "" {
+			return 1
+		}
+		return -1
+	}
+	return strings.Compare(pa.pre, pb.pre)
 }
 
 func analyzeWarningEvents(raw string, data *OverviewData, report *DiagnosticReport) error {

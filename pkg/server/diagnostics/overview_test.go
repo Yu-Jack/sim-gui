@@ -251,6 +251,30 @@ func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
 	}
 }
 
+func TestAnalyzeUpgrades_SortedByTargetVersionDesc(t *testing.T) {
+	raw := `{"items": [
+		{"metadata": {"namespace": "harvester-system", "name": "hvst-upgrade-1"}, "spec": {"version": "v1.6.1"}, "status": {"conditions": [{"type": "Completed", "status": "True"}]}},
+		{"metadata": {"namespace": "harvester-system", "name": "hvst-upgrade-2"}, "spec": {"version": "v1.10.0"}, "status": {"conditions": [{"type": "Completed", "status": "True"}]}},
+		{"metadata": {"namespace": "harvester-system", "name": "hvst-upgrade-3"}, "spec": {"version": "v1.7.3-rc1"}, "status": {"conditions": [{"type": "Completed", "status": "True"}]}},
+		{"metadata": {"namespace": "harvester-system", "name": "hvst-upgrade-4"}, "spec": {"version": "v1.7.3"}, "status": {"conditions": [{"type": "Completed", "status": "True"}]}}
+	]}`
+	data := &OverviewData{}
+	report := &DiagnosticReport{}
+	if err := analyzeUpgrades(raw, data, report); err != nil {
+		t.Fatalf("analyzeUpgrades failed: %v", err)
+	}
+	got := make([]string, len(data.Upgrades))
+	for i, u := range data.Upgrades {
+		got[i] = u.Version
+	}
+	want := []string{"v1.10.0", "v1.7.3", "v1.7.3-rc1", "v1.6.1"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("unexpected upgrade order: got=%v want=%v", got, want)
+		}
+	}
+}
+
 func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 	tmpDir := t.TempDir()
 	bundleDir := filepath.Join(tmpDir, "supportbundle_test")

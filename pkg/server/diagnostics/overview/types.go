@@ -1,0 +1,98 @@
+package overview
+
+const (
+	highRestartThreshold = 5
+	maxWarningEvents     = 30
+)
+
+type OverviewSummary struct {
+	NodesTotal         int `json:"nodesTotal"`
+	NodesReady         int `json:"nodesReady"`
+	NodesNotReady      int `json:"nodesNotReady"`
+	NodesUnschedulable int `json:"nodesUnschedulable"`
+	PodsTotal          int `json:"podsTotal"`
+	PodsUnhealthy      int `json:"podsUnhealthy"`
+	VolumesTotal       int `json:"volumesTotal"`
+	VolumesHealthy     int `json:"volumesHealthy"`
+	VolumesDegraded    int `json:"volumesDegraded"`
+	VolumesFaulted     int `json:"volumesFaulted"`
+	VolumesDetached    int `json:"volumesDetached"`
+	VMsTotal           int `json:"vmsTotal"`
+	VMsRunning         int `json:"vmsRunning"`
+	VMsStopped         int `json:"vmsStopped"`
+	VMsAbnormal        int `json:"vmsAbnormal"`
+	UpgradesTotal      int `json:"upgradesTotal"`
+	WarningEventsTotal int `json:"warningEventsTotal"`
+}
+
+type NodeOverview struct {
+	Name           string   `json:"name"`
+	Ready          bool     `json:"ready"`
+	Unschedulable  bool     `json:"unschedulable"`
+	Roles          []string `json:"roles"`
+	KubeletVersion string   `json:"kubeletVersion"`
+	OSImage        string   `json:"osImage"`
+	Pressures      []string `json:"pressures"`
+	Taints         []string `json:"taints"`
+	ReadyMessage   string   `json:"readyMessage,omitempty"`
+}
+
+type UnhealthyPod struct {
+	Namespace  string `json:"namespace"`
+	Name       string `json:"name"`
+	Phase      string `json:"phase"`
+	Reason     string `json:"reason"`
+	Restarts   int    `json:"restarts"`
+	NodeName   string `json:"nodeName"`
+	ReadyCount string `json:"readyCount"`
+}
+
+type UnhealthyVolume struct {
+	Name         string `json:"name"`
+	State        string `json:"state"`
+	Robustness   string `json:"robustness"`
+	NodeID       string `json:"nodeID"`
+	PVCName      string `json:"pvcName,omitempty"`
+	PVCNamespace string `json:"pvcNamespace,omitempty"`
+	Size         string `json:"size,omitempty"`
+}
+
+type AbnormalVM struct {
+	Namespace       string `json:"namespace"`
+	Name            string `json:"name"`
+	PrintableStatus string `json:"printableStatus"`
+	Ready           bool   `json:"ready"`
+	Reason          string `json:"reason,omitempty"`
+}
+
+type UpgradeOverview struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	State     string `json:"state"`
+	Completed bool   `json:"completed"`
+	Failed    bool   `json:"failed"`
+	Message   string `json:"message,omitempty"`
+}
+
+type WarningEventOverview struct {
+	Namespace     string `json:"namespace"`
+	Reason        string `json:"reason"`
+	InvolvedKind  string `json:"involvedKind"`
+	InvolvedName  string `json:"involvedName"`
+	Message       string `json:"message"`
+	Count         int    `json:"count"`
+	LastTimestamp string `json:"lastTimestamp"`
+}
+
+type OverviewData struct {
+	HarvesterVersion    string                 `json:"harvesterVersion,omitempty"`
+	KubernetesVersion   string                 `json:"kubernetesVersion,omitempty"`
+	Summary             OverviewSummary        `json:"summary"`
+	Nodes               []NodeOverview         `json:"nodes"`
+	UnhealthyPods       []UnhealthyPod         `json:"unhealthyPods"`
+	UnhealthyVolumes    []UnhealthyVolume      `json:"unhealthyVolumes"`
+	AbnormalVMs         []AbnormalVM           `json:"abnormalVMs"`
+	Upgrades            []UpgradeOverview      `json:"upgrades"`
+	RecentWarningEvents []WarningEventOverview `json:"recentWarningEvents"`
+}

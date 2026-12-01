@@ -43,7 +43,12 @@ var rootCmd = &cobra.Command{
 	Use:   "sim-cli",
 	Short: "cli to manage simulator instances",
 	Long: `sim-cli is a utility to help create and manage multiple support bundle kid instances in a docker container. 
-This allows users to have multiple copies of support bundle kit running on your desktop to allow debugging of harvester issues`,
+This allows users to have multiple copies of support bundle kit running on your desktop to allow debugging of harvester issues.
+
+The create, list, delete, and export commands operate directly on Docker and are
+not integrated with the server API or workspace/version state. They may still
+list or affect containers managed by the server. The server command starts the
+API and UI server.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("no sub-command specified")
 	},

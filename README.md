@@ -47,6 +47,14 @@ Options:
 
 The server will serve both the API and the UI at `http://localhost:8080`.
 
+### Standalone CLI
+
+The `sim-cli` commands `create`, `list`, `delete`, and `export` operate directly
+on Docker. They are standalone tools and are not integrated with the server API
+or its workspace and version state. They may still list or affect containers
+managed by the server, so avoid using them to manage server-owned instances.
+The `server` command starts the API and UI server.
+
 ## Development
 
 For development setup and contributing guidelines, please see [CONTRIBUTING.md](CONTRIBUTING.md).

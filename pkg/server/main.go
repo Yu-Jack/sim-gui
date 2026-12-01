@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
+	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
@@ -36,6 +37,7 @@ func Run(addr string, dataDir string, dev bool) error {
 	}
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
+	mux.Handle("/mcp", simmcp.NewHandler(srv))
 
 	if !dev {
 		if err := registerUIHandler(mux); err != nil {

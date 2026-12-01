@@ -49,7 +49,7 @@ jobs:
           cache: true
 
       - name: Run Go unit tests
-        run: go test -v -count=1 ./pkg/executor/... ./pkg/server/...
+        run: go test -v -count=1 ./pkg/executor/... ./pkg/server/... ./pkg/updater/...
 
       - name: Build release binaries
         env:
@@ -57,7 +57,8 @@ jobs:
         run: |
           source scripts/version
           mkdir -p dist
-          LDFLAGS="-s -w -X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=${SUPPORT_BUNDLE_KIT_IMAGE}"
+          COMMIT_SHA=$(git rev-parse HEAD)
+          LDFLAGS="-s -w -X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=${SUPPORT_BUNDLE_KIT_IMAGE} -X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=${COMMIT_SHA}"
 
           GOOS=darwin GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o dist/sim-gui-darwin-arm64 .
           GOOS=linux  GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o dist/sim-gui-linux-amd64 .

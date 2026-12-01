@@ -7,10 +7,15 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 )
+
+// BuildCommit can be injected at build time via:
+// -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=<sha>"
+var BuildCommit string
 
 type UpdateStatus struct {
 	UpdateAvailable bool      `json:"updateAvailable"`
@@ -119,8 +124,8 @@ func (u *Updater) checkForUpdates() {
 	updateAvailable := currentCommit != latestCommit
 	message := "You are running the latest version"
 	if updateAvailable {
-		message = "A new update is available! Run 'git pull' to update."
-		log.Printf("Update available: current=%s, latest=%s", currentCommit[:7], latestCommit[:7])
+		message = "A new update is available! Download the latest release or run 'git pull' to update."
+		log.Printf("Update available: current=%s, latest=%s", shortCommit(currentCommit), shortCommit(latestCommit))
 	}
 
 	u.updateStatus(UpdateStatus{
@@ -132,8 +137,28 @@ func (u *Updater) checkForUpdates() {
 	})
 }
 
-// getCurrentCommit gets the current git commit hash
+func shortCommit(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+// getCurrentCommit resolves the running build's git commit hash.
+// Priority: ldflags BuildCommit -> Go build info vcs.revision -> git rev-parse HEAD.
 func (u *Updater) getCurrentCommit() (string, error) {
+	if commit := strings.TrimSpace(BuildCommit); commit != "" {
+		return commit, nil
+	}
+
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" && strings.TrimSpace(setting.Value) != "" {
+				return strings.TrimSpace(setting.Value), nil
+			}
+		}
+	}
+
 	cmd := exec.Command("git", "rev-parse", "HEAD")
 	output, err := cmd.Output()
 	if err != nil {

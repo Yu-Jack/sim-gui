@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,11 +19,11 @@ import (
 var content embed.FS
 
 func Run(addr string, dataDir string, dev bool) error {
-	store, err := jsonstore.NewJSONStore(dataDir + "/data.json")
-
+	store, err := jsonstore.NewJSONStore(filepath.Join(dataDir, "data.json"))
 	if err != nil {
 		return err
 	}
+	log.Printf("Using data directory: %s", dataDir)
 
 	// Initialize update checker with 1 hour interval
 	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)

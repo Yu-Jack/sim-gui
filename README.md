@@ -58,7 +58,7 @@ After building, start the server with the embedded UI:
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:8080` | Address to listen on |
-| `--data-dir` | `./data` | Directory to store workspaces, bundles, and state |
+| `--data-dir` | `~/.sim-gui/data` | Directory to store workspaces, bundles, and state |
 | `--dev` | `false` | Dev mode (disables serving embedded static UI and enables local Vite CORS) |
 
 ### Environment Variables

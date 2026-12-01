@@ -24,6 +24,9 @@ fi
 
 mkdir -p bin
 
-GOARCH=amd64 GOOS=linux CGO_ENABLED=0 go build -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE $LINKFLAGS" -o bin/sim-cli-linux-amd64
-GOARCH=arm64 GOOS=linux CGO_ENABLED=0 go build -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE $LINKFLAGS" -o bin/sim-cli-linux-arm64
-GOARCH=arm64 GOOS=darwin CGO_ENABLED=0 go build -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE $LINKFLAGS" -o bin/sim-cli-darwin-arm64
+COMMIT_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
+BUILD_LDFLAGS="-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE -X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=$COMMIT_SHA $LINKFLAGS"
+
+GOARCH=amd64 GOOS=linux CGO_ENABLED=0 go build -ldflags "$BUILD_LDFLAGS" -o bin/sim-cli-linux-amd64
+GOARCH=arm64 GOOS=linux CGO_ENABLED=0 go build -ldflags "$BUILD_LDFLAGS" -o bin/sim-cli-linux-arm64
+GOARCH=arm64 GOOS=darwin CGO_ENABLED=0 go build -ldflags "$BUILD_LDFLAGS" -o bin/sim-cli-darwin-arm64

@@ -1,8 +1,30 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, FileText } from 'lucide-react';
+import { Loader2, FileText, Monitor } from 'lucide-react';
 import { diffLines } from 'diff';
 import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
+import type { VMSelection } from './Diagnostics';
+
+export interface ResourceHistorySelection {
+  namespace: string;
+  resourceType: string;
+  resourceName: string;
+}
+
+const VM_RESOURCE_TYPES = new Set([
+  'vm',
+  'vms',
+  'vmi',
+  'vmis',
+  'virtualmachine',
+  'virtualmachines',
+  'virtualmachine.kubevirt.io',
+  'virtualmachines.kubevirt.io',
+  'virtualmachineinstance',
+  'virtualmachineinstances',
+  'virtualmachineinstance.kubevirt.io',
+  'virtualmachineinstances.kubevirt.io',
+]);
 
 const DiffView: React.FC<{ oldText: string; newText: string }> = ({ oldText, newText }) => {
   const diff = diffLines(oldText, newText);
@@ -142,14 +164,18 @@ const ResourceDetailView: React.FC<{
 
 interface ResourceHistoryProps {
   workspaceName: string;
+  initialSelection?: ResourceHistorySelection;
+  onOpenVM?: (selection: VMSelection) => void;
 }
 
 export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
   workspaceName,
+  initialSelection,
+  onOpenVM,
 }) => {
-  const [namespace, setNamespace] = useState('');
-  const [resourceType, setResourceType] = useState('');
-  const [resourceName, setResourceName] = useState('');
+  const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
+  const [resourceType, setResourceType] = useState(initialSelection?.resourceType || '');
+  const [resourceName, setResourceName] = useState(initialSelection?.resourceName || '');
   
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const [availableResourceTypes, setAvailableResourceTypes] = useState<string[]>([]);
@@ -159,9 +185,33 @@ export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
   const [showResourceTypeSuggestions, setShowResourceTypeSuggestions] = useState(false);
   
   const [historyResults, setHistoryResults] = useState<ResourceHistoryResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [isSearching, setIsSearching] = useState(Boolean(initialSelection?.resourceType && initialSelection?.resourceName));
   const [selectedVersionId, setSelectedVersionId] = useState<string>('');
   const { showError } = useToast();
+
+  useEffect(() => {
+    if (!workspaceName || !initialSelection?.resourceType || !initialSelection?.resourceName) return;
+    let cancelled = false;
+    const queryNamespace = initialSelection.namespace.trim() || 'default';
+    const query = `${queryNamespace}/${initialSelection.resourceType}/${initialSelection.resourceName}`;
+    getResourceHistory(workspaceName, query)
+      .then((results) => {
+        if (cancelled) return;
+        setHistoryResults(results);
+        setSelectedVersionId(results.length > 0 ? results[results.length - 1].versionID : '');
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('Failed to search resource', error);
+        showError('Failed to search resource');
+      })
+      .finally(() => {
+        if (!cancelled) setIsSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, initialSelection, showError]);
 
   useEffect(() => {
     if (workspaceName) {
@@ -320,7 +370,24 @@ export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
         </div>
       </div>
 
-      <div className="flex justify-end mb-6">
+      <div className="flex justify-end items-center gap-3 mb-6">
+        {onOpenVM &&
+          VM_RESOURCE_TYPES.has(resourceType.trim().toLowerCase()) &&
+          resourceName.trim() && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenVM({
+                  namespace: namespace.trim() || 'default',
+                  vmName: resourceName.trim(),
+                })
+              }
+              className="inline-flex items-center px-3 py-2 border border-indigo-200 text-sm font-medium rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 h-[38px]"
+            >
+              <Monitor className="h-4 w-4 mr-1.5" />
+              Inspect VM →
+            </button>
+          )}
         <button
           onClick={handleSearch}
           disabled={isSearching || !resourceType.trim() || !resourceName.trim()}

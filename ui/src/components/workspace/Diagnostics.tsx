@@ -7,8 +7,9 @@ import { StorageDiagnostics } from './diagnostics/StorageDiagnostics';
 import { UpgradeDiagnostics } from './diagnostics/UpgradeDiagnostics';
 import { NetworkDiagnostics } from './diagnostics/NetworkDiagnostics';
 import { DrainDiagnostics } from './diagnostics/DrainDiagnostics';
-import { LogScanner } from './diagnostics/LogScanner';
+import { LogScanner, type LogScanSelection } from './diagnostics/LogScanner';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
+import type { ResourceHistorySelection } from './ResourceHistory';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
@@ -20,23 +21,59 @@ export interface VMSelection {
 interface DiagnosticsProps {
   workspaceName: string;
   versions: Version[];
+  initialVMSelection?: VMSelection;
+  onOpenResourceHistory?: (selection: ResourceHistorySelection) => void;
 }
 
-export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, versions }) => {
-  const [activeModule, setActiveModule] = useState<DiagnosticModule>('overview');
+export const Diagnostics: React.FC<DiagnosticsProps> = ({
+  workspaceName,
+  versions,
+  initialVMSelection,
+  onOpenResourceHistory,
+}) => {
+  const [activeModule, setActiveModule] = useState<DiagnosticModule>(initialVMSelection ? 'vm' : 'overview');
   const [selectedVersion, setSelectedVersion] = useState<string>('');
-  const [vmSelection, setVMSelection] = useState<VMSelection | undefined>();
+  const [vmSelection, setVMSelection] = useState<VMSelection | undefined>(initialVMSelection);
+  const [storageFilter, setStorageFilter] = useState<string | undefined>();
+  const [logSelection, setLogSelection] = useState<LogScanSelection | undefined>();
+  const [drainNode, setDrainNode] = useState<string | undefined>();
   const [navigationId, setNavigationId] = useState(0);
   const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
 
-  const changeVersion = (version: string) => {
+  const clearCrossTabState = () => {
     setVMSelection(undefined);
+    setStorageFilter(undefined);
+    setLogSelection(undefined);
+    setDrainNode(undefined);
+  };
+
+  const changeVersion = (version: string) => {
+    clearCrossTabState();
     setSelectedVersion(version);
   };
   const openVM = (module: 'vm' | 'migration', selection: VMSelection) => {
+    clearCrossTabState();
     setVMSelection(selection);
     setNavigationId((id) => id + 1);
     setActiveModule(module);
+  };
+  const openStorage = (filter?: string) => {
+    clearCrossTabState();
+    setStorageFilter(filter);
+    setNavigationId((id) => id + 1);
+    setActiveModule('storage');
+  };
+  const openLogs = (selection: LogScanSelection) => {
+    clearCrossTabState();
+    setLogSelection(selection);
+    setNavigationId((id) => id + 1);
+    setActiveModule('logs');
+  };
+  const openDrain = (node?: string) => {
+    clearCrossTabState();
+    setDrainNode(node);
+    setNavigationId((id) => id + 1);
+    setActiveModule('drain');
   };
 
   const modules: {
@@ -64,7 +101,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           return (
             <button
               key={m.id}
-              onClick={() => { if (!active) { setVMSelection(undefined); setActiveModule(m.id); } }}
+              onClick={() => { if (!active) { clearCrossTabState(); setActiveModule(m.id); } }}
               className={`inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
                 active
                   ? 'bg-indigo-600 text-white shadow-sm'
@@ -93,6 +130,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
+          onOpenVM={(selection) => openVM('vm', selection)}
         />
       )}
 
@@ -105,15 +143,22 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           onVersionChange={changeVersion}
           initialSelection={vmSelection}
           onOpenMigration={(selection) => openVM('migration', selection)}
+          onOpenStorage={(volumeName) => openStorage(volumeName)}
+          onOpenLogs={(selection) => openLogs(selection)}
+          onOpenDrain={(node) => openDrain(node)}
+          onOpenResourceHistory={onOpenResourceHistory}
         />
       )}
 
       {activeModule === 'storage' && (
         <StorageDiagnostics
+          key={`${effectiveVersion}-${navigationId}`}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
+          initialFilter={storageFilter}
+          onOpenVM={(selection) => openVM('vm', selection)}
         />
       )}
 
@@ -123,7 +168,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
-          onOpenDrain={() => setActiveModule('drain')}
+          onOpenDrain={() => openDrain()}
         />
       )}
 
@@ -138,23 +183,26 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
 
       {activeModule === 'drain' && (
         <DrainDiagnostics
-          key={effectiveVersion}
+          key={`${effectiveVersion}-${navigationId}`}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
+          initialNode={drainNode}
           onOpenVM={(selection) => openVM('vm', selection)}
           onOpenMigration={(selection) => openVM('migration', selection)}
-          onOpenStorage={() => { setVMSelection(undefined); setActiveModule('storage'); }}
+          onOpenStorage={(volumeName) => openStorage(volumeName)}
         />
       )}
 
       {activeModule === 'logs' && (
         <LogScanner
+          key={`${effectiveVersion}-${navigationId}`}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
+          initialSelection={logSelection}
         />
       )}
 

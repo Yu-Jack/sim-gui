@@ -14,10 +14,14 @@ import {
   Lock,
 } from 'lucide-react';
 import type { VMInspectorData } from '../../../api/client';
+import type { LogScanSelection } from './LogScanner';
 
 interface VMTopologyProps {
   data: VMInspectorData;
   onOpenMigration?: () => void;
+  onOpenStorage?: (volumeName?: string) => void;
+  onOpenLogs?: (selection: LogScanSelection) => void;
+  onOpenDrain?: (node?: string) => void;
 }
 
 const formatBytes = (bytes?: number): string => {
@@ -40,7 +44,13 @@ const robustnessClass = (rob?: string) => {
   return 'bg-gray-100 text-gray-700 border-gray-200';
 };
 
-export const VMTopology: React.FC<VMTopologyProps> = ({ data, onOpenMigration }) => {
+export const VMTopology: React.FC<VMTopologyProps> = ({
+  data,
+  onOpenMigration,
+  onOpenStorage,
+  onOpenLogs,
+  onOpenDrain,
+}) => {
   const volumes = data.volumes ?? [];
   const pods = data.pods ?? [];
   const migrations = data.migrations ?? [];
@@ -102,9 +112,33 @@ export const VMTopology: React.FC<VMTopologyProps> = ({ data, onOpenMigration })
         <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* VMI & Node */}
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase mb-2">
-              <Server className="h-4 w-4 text-emerald-600" />
-              VMI &amp; Host Node
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase">
+                <Server className="h-4 w-4 text-emerald-600" />
+                VMI &amp; Host Node
+              </div>
+              {data.vmi.exists && data.vmi.nodeName && (onOpenDrain || onOpenLogs) && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {onOpenDrain && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDrain(data.vmi.nodeName)}
+                      className="text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                    >
+                      Drain →
+                    </button>
+                  )}
+                  {onOpenLogs && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogs({ query: data.vm.name, scope: 'nodes', node: data.vmi.nodeName })}
+                      className="text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                    >
+                      Logs →
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             {data.vmi.exists ? (
               <div className="space-y-1.5 text-xs">
@@ -142,8 +176,19 @@ export const VMTopology: React.FC<VMTopologyProps> = ({ data, onOpenMigration })
               <div className="space-y-1.5">
                 {pods.map((p) => (
                   <div key={p.name} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                    <div className="font-mono font-medium text-gray-900 truncate" title={p.name}>
-                      {p.name}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-mono font-medium text-gray-900 truncate" title={p.name}>
+                        {p.name}
+                      </div>
+                      {onOpenLogs && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenLogs({ query: p.name, scope: 'pods' })}
+                          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline shrink-0"
+                        >
+                          Logs →
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-gray-600 mt-0.5">
                       <span>{p.phase} ({p.readyCount})</span>
@@ -294,11 +339,31 @@ export const VMTopology: React.FC<VMTopologyProps> = ({ data, onOpenMigration })
 
                     {/* Longhorn Volume Node */}
                     <div className="min-w-[240px] flex-1 bg-white rounded-lg border border-gray-200 p-2.5 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[10px] uppercase text-gray-400 font-semibold">Longhorn Volume</span>
-                        <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${robustnessClass(v.longhornRobustness)}`}>
-                          {v.longhornState} / {v.longhornRobustness || 'unknown'}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {onOpenStorage && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenStorage(v.longhornVolumeName)}
+                              className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                            >
+                              Storage →
+                            </button>
+                          )}
+                          {onOpenLogs && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenLogs({ query: v.longhornVolumeName!, scope: 'pods' })}
+                              className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+                            >
+                              Logs →
+                            </button>
+                          )}
+                          <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${robustnessClass(v.longhornRobustness)}`}>
+                            {v.longhornState} / {v.longhornRobustness || 'unknown'}
+                          </span>
+                        </div>
                       </div>
                       <div className="font-mono font-medium text-gray-900 break-all">{v.longhornVolumeName}</div>
                       <div className="flex flex-wrap gap-1 text-[10px]">

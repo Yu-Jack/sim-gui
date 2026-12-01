@@ -645,6 +645,8 @@ export interface StorageVolumeInfo {
   pvcNamespace?: string;
   pvcName?: string;
   pvName?: string;
+  vmNamespace?: string;
+  vmName?: string;
 }
 
 export interface FailedReplicaInfo {

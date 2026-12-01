@@ -21,12 +21,14 @@ import { DiagnosticToolbar } from './DiagnosticToolbar';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
+import type { VMSelection } from '../Diagnostics';
 
 interface ClusterOverviewProps {
   workspaceName: string;
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  onOpenVM?: (selection: VMSelection) => void;
 }
 
 type DetailTab = 'nodes' | 'pods' | 'volumes' | 'vms' | 'upgrades' | 'events';
@@ -36,6 +38,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  onOpenVM,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -248,6 +251,22 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
             findings={report.findings}
             counts={report.counts}
             showCategory
+            renderActions={(finding) => {
+              if (!onOpenVM || !finding.resource?.startsWith('vm/')) return null;
+              const parts = finding.resource.split('/');
+              if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+              return (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenVM({ namespace: parts[1], vmName: parts[2] })}
+                    className="text-xs font-medium text-indigo-700 hover:underline"
+                  >
+                    Inspect VM →
+                  </button>
+                </div>
+              );
+            }}
           />
 
           {/* Detail Tables */}
@@ -406,6 +425,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                         <th className="px-4 py-2.5 text-left">VM</th>
                         <th className="px-4 py-2.5 text-left">Status</th>
                         <th className="px-4 py-2.5 text-left">Reason</th>
+                        {onOpenVM && <th className="px-4 py-2.5 text-left">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -419,6 +439,17 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                             </span>
                           </td>
                           <td className="px-4 py-2.5 text-xs text-gray-700">{vm.reason || '-'}</td>
+                          {onOpenVM && (
+                            <td className="px-4 py-2.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenVM({ namespace: vm.namespace, vmName: vm.name })}
+                                className="text-xs font-medium text-indigo-700 hover:underline"
+                              >
+                                Inspect VM →
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

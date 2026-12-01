@@ -6,6 +6,8 @@ import {
   Server,
   Layers,
   Database,
+  Search,
+  X,
 } from 'lucide-react';
 import {
   getDiagnosticsStorage,
@@ -17,12 +19,15 @@ import { DiagnosticToolbar } from './DiagnosticToolbar';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
+import type { VMSelection } from '../Diagnostics';
 
 interface StorageDiagnosticsProps {
   workspaceName: string;
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  initialFilter?: string;
+  onOpenVM?: (selection: VMSelection) => void;
 }
 
 type StorageDetailTab = 'volumes' | 'disks' | 'replicas' | 'pvcs';
@@ -44,6 +49,8 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  initialFilter,
+  onOpenVM,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -53,14 +60,29 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
   );
   const [detailTab, setDetailTab] = useState<StorageDetailTab>('volumes');
   const [onlyUnhealthyVols, setOnlyUnhealthyVols] = useState(false);
+  const [volumeQuery, setVolumeQuery] = useState(initialFilter || '');
 
   const data = report?.data;
   const allDisks = (data?.nodes || []).flatMap((n) => n.disks);
-  const displayedVolumes = (data?.volumes || []).filter((v) =>
-    !onlyUnhealthyVols
-      ? true
-      : v.robustness.toLowerCase() === 'faulted' || v.robustness.toLowerCase() === 'degraded'
-  );
+  const normalizedQuery = volumeQuery.trim().toLowerCase();
+  const displayedVolumes = (data?.volumes || []).filter((v) => {
+    if (
+      onlyUnhealthyVols &&
+      v.robustness.toLowerCase() !== 'faulted' &&
+      v.robustness.toLowerCase() !== 'degraded'
+    ) {
+      return false;
+    }
+    if (!normalizedQuery) return true;
+    return (
+      v.name.toLowerCase().includes(normalizedQuery) ||
+      (v.pvcName || '').toLowerCase().includes(normalizedQuery) ||
+      (v.pvcNamespace || '').toLowerCase().includes(normalizedQuery) ||
+      (v.currentNodeID || '').toLowerCase().includes(normalizedQuery) ||
+      (v.vmName || '').toLowerCase().includes(normalizedQuery) ||
+      (v.vmNamespace || '').toLowerCase().includes(normalizedQuery)
+    );
+  });
 
   return (
     <div className="space-y-6">
@@ -215,15 +237,37 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
               </div>
 
               {detailTab === 'volumes' && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-gray-600 py-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={onlyUnhealthyVols}
-                    onChange={(e) => setOnlyUnhealthyVols(e.target.checked)}
-                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  Only degraded / faulted
-                </label>
+                <div className="flex items-center gap-3 py-2 flex-wrap">
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={volumeQuery}
+                      onChange={(e) => setVolumeQuery(e.target.value)}
+                      placeholder="Filter volume, PVC, VM, node..."
+                      className="pl-8 pr-7 py-1 text-xs rounded-md border border-gray-300 bg-white focus:border-indigo-500 focus:ring-indigo-500 w-56"
+                    />
+                    {volumeQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setVolumeQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        title="Clear filter"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={onlyUnhealthyVols}
+                      onChange={(e) => setOnlyUnhealthyVols(e.target.checked)}
+                      className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    Only degraded / faulted
+                  </label>
+                </div>
               )}
             </div>
 
@@ -241,6 +285,7 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                         <th className="px-4 py-2.5 text-left">Replicas (Run/Spec)</th>
                         <th className="px-4 py-2.5 text-left">Node</th>
                         <th className="px-4 py-2.5 text-left">PVC</th>
+                        <th className="px-4 py-2.5 text-left">VM</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
@@ -272,6 +317,28 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{v.currentNodeID || '-'}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
                             {v.pvcName ? `${v.pvcNamespace}/${v.pvcName}` : '-'}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs">
+                            {v.vmName ? (
+                              onOpenVM ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenVM({
+                                      namespace: v.vmNamespace || v.pvcNamespace || 'default',
+                                      vmName: v.vmName!,
+                                    })
+                                  }
+                                  className="text-indigo-700 hover:underline text-left"
+                                >
+                                  {v.vmNamespace}/{v.vmName} →
+                                </button>
+                              ) : (
+                                `${v.vmNamespace}/${v.vmName}`
+                              )
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
                           </td>
                         </tr>
                       ))}

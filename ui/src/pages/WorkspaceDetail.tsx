@@ -6,9 +6,9 @@ import type { Workspace } from '../types';
 import { UploadArea } from '../components/workspace/UploadArea';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/workspace';
 import { VersionList } from '../components/workspace/VersionList';
-import { ResourceHistory } from '../components/workspace/ResourceHistory';
+import { ResourceHistory, type ResourceHistorySelection } from '../components/workspace/ResourceHistory';
 import NodeExplorer from '../components/workspace/NodeExplorer.tsx';
-import { Diagnostics } from '../components/workspace/Diagnostics';
+import { Diagnostics, type VMSelection } from '../components/workspace/Diagnostics';
 import { useToast } from '../contexts/ToastContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -19,6 +19,10 @@ export const WorkspaceDetail: React.FC = () => {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [statuses, setStatuses] = useState<Record<string, { running: boolean; ready: boolean }>>({});
   const [activeTab, setActiveTab] = useState<Tab>('versions');
+  const [resourceHistorySelection, setResourceHistorySelection] = useState<ResourceHistorySelection | undefined>();
+  const [historyNavId, setHistoryNavId] = useState(0);
+  const [diagnosticVMSelection, setDiagnosticVMSelection] = useState<VMSelection | undefined>();
+  const [diagnosticNavId, setDiagnosticNavId] = useState(0);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
@@ -285,7 +289,13 @@ export const WorkspaceDetail: React.FC = () => {
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  if (activeTab !== tab.id) {
+                    setResourceHistorySelection(undefined);
+                    setDiagnosticVMSelection(undefined);
+                    setActiveTab(tab.id);
+                  }
+                }}
                 className={`
                   group inline-flex items-center py-4 px-1 border-b-2 font-medium text-sm
                   ${activeTab === tab.id
@@ -327,7 +337,16 @@ export const WorkspaceDetail: React.FC = () => {
         )}
 
         {activeTab === 'search' && (
-          <ResourceHistory workspaceName={name} />
+          <ResourceHistory
+            key={historyNavId}
+            workspaceName={name}
+            initialSelection={resourceHistorySelection}
+            onOpenVM={(selection) => {
+              setDiagnosticVMSelection(selection);
+              setDiagnosticNavId((id) => id + 1);
+              setActiveTab('diagnostics');
+            }}
+          />
         )}
 
         {activeTab === 'explorer' && (
@@ -337,7 +356,17 @@ export const WorkspaceDetail: React.FC = () => {
       )}
 
         {activeTab === 'diagnostics' && (
-          <Diagnostics workspaceName={name} versions={workspace.versions} />
+          <Diagnostics
+            key={diagnosticNavId}
+            workspaceName={name}
+            versions={workspace.versions}
+            initialVMSelection={diagnosticVMSelection}
+            onOpenResourceHistory={(selection) => {
+              setResourceHistorySelection(selection);
+              setHistoryNavId((id) => id + 1);
+              setActiveTab('search');
+            }}
+          />
         )}
       </div>
     </div>

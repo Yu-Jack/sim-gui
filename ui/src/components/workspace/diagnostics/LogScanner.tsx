@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   Loader2,
@@ -23,11 +23,18 @@ import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { extractApiError } from './utils';
 
+export interface LogScanSelection {
+  query: string;
+  scope?: 'nodes' | 'pods' | 'all';
+  node?: string;
+}
+
 interface LogScannerProps {
   workspaceName: string;
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  initialSelection?: LogScanSelection;
 }
 
 const DEFAULT_ERROR_HIGHLIGHT_PATTERN =
@@ -60,16 +67,50 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  initialSelection,
 }) => {
-  const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>('all');
-  const [nodeFilter, setNodeFilter] = useState('');
+  const [query, setQuery] = useState(initialSelection?.query || '');
+  const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>(initialSelection?.scope || 'all');
+  const [nodeFilter, setNodeFilter] = useState(initialSelection?.node || '');
   const [report, setReport] = useState<DiagnosticReport<LogScannerData> | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(initialSelection?.query && selectedVersion));
   const [error, setError] = useState<string | null>(null);
   const [copyingMd, setCopyingMd] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
   const { showSuccess, showError } = useToast();
+
+  useEffect(() => {
+    if (!selectedVersion || !initialSelection?.query?.trim()) return;
+    let cancelled = false;
+    getDiagnosticsLogs(workspaceName, selectedVersion, {
+      query: initialSelection.query.trim(),
+      scope: initialSelection.scope || 'all',
+      node: initialSelection.node || undefined,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setReport(res);
+        const matches = res.data?.matches || [];
+        const defaultExpanded = matches.length <= 3;
+        const nextExpanded: Record<string, boolean> = {};
+        matches.forEach((m) => {
+          nextExpanded[m.relativePath] = defaultExpanded;
+        });
+        setExpandedFiles(nextExpanded);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(extractApiError(err, 'Failed to scan bundle logs'));
+          setReport(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceName, selectedVersion, initialSelection]);
 
   const currentParams = (): LogScanParams => ({
     query: query.trim() || undefined,

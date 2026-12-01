@@ -13,6 +13,8 @@ import {
   Server,
   Share2,
   GitBranch,
+  FileSearch,
+  History,
 } from 'lucide-react';
 import {
   getDiagnosticsVMInventory,
@@ -26,6 +28,8 @@ import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { SearchableDropdown } from '../SearchableDropdown';
 import type { VMSelection } from '../Diagnostics';
+import type { LogScanSelection } from './LogScanner';
+import type { ResourceHistorySelection } from '../ResourceHistory';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { VMTopology } from './VMTopology';
@@ -38,6 +42,10 @@ interface VMInspectorProps {
   onVersionChange: (versionID: string) => void;
   initialSelection?: VMSelection;
   onOpenMigration?: (selection: VMSelection) => void;
+  onOpenStorage?: (volumeName?: string) => void;
+  onOpenLogs?: (selection: LogScanSelection) => void;
+  onOpenDrain?: (node?: string) => void;
+  onOpenResourceHistory?: (selection: ResourceHistorySelection) => void;
 }
 
 type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
@@ -49,6 +57,10 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   onVersionChange,
   initialSelection,
   onOpenMigration,
+  onOpenStorage,
+  onOpenLogs,
+  onOpenDrain,
+  onOpenResourceHistory,
 }) => {
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [vmName, setVmName] = useState(initialSelection?.vmName || '');
@@ -226,6 +238,32 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                 Check Live Migration →
               </button>
             )}
+            {data && onOpenLogs && (
+              <button
+                type="button"
+                onClick={() => onOpenLogs({ query: data.vm.name, scope: 'all' })}
+                className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+              >
+                <FileSearch className="h-3.5 w-3.5 mr-1.5" />
+                Search Logs →
+              </button>
+            )}
+            {data && onOpenResourceHistory && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenResourceHistory({
+                    namespace: data.vm.namespace,
+                    resourceType: 'virtualmachine',
+                    resourceName: data.vm.name,
+                  })
+                }
+                className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+              >
+                <History className="h-3.5 w-3.5 mr-1.5" />
+                Compare Across Versions →
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopyMarkdown}
@@ -347,6 +385,9 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                       ? () => onOpenMigration({ namespace: data.vm.namespace, vmName: data.vm.name })
                       : undefined
                   }
+                  onOpenStorage={onOpenStorage}
+                  onOpenLogs={onOpenLogs}
+                  onOpenDrain={onOpenDrain}
                 />
               )}
 
@@ -409,7 +450,31 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{v.longhornVolumeName || '-'}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">
+                            <div>{v.longhornVolumeName || '-'}</div>
+                            {v.longhornVolumeName && (onOpenStorage || onOpenLogs) && (
+                              <div className="flex items-center gap-2 mt-1 font-sans">
+                                {onOpenStorage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenStorage(v.longhornVolumeName)}
+                                    className="text-[11px] font-medium text-indigo-700 hover:underline"
+                                  >
+                                    Storage →
+                                  </button>
+                                )}
+                                {onOpenLogs && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenLogs({ query: v.longhornVolumeName!, scope: 'pods' })}
+                                    className="text-[11px] font-medium text-indigo-700 hover:underline"
+                                  >
+                                    Logs →
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-4 py-2.5 text-xs space-y-1">
                             <div>
                               {v.longhornRobustness ? (
@@ -484,6 +549,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                             <th className="px-4 py-2 text-right">Restarts</th>
                             <th className="px-4 py-2 text-left">Node</th>
                             <th className="px-4 py-2 text-left">Pod IP</th>
+                            {onOpenLogs && <th className="px-4 py-2 text-left">Actions</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
@@ -495,6 +561,17 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                               <td className="px-4 py-2 text-right font-mono text-xs">{p.restarts}</td>
                               <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.nodeName || '-'}</td>
                               <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.podIP || '-'}</td>
+                              {onOpenLogs && (
+                                <td className="px-4 py-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenLogs({ query: p.name, scope: 'pods' })}
+                                    className="text-xs font-medium text-indigo-700 hover:underline"
+                                  >
+                                    Logs →
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>

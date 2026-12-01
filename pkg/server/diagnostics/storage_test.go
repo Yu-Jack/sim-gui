@@ -93,6 +93,14 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 			"kubectl get pv -o json": {
 				stdout: `{"items": []}`,
 			},
+			"kubectl get virtualmachines.kubevirt.io -A -o json": {
+				stdout: `{
+					"items": [{
+						"metadata": {"namespace": "default", "name": "db-vm"},
+						"spec": {"template": {"spec": {"volumes": [{"name": "disk-0", "persistentVolumeClaim": {"claimName": "db-data"}}]}}}
+					}]
+				}`,
+			},
 		},
 	}
 
@@ -112,9 +120,12 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 	if st.Summary.DisksUnhealthy != 1 || st.Summary.VolumesFaulted != 1 || st.Summary.ReplicasFailed != 1 || st.Summary.PVCsUnbound != 1 {
 		t.Errorf("unexpected storage summary: %+v", st.Summary)
 	}
-	// Faulted volume should be sorted first
+	// Faulted volume should be sorted first and linked to its owning VM
 	if len(st.Volumes) != 2 || st.Volumes[0].Name != "pvc-bad" {
 		t.Errorf("expected faulted volume first, got %+v", st.Volumes)
+	}
+	if st.Volumes[0].VMNamespace != "default" || st.Volumes[0].VMName != "db-vm" {
+		t.Errorf("expected faulted volume linked to default/db-vm, got %s/%s", st.Volumes[0].VMNamespace, st.Volumes[0].VMName)
 	}
 
 	md := FormatMarkdown(report)

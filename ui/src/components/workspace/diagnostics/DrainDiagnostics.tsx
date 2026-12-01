@@ -1,5 +1,5 @@
-import React, { useState, useRef } from 'react';
-import { Loader2, XCircle } from 'lucide-react';
+import React, { useState, useRef, useCallback } from 'react';
+import { Loader2, XCircle, X } from 'lucide-react';
 import {
   getDiagnosticsDrain,
   getDiagnosticsDrainMarkdown,
@@ -17,9 +17,10 @@ interface DrainDiagnosticsProps {
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  initialNode?: string;
   onOpenVM: (selection: VMSelection) => void;
   onOpenMigration: (selection: VMSelection) => void;
-  onOpenStorage: () => void;
+  onOpenStorage: (volumeName?: string) => void;
 }
 
 type DrainDetailTab = 'blockers' | 'pdbs' | 'migrations' | 'pods' | 'nodes';
@@ -29,14 +30,20 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  initialNode,
   onOpenVM,
   onOpenMigration,
   onOpenStorage,
 }) => {
+  const [targetNode, setTargetNode] = useState(initialNode || '');
+  const fetchDrain = useCallback(
+    (ws: string, ver: string) => getDiagnosticsDrain(ws, ver, targetNode || undefined),
+    [targetNode]
+  );
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
     selectedVersion,
-    getDiagnosticsDrain,
+    fetchDrain,
     'Failed to run drain diagnostics'
   );
   const [selectedTab, setDetailTab] = useState<DrainDetailTab | null>(null);
@@ -62,10 +69,25 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
         onRun={reload}
         runLabel="Check Drain Blockers"
         loading={loading}
-        fetchMarkdown={() => getDiagnosticsDrainMarkdown(workspaceName, selectedVersion)}
-        apiUrl={getDiagnosticsDrainApiUrl(workspaceName, selectedVersion, undefined, 'markdown')}
+        fetchMarkdown={() => getDiagnosticsDrainMarkdown(workspaceName, selectedVersion, targetNode || undefined)}
+        apiUrl={getDiagnosticsDrainApiUrl(workspaceName, selectedVersion, targetNode || undefined, 'markdown')}
         markdownSuccessMessage="Copied Drain Blocker Markdown to clipboard!"
         curlSuccessMessage="Copied Drain Blocker API cURL to clipboard!"
+        extraActions={
+          targetNode ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800">
+              Node: <span className="font-mono">{targetNode}</span>
+              <button
+                type="button"
+                onClick={() => setTargetNode('')}
+                className="text-indigo-500 hover:text-indigo-800"
+                title="Show all nodes"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          ) : undefined
+        }
       />
 
       {error && (
@@ -127,7 +149,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                   return (
                     <span className="inline-flex flex-wrap gap-3 mt-2">
                       <button type="button" onClick={() => onOpenVM({ namespace: parts[1], vmName: parts[2] })} className="text-xs font-medium text-indigo-700 hover:underline">Inspect VM</button>
-                      <button type="button" onClick={onOpenStorage} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
+                      <button type="button" onClick={() => onOpenStorage()} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
                     </span>
                   );
                 }
@@ -202,7 +224,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                           <td className="px-4 py-2.5">
                             <span className="inline-flex flex-wrap gap-2">
                               <button type="button" onClick={() => onOpenVM({ namespace: b.vmNamespace, vmName: b.vmName })} className="text-xs font-medium text-indigo-700 hover:underline">Inspect VM</button>
-                              <button type="button" onClick={onOpenStorage} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
+                              <button type="button" onClick={() => onOpenStorage(b.longhornVolume)} className="text-xs font-medium text-indigo-700 hover:underline">Storage / Longhorn</button>
                             </span>
                           </td>
                         </tr>

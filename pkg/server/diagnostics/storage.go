@@ -11,20 +11,20 @@ import (
 )
 
 type StorageSummary struct {
-	LonghornNodesTotal    int `json:"longhornNodesTotal"`
-	LonghornNodesReady    int `json:"longhornNodesReady"`
-	DisksTotal            int `json:"disksTotal"`
-	DisksUnhealthy        int `json:"disksUnhealthy"`
-	VolumesTotal          int `json:"volumesTotal"`
-	VolumesHealthy        int `json:"volumesHealthy"`
-	VolumesDegraded       int `json:"volumesDegraded"`
-	VolumesFaulted        int `json:"volumesFaulted"`
-	VolumesDetached       int `json:"volumesDetached"`
-	ReplicasTotal         int `json:"replicasTotal"`
-	ReplicasFailed        int `json:"replicasFailed"`
-	PVCsTotal             int `json:"pvcsTotal"`
-	PVCsUnbound           int `json:"pvcsUnbound"`
-	PVsFailed             int `json:"pvsFailed"`
+	LonghornNodesTotal int `json:"longhornNodesTotal"`
+	LonghornNodesReady int `json:"longhornNodesReady"`
+	DisksTotal         int `json:"disksTotal"`
+	DisksUnhealthy     int `json:"disksUnhealthy"`
+	VolumesTotal       int `json:"volumesTotal"`
+	VolumesHealthy     int `json:"volumesHealthy"`
+	VolumesDegraded    int `json:"volumesDegraded"`
+	VolumesFaulted     int `json:"volumesFaulted"`
+	VolumesDetached    int `json:"volumesDetached"`
+	ReplicasTotal      int `json:"replicasTotal"`
+	ReplicasFailed     int `json:"replicasFailed"`
+	PVCsTotal          int `json:"pvcsTotal"`
+	PVCsUnbound        int `json:"pvcsUnbound"`
+	PVsFailed          int `json:"pvsFailed"`
 }
 
 type LonghornDiskInfo struct {
@@ -63,6 +63,8 @@ type StorageVolumeInfo struct {
 	PVCNamespace       string `json:"pvcNamespace,omitempty"`
 	PVCName            string `json:"pvcName,omitempty"`
 	PVName             string `json:"pvName,omitempty"`
+	VMNamespace        string `json:"vmNamespace,omitempty"`
+	VMName             string `json:"vmName,omitempty"`
 }
 
 type FailedReplicaInfo struct {
@@ -110,6 +112,7 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 		pvcsRes       kubectlResult
 		pvsRes        kubectlResult
 		scsRes        kubectlResult
+		vmsRes        kubectlResult
 	)
 
 	batch := newKubectlBatch(exec)
@@ -119,6 +122,7 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	batch.Run(&pvcsRes, "get", "pvc", "-A", "-o", "json")
 	batch.Run(&pvsRes, "get", "pv", "-o", "json")
 	batch.Run(&scsRes, "get", "storageclass", "-o", "json")
+	batch.Run(&vmsRes, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
 	batch.Wait()
 
 	// If even PVCs fail and Longhorn fails, cluster is likely unreachable.
@@ -156,11 +160,12 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	// 3. Longhorn Volumes
+	pvcVMMap := parsePVCToVMMap(vmsRes.stdout)
 	if lhVolumesRes.err != nil && strings.TrimSpace(lhVolumesRes.stdout) == "" {
 		if !isMissingResourceErr(lhVolumesRes.stderr, lhVolumesRes.err) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", formatKubectlErr(lhVolumesRes.err, lhVolumesRes.stderr)))
 		}
-	} else if err := analyzeStorageVolumes(lhVolumesRes.stdout, data, report, volRunningReps, volFailedReps, pvcSCMap, scReplicas); err != nil {
+	} else if err := analyzeStorageVolumes(lhVolumesRes.stdout, data, report, volRunningReps, volFailedReps, pvcSCMap, scReplicas, pvcVMMap); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %v", err))
 	}
 
@@ -429,6 +434,53 @@ func parseStorageClassReplicas(raw string) map[string]int {
 	return res
 }
 
+type vmOwnerRef struct {
+	namespace string
+	name      string
+}
+
+func parsePVCToVMMap(raw string) map[string]vmOwnerRef {
+	res := map[string]vmOwnerRef{}
+	if strings.TrimSpace(raw) == "" {
+		return res
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Volumes []rawVMVolumeSpec `json:"volumes"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return res
+	}
+	for _, vm := range list.Items {
+		for _, vs := range vm.Spec.Template.Spec.Volumes {
+			pvcName := ""
+			if vs.PersistentVolumeClaim != nil {
+				pvcName = vs.PersistentVolumeClaim.ClaimName
+			} else if vs.DataVolume != nil {
+				pvcName = vs.DataVolume.Name
+			}
+			if pvcName != "" {
+				res[fmt.Sprintf("%s/%s", vm.Metadata.Namespace, pvcName)] = vmOwnerRef{
+					namespace: vm.Metadata.Namespace,
+					name:      vm.Metadata.Name,
+				}
+			}
+		}
+	}
+	return res
+}
+
 func analyzeStorageVolumes(
 	raw string,
 	data *StorageDiagnosticsData,
@@ -437,6 +489,7 @@ func analyzeStorageVolumes(
 	volFailedReps map[string]int,
 	pvcSCMap map[string]string,
 	scReplicas map[string]int,
+	pvcVMMap map[string]vmOwnerRef,
 ) error {
 	var list struct {
 		Items []struct {
@@ -480,6 +533,7 @@ func analyzeStorageVolumes(
 			expectedSCReps = scReplicas[scName]
 		}
 
+		vmOwner := pvcVMMap[pvcKey]
 		v := StorageVolumeInfo{
 			Name:               item.Metadata.Name,
 			State:              item.Status.State,
@@ -493,6 +547,8 @@ func analyzeStorageVolumes(
 			PVCNamespace:       item.Status.KubernetesStatus.Namespace,
 			PVCName:            item.Status.KubernetesStatus.PVCName,
 			PVName:             item.Status.KubernetesStatus.PVName,
+			VMNamespace:        vmOwner.namespace,
+			VMName:             vmOwner.name,
 		}
 		data.Volumes = append(data.Volumes, v)
 

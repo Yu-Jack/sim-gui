@@ -168,3 +168,121 @@ func TestReadLogTail_LocalAndContainer(t *testing.T) {
 		t.Errorf("expected path traversal in node to be rejected")
 	}
 }
+
+func TestRunLogScanner_NamespacePodFilterAndMaxLineLength(t *testing.T) {
+	tmpDir := t.TempDir()
+	podA := filepath.Join(tmpDir, "supportbundle_f", "logs", "longhorn-system", "csi-plugin-1")
+	podB := filepath.Join(tmpDir, "supportbundle_f", "logs", "default", "virt-launcher-vm1")
+	for _, dir := range []string{podA, podB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	longLine := "virt-launcher-vm1 " + strings.Repeat("x", 100)
+	if err := os.WriteFile(filepath.Join(podA, "csi.log"), []byte(longLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(podB, "compute.log"), []byte(longLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	version := model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}
+
+	// Filter by namespace=default should exclude longhorn-system
+	rep, err := RunLogScanner(version, "ws", LogScanOptions{
+		Query:         "virt-launcher-vm1",
+		Scope:         "pods",
+		Namespace:     "default",
+		MaxLineLength: 30,
+	})
+	if err != nil {
+		t.Fatalf("RunLogScanner failed: %v", err)
+	}
+	data := rep.Data.(*LogScannerData)
+	if data.Summary.FilesMatched != 1 || data.Matches[0].NodeOrNamespace != "default" {
+		t.Fatalf("expected only default namespace match, got %+v", data.Matches)
+	}
+	if got := data.Matches[0].Lines[0].Text; len(got) != 33 || !strings.HasSuffix(got, "...") {
+		t.Errorf("expected line truncated to 30+..., got len=%d %q", len(got), got)
+	}
+
+	// Filter by pod substring across namespaces
+	repPod, err := RunLogScanner(version, "ws", LogScanOptions{
+		Query: "virt-launcher-vm1",
+		Scope: "pods",
+		Pod:   "csi-plugin",
+	})
+	if err != nil {
+		t.Fatalf("RunLogScanner pod filter failed: %v", err)
+	}
+	dataPod := repPod.Data.(*LogScannerData)
+	if dataPod.Summary.FilesMatched != 1 || dataPod.Matches[0].NodeOrNamespace != "longhorn-system" {
+		t.Fatalf("expected only csi-plugin match, got %+v", dataPod.Matches)
+	}
+	if got := dataPod.Matches[0].Lines[0].Text; got != longLine {
+		t.Errorf("expected full line when MaxLineLength=0, got len=%d", len(got))
+	}
+}
+
+func TestReadLogContent_PathAndLineRange(t *testing.T) {
+	tmpDir := t.TempDir()
+	podDir := filepath.Join(tmpDir, "supportbundle_r", "logs", "default", "vm-pod")
+	if err := os.MkdirAll(podDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "L1\nL2\nL3\nL4\nL5\nL6\nL7\n"
+	if err := os.WriteFile(filepath.Join(podDir, "compute.log"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	version := model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}
+
+	// AroundLine + ContextLines using exact relative path
+	res, err := ReadLogContent(version, LogReadOptions{
+		Path:         "logs/default/vm-pod/compute.log",
+		AroundLine:   4,
+		ContextLines: 1,
+	})
+	if err != nil {
+		t.Fatalf("ReadLogContent aroundLine failed: %v", err)
+	}
+	if res.Mode != "range" || res.StartLine != 3 || res.EndLine != 5 || res.TotalLines != 7 || res.Content != "L3\nL4\nL5" {
+		t.Fatalf("unexpected range result: %+v", res)
+	}
+
+	// Explicit StartLine / EndLine
+	res2, err := ReadLogContent(version, LogReadOptions{
+		Path:      "logs/default/vm-pod/compute.log",
+		StartLine: 6,
+		EndLine:   10,
+	})
+	if err != nil {
+		t.Fatalf("ReadLogContent start/end failed: %v", err)
+	}
+	if res2.StartLine != 6 || res2.EndLine != 7 || res2.Content != "L6\nL7" {
+		t.Fatalf("unexpected start/end result: %+v", res2)
+	}
+
+	// Container mode parsing with PATH + TOTAL
+	cExec := &staticExec{stdout: "PATH:logs/default/vm-pod/compute.log\nTOTAL:7\nL3\nL4\nL5\n"}
+	cRes, err := ReadLogContent(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: "/nonexistent"}, LogReadOptions{
+		Path:             "logs/default/vm-pod/compute.log",
+		StartLine:        3,
+		EndLine:          5,
+		ContainerExec:    cExec,
+		ContainerBaseDir: "/home/coder/project/ws-v1",
+	})
+	if err != nil {
+		t.Fatalf("ReadLogContent container failed: %v", err)
+	}
+	if cRes.TotalLines != 7 || cRes.StartLine != 3 || cRes.EndLine != 5 || strings.TrimSpace(cRes.Content) != "L3\nL4\nL5" {
+		t.Fatalf("unexpected container range result: %+v", cRes)
+	}
+
+	// Path traversal or non-log root must be rejected
+	for _, bad := range []string{"../etc/passwd", "logs/../../etc/passwd", "/etc/passwd", "yamls/nodes.yaml"} {
+		if _, err := ReadLogContent(version, LogReadOptions{Path: bad, TailLines: 10}); err == nil {
+			t.Errorf("expected invalid path %q to be rejected", bad)
+		}
+	}
+}

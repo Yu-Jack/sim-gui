@@ -48,6 +48,28 @@ func ValidatePathSegment(field, val string) error {
 	return nil
 }
 
+// ValidateRelativeLogPath validates a bundle-relative log path such as
+// "logs/<ns>/<pod>/<container>.log" or "nodes/<node>/logs/kubelet.log".
+func ValidateRelativeLogPath(relPath string) (string, error) {
+	p := strings.TrimSpace(relPath)
+	if p == "" {
+		return "", fmt.Errorf("path is required")
+	}
+	if strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
+		return "", fmt.Errorf("invalid log path %q", relPath)
+	}
+	parts := strings.Split(p, "/")
+	if len(parts) < 2 || (parts[0] != "logs" && parts[0] != "nodes") {
+		return "", fmt.Errorf("invalid log path %q: must be under logs/ or nodes/", relPath)
+	}
+	for _, seg := range parts {
+		if err := ValidatePathSegment("path segment", seg); err != nil {
+			return "", fmt.Errorf("invalid log path %q: %w", relPath, err)
+		}
+	}
+	return strings.Join(parts, "/"), nil
+}
+
 // ValidateUploadedKubeconfig parses an uploaded kubeconfig and rejects entries that can trigger
 // host command execution (exec/auth-provider plugins) or arbitrary local file reads.
 func ValidateUploadedKubeconfig(data []byte) error {

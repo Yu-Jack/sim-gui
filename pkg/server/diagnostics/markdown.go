@@ -336,17 +336,25 @@ func (st *StorageDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	}
 
 	if len(st.Volumes) > 0 {
-		b.WriteString("\n### Longhorn Volumes (Top 30)\n\n")
-		b.WriteString("| Volume | State | Robustness | Replicas (Run/Spec) | Node | PVC |\n")
-		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
 		limit := min(30, len(st.Volumes))
+		if len(st.Volumes) > limit {
+			fmt.Fprintf(b, "\n### Longhorn Volumes (Showing %d of %d, unhealthy first)\n\n", limit, len(st.Volumes))
+		} else {
+			fmt.Fprintf(b, "\n### Longhorn Volumes (%d)\n\n", len(st.Volumes))
+		}
+		b.WriteString("| Volume | State | Robustness | Replicas (Run/Spec) | Node | PVC | VM |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, v := range st.Volumes[:limit] {
 			pvc := "-"
 			if v.PVCName != "" {
 				pvc = fmt.Sprintf("%s/%s", v.PVCNamespace, v.PVCName)
 			}
-			fmt.Fprintf(b, "| `%s` | %s | %s | %d/%d | `%s` | `%s` |\n",
-				v.Name, v.State, v.Robustness, v.RunningReplicas, v.NumberOfReplicas, defaultString(v.CurrentNodeID, "-"), pvc)
+			vm := "-"
+			if v.VMName != "" {
+				vm = fmt.Sprintf("%s/%s", v.VMNamespace, v.VMName)
+			}
+			fmt.Fprintf(b, "| `%s` | %s | %s | %d/%d | `%s` | `%s` | `%s` |\n",
+				v.Name, v.State, v.Robustness, v.RunningReplicas, v.NumberOfReplicas, defaultString(v.CurrentNodeID, "-"), pvc, vm)
 		}
 	}
 
@@ -483,10 +491,10 @@ func (d *DrainDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 	if len(d.LastReplicaBlockers) > 0 {
 		b.WriteString("\n### Potential Last-Replica Risks\n\n")
 		b.WriteString("Only running, non-failed replicas with a node are counted; verify Longhorn health independently.\n\n")
-		b.WriteString("| Node | VM | PVC | Longhorn Volume |\n")
-		b.WriteString("| --- | --- | --- | --- |\n")
+		b.WriteString("| Node | On Target Node | VM | PVC | Longhorn Volume |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
 		for _, r := range d.LastReplicaBlockers {
-			fmt.Fprintf(b, "| `%s` | `%s/%s` | `%s` | `%s` |\n", r.NodeName, r.VMNamespace, r.VMName, r.PVCName, r.LonghornVolume)
+			fmt.Fprintf(b, "| `%s` | %v | `%s/%s` | `%s` | `%s` |\n", r.NodeName, r.OnTargetNode, r.VMNamespace, r.VMName, r.PVCName, r.LonghornVolume)
 		}
 	}
 
@@ -509,12 +517,40 @@ func (d *DrainDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 			fmt.Fprintf(b, "| `%s/%s` | `%s` | %s | `%s` → `%s` |\n", m.Namespace, m.Name, m.VMIName, m.Phase, defaultString(m.SourceNode, "-"), defaultString(m.TargetNode, "-"))
 		}
 	}
+
+	if len(d.UnevictedPods) > 0 {
+		limit := min(50, len(d.UnevictedPods))
+		if len(d.UnevictedPods) > limit {
+			fmt.Fprintf(b, "\n### Pods on Selected Nodes (Showing %d of %d)\n\n", limit, len(d.UnevictedPods))
+		} else {
+			fmt.Fprintf(b, "\n### Pods on Selected Nodes (%d)\n\n", len(d.UnevictedPods))
+		}
+		b.WriteString("| Node | Namespace | Pod | Owner | Phase |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, p := range d.UnevictedPods[:limit] {
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %s | %s |\n",
+				defaultString(p.NodeName, "-"), p.Namespace, p.Name, defaultString(p.OwnerKind, "-"), defaultString(p.Phase, "-"))
+		}
+	}
 }
 
 func (l *LogScannerData) WriteMarkdown(b *strings.Builder) {
 	b.WriteString("\n## Raw Bundle Log Scan\n\n")
 	fmt.Fprintf(b, "- **Scope**: `%s` | **Query**: `%s` | **Files Scanned**: %d | **Matches**: %d in %d files\n",
 		l.Scope, defaultString(l.Query, "<default error signatures>"), l.Summary.FilesScanned, l.Summary.TotalMatches, l.Summary.FilesMatched)
+	var filters []string
+	if l.NodeFilter != "" {
+		filters = append(filters, fmt.Sprintf("node=`%s`", l.NodeFilter))
+	}
+	if l.NamespaceFilter != "" {
+		filters = append(filters, fmt.Sprintf("namespace=`%s`", l.NamespaceFilter))
+	}
+	if l.PodFilter != "" {
+		filters = append(filters, fmt.Sprintf("pod=`%s`", l.PodFilter))
+	}
+	if len(filters) > 0 {
+		fmt.Fprintf(b, "- **Filters**: %s\n", strings.Join(filters, ", "))
+	}
 
 	for _, m := range l.Matches {
 		fmt.Fprintf(b, "\n### `%s` (%d matches)\n\n```text\n", m.RelativePath, m.TotalMatches)
@@ -523,4 +559,21 @@ func (l *LogScannerData) WriteMarkdown(b *strings.Builder) {
 		}
 		b.WriteString("```\n")
 	}
+}
+
+// FormatLogContentMarkdown renders a LogContentResult into Markdown for MCP and REST ?format=markdown.
+func FormatLogContentMarkdown(workspace, versionID string, res *LogContentResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Log Content: `%s` (%s / %s)\n\n", res.Path, workspace, versionID)
+	if res.StartLine > 0 && res.EndLine > 0 {
+		if res.TotalLines > 0 {
+			fmt.Fprintf(&b, "- **Mode**: `%s` | **Lines**: %d–%d of %d\n\n", res.Mode, res.StartLine, res.EndLine, res.TotalLines)
+		} else {
+			fmt.Fprintf(&b, "- **Mode**: `%s` | **Lines**: %d–%d\n\n", res.Mode, res.StartLine, res.EndLine)
+		}
+	} else {
+		fmt.Fprintf(&b, "- **Mode**: `%s`\n\n", res.Mode)
+	}
+	fmt.Fprintf(&b, "```text\n%s\n```\n", strings.TrimRight(res.Content, "\n"))
+	return b.String()
 }

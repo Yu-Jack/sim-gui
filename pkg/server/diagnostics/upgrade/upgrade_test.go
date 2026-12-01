@@ -1,6 +1,7 @@
-package diagnostics
+package upgrade
 
 import (
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,14 +20,10 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get upgrades.harvesterhci.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {
 							"name": "hvst-upgrade-123",
@@ -50,7 +47,7 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 				}`,
 			},
 			"kubectl get plans.upgrade.cattle.io -n cattle-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "hvst-upgrade-123-upgrade"},
 						"spec": {"version": "v1.7.3"},
@@ -59,7 +56,7 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 				}`,
 			},
 			"kubectl get jobs -n cattle-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "apply-hvst-upgrade-123-on-node-2"},
 						"status": {"active": 0, "succeeded": 0, "failed": 2}
@@ -67,10 +64,10 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 				}`,
 			},
 			"kubectl get jobs -n harvester-system -o json": {
-				stdout: `{"items": []}`,
+				Stdout: `{"items": []}`,
 			},
 			"kubectl get managedcharts.management.cattle.io -n fleet-local -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "harvester"},
 						"status": {
@@ -98,7 +95,7 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 		t.Fatalf("RunUpgradeDiagnostics failed: %v", err)
 	}
 
-	if report.Status != HealthStatusCritical {
+	if report.Status != common.HealthStatusCritical {
 		t.Errorf("expected critical status due to failed upgrade job, got %q", report.Status)
 	}
 
@@ -110,7 +107,7 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 		t.Errorf("unexpected upgrade summary: %+v", up.Summary)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: upgrade", "hvst-upgrade-123", "Pre-draining", "apply-hvst-upgrade-123-on-node-2", "hvst-upgrade-123-apply-manifests.log"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)

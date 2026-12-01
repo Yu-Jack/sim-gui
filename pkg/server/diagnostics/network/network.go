@@ -1,8 +1,9 @@
-package diagnostics
+package network
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"sort"
 	"strings"
 
@@ -68,8 +69,8 @@ type NetworkDiagnosticsData struct {
 
 // RunNetworkDiagnostics inspects Harvester ClusterNetworks, VlanConfigs, VlanStatuses,
 // and Multus NetworkAttachmentDefinitions, checking node coverage and config consistency.
-func RunNetworkDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := newReport("network", workspaceName, version)
+func RunNetworkDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*common.DiagnosticReport, error) {
+	report := common.NewReport("network", workspaceName, version)
 
 	data := &NetworkDiagnosticsData{
 		ClusterNetworks: []ClusterNetworkInfo{},
@@ -79,15 +80,15 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	var (
-		nodesRes      kubectlResult
-		namespacesRes kubectlResult
-		cnRes         kubectlResult
-		vcRes         kubectlResult
-		vsRes         kubectlResult
-		nadsRes       kubectlResult
+		nodesRes      common.KubectlResult
+		namespacesRes common.KubectlResult
+		cnRes         common.KubectlResult
+		vcRes         common.KubectlResult
+		vsRes         common.KubectlResult
+		nadsRes       common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
 	batch.Run(&namespacesRes, "get", "namespaces", "-o", "json")
 	batch.Run(&cnRes, "get", "clusternetworks.network.harvesterhci.io", "-o", "json")
@@ -96,51 +97,51 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 	batch.Run(&nadsRes, "get", "network-attachment-definitions.k8s.cni.cncf.io", "-A", "-o", "json")
 	batch.Wait()
 
-	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
-		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
+	if nodesRes.Err != nil && strings.TrimSpace(nodesRes.Stdout) == "" {
+		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", common.FormatKubectlErr(nodesRes.Err, nodesRes.Stderr))
 	}
 
-	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
-		report.BundleContext.PopulateUncollectedNamespaces(parseMetadataNames(namespacesRes.stdout))
+	if namespacesRes.Err == nil && strings.TrimSpace(namespacesRes.Stdout) != "" && report.BundleContext != nil {
+		report.BundleContext.PopulateUncollectedNamespaces(common.ParseMetadataNames(namespacesRes.Stdout))
 	}
 
-	nodeNames := parseMetadataNames(nodesRes.stdout)
+	nodeNames := common.ParseMetadataNames(nodesRes.Stdout)
 	data.Summary.NodesTotal = len(nodeNames)
 
 	cnSet := map[string]bool{}
-	if cnRes.err != nil && strings.TrimSpace(cnRes.stdout) == "" {
-		if !isMissingResourceErr(cnRes.stderr, cnRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("clusternetworks: %s", formatKubectlErr(cnRes.err, cnRes.stderr)))
+	if cnRes.Err != nil && strings.TrimSpace(cnRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(cnRes.Stderr, cnRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("clusternetworks: %s", common.FormatKubectlErr(cnRes.Err, cnRes.Stderr)))
 		}
-	} else if err := analyzeClusterNetworks(cnRes.stdout, data, report, cnSet); err != nil {
+	} else if err := analyzeClusterNetworks(cnRes.Stdout, data, report, cnSet); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("clusternetworks: %v", err))
 	}
 
-	if vcRes.err != nil && strings.TrimSpace(vcRes.stdout) == "" {
-		if !isMissingResourceErr(vcRes.stderr, vcRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("vlanconfigs: %s", formatKubectlErr(vcRes.err, vcRes.stderr)))
+	if vcRes.Err != nil && strings.TrimSpace(vcRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(vcRes.Stderr, vcRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("vlanconfigs: %s", common.FormatKubectlErr(vcRes.Err, vcRes.Stderr)))
 		}
-	} else if err := analyzeVlanConfigs(vcRes.stdout, data, report); err != nil {
+	} else if err := analyzeVlanConfigs(vcRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("vlanconfigs: %v", err))
 	}
 
-	if vsRes.err != nil && strings.TrimSpace(vsRes.stdout) == "" {
-		if !isMissingResourceErr(vsRes.stderr, vsRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("vlanstatuses: %s", formatKubectlErr(vsRes.err, vsRes.stderr)))
+	if vsRes.Err != nil && strings.TrimSpace(vsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(vsRes.Stderr, vsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("vlanstatuses: %s", common.FormatKubectlErr(vsRes.Err, vsRes.Stderr)))
 		}
-	} else if err := analyzeVlanStatuses(vsRes.stdout, nodeNames, data, report); err != nil {
+	} else if err := analyzeVlanStatuses(vsRes.Stdout, nodeNames, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("vlanstatuses: %v", err))
 	}
 
-	if nadsRes.err != nil && strings.TrimSpace(nadsRes.stdout) == "" {
-		if !isMissingResourceErr(nadsRes.stderr, nadsRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %s", formatKubectlErr(nadsRes.err, nadsRes.stderr)))
+	if nadsRes.Err != nil && strings.TrimSpace(nadsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(nadsRes.Stderr, nadsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %s", common.FormatKubectlErr(nadsRes.Err, nadsRes.Stderr)))
 		}
-	} else if err := analyzeNADs(nadsRes.stdout, cnSet, data, report); err != nil {
+	} else if err := analyzeNADs(nadsRes.Stdout, cnSet, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %v", err))
 	}
 
-	finalizeReport(report, data, fmt.Sprintf(
+	common.FinalizeReport(report, data, fmt.Sprintf(
 		"%d ClusterNetworks, %d VlanConfigs, %d VlanStatuses (%d not ready), %d NADs (%d invalid) across %d nodes.",
 		data.Summary.ClusterNetworksTotal, data.Summary.VlanConfigsTotal,
 		data.Summary.VlanStatusesTotal, data.Summary.VlanStatusesNotReady,
@@ -150,7 +151,7 @@ func RunNetworkDiagnostics(exec executor.Executor, version model.Version, worksp
 	return report, nil
 }
 
-func analyzeClusterNetworks(raw string, data *NetworkDiagnosticsData, report *DiagnosticReport, cnSet map[string]bool) error {
+func analyzeClusterNetworks(raw string, data *NetworkDiagnosticsData, report *common.DiagnosticReport, cnSet map[string]bool) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -191,12 +192,12 @@ func analyzeClusterNetworks(raw string, data *NetworkDiagnosticsData, report *Di
 		data.ClusterNetworks = append(data.ClusterNetworks, cn)
 
 		if !ready {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "network",
 				Resource:   "clusternetwork/" + cn.Name,
 				Title:      fmt.Sprintf("ClusterNetwork %s is NotReady", cn.Name),
-				Message:    defaultString(cn.Message, "ClusterNetwork Ready condition is False"),
+				Message:    common.DefaultString(cn.Message, "ClusterNetwork Ready condition is False"),
 				Suggestion: "Check harvester-network-controller pods and VlanConfig/VlanStatus resources.",
 			})
 		}
@@ -206,7 +207,7 @@ func analyzeClusterNetworks(raw string, data *NetworkDiagnosticsData, report *Di
 	return nil
 }
 
-func analyzeVlanConfigs(raw string, data *NetworkDiagnosticsData, report *DiagnosticReport) error {
+func analyzeVlanConfigs(raw string, data *NetworkDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -273,12 +274,12 @@ func analyzeVlanConfigs(raw string, data *NetworkDiagnosticsData, report *Diagno
 		data.VlanConfigs = append(data.VlanConfigs, vc)
 
 		if !applied {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "network",
 				Resource:   "vlanconfig/" + vc.Name,
 				Title:      fmt.Sprintf("VlanConfig %s failed to apply", vc.Name),
-				Message:    defaultString(vc.Message, "VlanConfig Applied/Ready condition is False"),
+				Message:    common.DefaultString(vc.Message, "VlanConfig Applied/Ready condition is False"),
 				Suggestion: "Check harvester-network-controller daemonset logs on target nodes.",
 			})
 		}
@@ -288,7 +289,7 @@ func analyzeVlanConfigs(raw string, data *NetworkDiagnosticsData, report *Diagno
 	return nil
 }
 
-func analyzeVlanStatuses(raw string, nodeNames []string, data *NetworkDiagnosticsData, report *DiagnosticReport) error {
+func analyzeVlanStatuses(raw string, nodeNames []string, data *NetworkDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -342,12 +343,12 @@ func analyzeVlanStatuses(raw string, nodeNames []string, data *NetworkDiagnostic
 
 		if !ready {
 			data.Summary.VlanStatusesNotReady++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "network",
 				Resource:   fmt.Sprintf("vlanstatus/%s", vs.Name),
 				Title:      fmt.Sprintf("VlanStatus on node %s (%s) is NotReady", vs.Node, vs.ClusterNetwork),
-				Message:    defaultString(vs.Message, "VlanStatus Ready condition is False"),
+				Message:    common.DefaultString(vs.Message, "VlanStatus Ready condition is False"),
 				Suggestion: fmt.Sprintf("Check physical NIC link state and harvester-network-controller logs on node %s.", vs.Node),
 			})
 		}
@@ -363,8 +364,8 @@ func analyzeVlanStatuses(raw string, nodeNames []string, data *NetworkDiagnostic
 				}
 			}
 			if len(missing) > 0 {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "network",
 					Resource:   "clusternetwork/" + cn,
 					Title:      fmt.Sprintf("ClusterNetwork %s missing VlanStatus on %d node(s)", cn, len(missing)),
@@ -384,7 +385,7 @@ func analyzeVlanStatuses(raw string, nodeNames []string, data *NetworkDiagnostic
 	return nil
 }
 
-func analyzeNADs(raw string, cnSet map[string]bool, data *NetworkDiagnosticsData, report *DiagnosticReport) error {
+func analyzeNADs(raw string, cnSet map[string]bool, data *NetworkDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -425,8 +426,8 @@ func analyzeNADs(raw string, cnSet map[string]bool, data *NetworkDiagnosticsData
 
 		if !valid {
 			data.Summary.NADsInvalid++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "network",
 				Resource:   fmt.Sprintf("nad/%s/%s", nad.Namespace, nad.Name),
 				Title:      "NAD has invalid JSON spec.config",
@@ -436,8 +437,8 @@ func analyzeNADs(raw string, cnSet map[string]bool, data *NetworkDiagnosticsData
 		}
 
 		if cn != "" && cn != "mgmt" && len(cnSet) > 0 && !cnSet[cn] {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "network",
 				Resource:   fmt.Sprintf("nad/%s/%s", nad.Namespace, nad.Name),
 				Title:      fmt.Sprintf("NAD references missing ClusterNetwork %q", cn),

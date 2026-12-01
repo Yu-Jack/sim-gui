@@ -1,8 +1,9 @@
-package diagnostics
+package overview
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,8 +111,8 @@ type OverviewData struct {
 
 // RunOverview runs concurrent kubectl queries plus bundle metadata inspection
 // to produce a fast, structured cluster health triage report.
-func RunOverview(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := newReport("overview", workspaceName, version)
+func RunOverview(exec executor.Executor, version model.Version, workspaceName string) (*common.DiagnosticReport, error) {
+	report := common.NewReport("overview", workspaceName, version)
 
 	data := &OverviewData{
 		Nodes:               []NodeOverview{},
@@ -127,17 +128,17 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	}
 
 	var (
-		nodesRes      kubectlResult
-		namespacesRes kubectlResult
-		podsRes       kubectlResult
-		volumesRes    kubectlResult
-		vmsRes        kubectlResult
-		upgradesRes   kubectlResult
-		eventsRes     kubectlResult
-		settingRes    kubectlResult
+		nodesRes      common.KubectlResult
+		namespacesRes common.KubectlResult
+		podsRes       common.KubectlResult
+		volumesRes    common.KubectlResult
+		vmsRes        common.KubectlResult
+		upgradesRes   common.KubectlResult
+		eventsRes     common.KubectlResult
+		settingRes    common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
 	batch.Run(&namespacesRes, "get", "namespaces", "-o", "json")
 	batch.Run(&podsRes, "get", "pods", "-A", "-o", "json")
@@ -149,22 +150,22 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	batch.Wait()
 
 	// If even `kubectl get nodes` fails completely, the cluster/simulator is unreachable.
-	if nodesRes.err != nil && strings.TrimSpace(nodesRes.stdout) == "" {
-		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %v %s", nodesRes.err, strings.TrimSpace(nodesRes.stderr))
+	if nodesRes.Err != nil && strings.TrimSpace(nodesRes.Stdout) == "" {
+		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %v %s", nodesRes.Err, strings.TrimSpace(nodesRes.Stderr))
 	}
 
 	// 1. Harvester server-version setting (optional)
-	if settingRes.err == nil && strings.TrimSpace(settingRes.stdout) != "" {
-		data.HarvesterVersion = parseHarvesterServerVersion(settingRes.stdout)
+	if settingRes.Err == nil && strings.TrimSpace(settingRes.Stdout) != "" {
+		data.HarvesterVersion = parseHarvesterServerVersion(settingRes.Stdout)
 	}
 
 	// 1b. Compare cluster namespaces vs collected bundle namespaces
-	if namespacesRes.err == nil && strings.TrimSpace(namespacesRes.stdout) != "" && report.BundleContext != nil {
-		clusterNS := parseMetadataNames(namespacesRes.stdout)
+	if namespacesRes.Err == nil && strings.TrimSpace(namespacesRes.Stdout) != "" && report.BundleContext != nil {
+		clusterNS := common.ParseMetadataNames(namespacesRes.Stdout)
 		report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
 		if len(report.BundleContext.UncollectedNamespaces) > 0 {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityInfo,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityInfo,
 				Category:   "bundle",
 				Resource:   fmt.Sprintf("namespaces (%d/%d collected)", len(report.BundleContext.CollectedNamespaces), len(clusterNS)),
 				Title:      fmt.Sprintf("%d cluster namespaces were not collected in this support bundle", len(report.BundleContext.UncollectedNamespaces)),
@@ -175,55 +176,55 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	}
 
 	// 2. Nodes
-	if err := analyzeNodes(nodesRes.stdout, data, report); err != nil {
+	if err := analyzeNodes(nodesRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("nodes: %v", err))
 	}
 
 	// 3. Pods
-	if podsRes.err != nil && strings.TrimSpace(podsRes.stdout) == "" {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", formatKubectlErr(podsRes.err, podsRes.stderr)))
-	} else if err := analyzePods(podsRes.stdout, data, report); err != nil {
+	if podsRes.Err != nil && strings.TrimSpace(podsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", common.FormatKubectlErr(podsRes.Err, podsRes.Stderr)))
+	} else if err := analyzePods(podsRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %v", err))
 	}
 
 	// 4. Longhorn Volumes (optional CRD)
-	if volumesRes.err != nil && strings.TrimSpace(volumesRes.stdout) == "" {
-		if !isMissingResourceErr(volumesRes.stderr, volumesRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", formatKubectlErr(volumesRes.err, volumesRes.stderr)))
+	if volumesRes.Err != nil && strings.TrimSpace(volumesRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(volumesRes.Stderr, volumesRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", common.FormatKubectlErr(volumesRes.Err, volumesRes.Stderr)))
 		}
-	} else if err := analyzeLonghornVolumes(volumesRes.stdout, data, report); err != nil {
+	} else if err := analyzeLonghornVolumes(volumesRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %v", err))
 	}
 
 	// 5. KubeVirt VMs (optional CRD)
-	if vmsRes.err != nil && strings.TrimSpace(vmsRes.stdout) == "" {
-		if !isMissingResourceErr(vmsRes.stderr, vmsRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("virtualmachines: %s", formatKubectlErr(vmsRes.err, vmsRes.stderr)))
+	if vmsRes.Err != nil && strings.TrimSpace(vmsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(vmsRes.Stderr, vmsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("virtualmachines: %s", common.FormatKubectlErr(vmsRes.Err, vmsRes.Stderr)))
 		}
-	} else if err := analyzeVMs(vmsRes.stdout, data, report); err != nil {
+	} else if err := analyzeVMs(vmsRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("virtualmachines: %v", err))
 	}
 
 	// 6. Harvester Upgrades (optional CRD)
-	if upgradesRes.err != nil && strings.TrimSpace(upgradesRes.stdout) == "" {
-		if !isMissingResourceErr(upgradesRes.stderr, upgradesRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %s", formatKubectlErr(upgradesRes.err, upgradesRes.stderr)))
+	if upgradesRes.Err != nil && strings.TrimSpace(upgradesRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(upgradesRes.Stderr, upgradesRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %s", common.FormatKubectlErr(upgradesRes.Err, upgradesRes.Stderr)))
 		}
-	} else if err := analyzeUpgrades(upgradesRes.stdout, data, report); err != nil {
+	} else if err := analyzeUpgrades(upgradesRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %v", err))
 	}
 
 	// 7. Warning Events
-	if eventsRes.err != nil && strings.TrimSpace(eventsRes.stdout) == "" {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %s", formatKubectlErr(eventsRes.err, eventsRes.stderr)))
-	} else if err := analyzeWarningEvents(eventsRes.stdout, data, report); err != nil {
+	if eventsRes.Err != nil && strings.TrimSpace(eventsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %s", common.FormatKubectlErr(eventsRes.Err, eventsRes.Stderr)))
+	} else if err := analyzeWarningEvents(eventsRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %v", err))
 	}
 
 	// 8. Bundle generation actionable errors
 	if report.BundleContext != nil && len(report.BundleContext.ActionableErrorLogs) > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityInfo,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityInfo,
 			Category:   "bundle",
 			Resource:   "bundleGenerationError.log",
 			Title:      fmt.Sprintf("%d non-routine errors recorded during bundle generation", len(report.BundleContext.ActionableErrorLogs)),
@@ -232,7 +233,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		})
 	}
 
-	finalizeReport(report, data, buildOverviewSummaryText(data, countFindings(report.Findings)))
+	common.FinalizeReport(report, data, buildOverviewSummaryText(data, common.CountFindings(report.Findings)))
 	return report, nil
 }
 
@@ -250,7 +251,7 @@ func parseHarvesterServerVersion(raw string) string {
 	return s.Default
 }
 
-func analyzeNodes(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzeNodes(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -322,20 +323,20 @@ func analyzeNodes(raw string, data *OverviewData, report *DiagnosticReport) erro
 			data.Summary.NodesReady++
 		} else {
 			data.Summary.NodesNotReady++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "node",
 				Resource:   "node/" + node.Name,
 				Title:      "Node is NotReady",
-				Message:    defaultString(node.ReadyMessage, "Node Ready condition is not True"),
+				Message:    common.DefaultString(node.ReadyMessage, "Node Ready condition is not True"),
 				Suggestion: fmt.Sprintf("Check kubelet.log, rke2-server.log, and kernel.log under nodes/%s/logs/ in the extracted bundle.", node.Name),
 			})
 		}
 
 		if node.Unschedulable {
 			data.Summary.NodesUnschedulable++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "node",
 				Resource:   "node/" + node.Name,
 				Title:      "Node is unschedulable (cordoned)",
@@ -345,8 +346,8 @@ func analyzeNodes(raw string, data *OverviewData, report *DiagnosticReport) erro
 		}
 
 		if len(node.Pressures) > 0 {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "node",
 				Resource:   "node/" + node.Name,
 				Title:      fmt.Sprintf("Node pressure detected: %s", strings.Join(node.Pressures, ", ")),
@@ -374,7 +375,7 @@ func extractNodeRoles(labels map[string]string) []string {
 	return roles
 }
 
-func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzePods(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -450,13 +451,13 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 			if cs.State.Waiting != nil && cs.State.Waiting.Reason != "" && cs.State.Waiting.Reason != "PodInitializing" {
 				unhealthy = true
 				reason = "Init:" + cs.State.Waiting.Reason
-				if isCriticalPodReason(cs.State.Waiting.Reason) {
+				if common.IsCriticalPodReason(cs.State.Waiting.Reason) {
 					isCritical = true
 				}
 			}
 			if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
 				unhealthy = true
-				reason = "Init:" + defaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
+				reason = "Init:" + common.DefaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
 				isCritical = true
 			}
 		}
@@ -471,14 +472,14 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 				if reason == "" {
 					reason = cs.State.Waiting.Reason
 				}
-				if isCriticalPodReason(cs.State.Waiting.Reason) {
+				if common.IsCriticalPodReason(cs.State.Waiting.Reason) {
 					isCritical = true
 				}
 			}
 			if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
 				unhealthy = true
 				if reason == "" {
-					reason = defaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
+					reason = common.DefaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
 				}
 				isCritical = true
 			}
@@ -542,9 +543,9 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 	data.Summary.PodsUnhealthy = len(data.UnhealthyPods)
 
 	if len(data.UnhealthyPods) > 0 {
-		sev := SeverityWarning
+		sev := common.SeverityWarning
 		if criticalPods > 0 {
-			sev = SeverityCritical
+			sev = common.SeverityCritical
 		}
 		examples := make([]string, 0, 5)
 		for i, p := range data.UnhealthyPods {
@@ -553,7 +554,7 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 			}
 			examples = append(examples, fmt.Sprintf("%s/%s (%s, restarts=%d)", p.Namespace, p.Name, p.Reason, p.Restarts))
 		}
-		report.Findings = append(report.Findings, Finding{
+		report.Findings = append(report.Findings, common.Finding{
 			Severity:   sev,
 			Category:   "pod",
 			Resource:   fmt.Sprintf("pods (%d unhealthy)", len(data.UnhealthyPods)),
@@ -566,7 +567,7 @@ func analyzePods(raw string, data *OverviewData, report *DiagnosticReport) error
 	return nil
 }
 
-func analyzeLonghornVolumes(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzeLonghornVolumes(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -637,8 +638,8 @@ func analyzeLonghornVolumes(raw string, data *OverviewData, report *DiagnosticRe
 	})
 
 	if data.Summary.VolumesFaulted > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityCritical,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityCritical,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("longhorn-volumes (%d faulted)", data.Summary.VolumesFaulted),
 			Title:      fmt.Sprintf("%d Longhorn volumes are faulted", data.Summary.VolumesFaulted),
@@ -647,8 +648,8 @@ func analyzeLonghornVolumes(raw string, data *OverviewData, report *DiagnosticRe
 		})
 	}
 	if data.Summary.VolumesDegraded > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("longhorn-volumes (%d degraded)", data.Summary.VolumesDegraded),
 			Title:      fmt.Sprintf("%d Longhorn volumes are degraded", data.Summary.VolumesDegraded),
@@ -660,7 +661,7 @@ func analyzeLonghornVolumes(raw string, data *OverviewData, report *DiagnosticRe
 	return nil
 }
 
-func analyzeVMs(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -712,7 +713,7 @@ func analyzeVMs(raw string, data *OverviewData, report *DiagnosticReport) error 
 			data.AbnormalVMs = append(data.AbnormalVMs, AbnormalVM{
 				Namespace:       item.Metadata.Namespace,
 				Name:            item.Metadata.Name,
-				PrintableStatus: defaultString(ps, "Unknown"),
+				PrintableStatus: common.DefaultString(ps, "Unknown"),
 				Ready:           item.Status.Ready,
 				Reason:          findVMFailureReason(item.Status.Conditions),
 			})
@@ -734,8 +735,8 @@ func analyzeVMs(raw string, data *OverviewData, report *DiagnosticReport) error 
 			}
 			examples = append(examples, fmt.Sprintf("%s/%s (%s)", vm.Namespace, vm.Name, vm.PrintableStatus))
 		}
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "vm",
 			Resource:   fmt.Sprintf("virtualmachines (%d abnormal)", len(data.AbnormalVMs)),
 			Title:      fmt.Sprintf("%d VirtualMachines are not in Running/Stopped state", len(data.AbnormalVMs)),
@@ -766,7 +767,7 @@ func findVMFailureReason(conditions []struct {
 	return ""
 }
 
-func analyzeUpgrades(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzeUpgrades(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -806,11 +807,11 @@ func analyzeUpgrades(raw string, data *OverviewData, report *DiagnosticReport) e
 					completed = true
 				} else if c.Status == "False" {
 					failed = true
-					message = defaultString(c.Message, c.Reason)
+					message = common.DefaultString(c.Message, c.Reason)
 				}
 			}
 			if c.Status == "False" && message == "" && (c.Message != "" || c.Reason != "") {
-				message = fmt.Sprintf("%s: %s", c.Type, defaultString(c.Message, c.Reason))
+				message = fmt.Sprintf("%s: %s", c.Type, common.DefaultString(c.Message, c.Reason))
 			}
 		}
 
@@ -840,21 +841,21 @@ func analyzeUpgrades(raw string, data *OverviewData, report *DiagnosticReport) e
 		data.Upgrades = append(data.Upgrades, u)
 
 		if failed {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "upgrade",
 				Resource:   fmt.Sprintf("upgrade/%s/%s", u.Namespace, u.Name),
 				Title:      fmt.Sprintf("Harvester upgrade to %s failed (%s)", u.Version, u.State),
-				Message:    defaultString(u.Message, "Upgrade Completed condition is False"),
+				Message:    common.DefaultString(u.Message, "Upgrade Completed condition is False"),
 				Suggestion: "Check upgrade CR status.nodeStatuses, system-upgrade-controller jobs, and upgrade logs.",
 			})
 		} else if !completed {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityInfo,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityInfo,
 				Category:   "upgrade",
 				Resource:   fmt.Sprintf("upgrade/%s/%s", u.Namespace, u.Name),
 				Title:      fmt.Sprintf("Harvester upgrade to %s in progress (%s)", u.Version, u.State),
-				Message:    defaultString(u.Message, "Upgrade has not reached Completed=True"),
+				Message:    common.DefaultString(u.Message, "Upgrade has not reached Completed=True"),
 				Suggestion: "Check nodeStatuses on the Upgrade CR to see which stage/node is active.",
 			})
 		}
@@ -942,7 +943,7 @@ func compareTargetVersions(a, b string) int {
 	return strings.Compare(pa.pre, pb.pre)
 }
 
-func analyzeWarningEvents(raw string, data *OverviewData, report *DiagnosticReport) error {
+func analyzeWarningEvents(raw string, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -1006,8 +1007,8 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *DiagnosticRepo
 	}
 
 	if len(events) > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityInfo,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityInfo,
 			Category:   "event",
 			Resource:   fmt.Sprintf("events (%d warnings)", len(events)),
 			Title:      fmt.Sprintf("%d Warning events found in cluster", len(events)),
@@ -1019,7 +1020,7 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *DiagnosticRepo
 	return nil
 }
 
-func buildOverviewSummaryText(data *OverviewData, counts FindingCounts) string {
+func buildOverviewSummaryText(data *OverviewData, counts common.FindingCounts) string {
 	return fmt.Sprintf(
 		"Nodes %d/%d ready, %d/%d pods unhealthy, %d degraded / %d faulted Longhorn volumes, %d/%d VMs abnormal, %d warning events (%d critical, %d warning findings).",
 		data.Summary.NodesReady, data.Summary.NodesTotal,

@@ -1,6 +1,7 @@
-package diagnostics
+package storage
 
 import (
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"strings"
 	"testing"
 
@@ -8,14 +9,10 @@ import (
 )
 
 func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get nodes.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "node-1"},
 						"spec": {
@@ -43,7 +40,7 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 				}`,
 			},
 			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "pvc-ok"},
@@ -64,7 +61,7 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 				}`,
 			},
 			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "pvc-ok-r-1"},
@@ -80,10 +77,10 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 				}`,
 			},
 			"kubectl get storageclass -o json": {
-				stdout: `{"items": [{"metadata": {"name": "harvester-longhorn"}, "parameters": {"numberOfReplicas": "3"}}]}`,
+				Stdout: `{"items": [{"metadata": {"name": "harvester-longhorn"}, "parameters": {"numberOfReplicas": "3"}}]}`,
 			},
 			"kubectl get pvc -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{"metadata": {"name": "db-data", "namespace": "default"}, "spec": {"storageClassName": "harvester-longhorn"}, "status": {"phase": "Bound"}},
 						{"metadata": {"name": "new-disk", "namespace": "default"}, "spec": {"storageClassName": "harvester-longhorn"}, "status": {"phase": "Pending"}}
@@ -91,10 +88,10 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 				}`,
 			},
 			"kubectl get pv -o json": {
-				stdout: `{"items": []}`,
+				Stdout: `{"items": []}`,
 			},
 			"kubectl get virtualmachines.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"namespace": "default", "name": "db-vm"},
 						"spec": {"template": {"spec": {"volumes": [{"name": "disk-0", "persistentVolumeClaim": {"claimName": "db-data"}}]}}}
@@ -109,7 +106,7 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 		t.Fatalf("RunStorageDiagnostics failed: %v", err)
 	}
 
-	if report.Status != HealthStatusCritical {
+	if report.Status != common.HealthStatusCritical {
 		t.Errorf("expected critical status, got %q", report.Status)
 	}
 
@@ -128,7 +125,7 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 		t.Errorf("expected faulted volume linked to default/db-vm, got %s/%s", st.Volumes[0].VMNamespace, st.Volumes[0].VMName)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: storage", "pvc-bad", "pvc-bad-r-1", "instance-manager-abc123", "new-disk", "96.0%"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)

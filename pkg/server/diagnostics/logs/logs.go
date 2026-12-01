@@ -1,8 +1,9 @@
-package diagnostics
+package logs
 
 import (
 	"bufio"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"sort"
@@ -88,13 +89,13 @@ const defaultErrorGrepPattern = "error|fatal|panic|oom|killed process|pleg is no
 // and optionally pod logs for error signatures or a custom keyword query.
 // Prefers scanning inside the running code-server container (where Node Explorer extracts bundles),
 // falling back to local extracted files when available.
-func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*DiagnosticReport, error) {
+func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*common.DiagnosticReport, error) {
 	query := strings.TrimSpace(opts.Query)
 	if query == "" {
 		return nil, fmt.Errorf("query parameter is required")
 	}
 
-	report := newReport("logs", workspaceName, version)
+	report := common.NewReport("logs", workspaceName, version)
 
 	scope := strings.ToLower(strings.TrimSpace(opts.Scope))
 	if scope != "nodes" && scope != "pods" && scope != "all" {
@@ -135,15 +136,15 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 
 	// Priority 2: Fallback to locally extracted support bundle directory
 	if report.BundleContext == nil || !report.BundleContext.HasExtractedFiles || report.BundleContext.ExtractedDir == "" {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityInfo,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityInfo,
 			Category:   "logs",
 			Title:      "Support bundle is not yet extracted",
 			Message:    "Raw node/pod log scanning reads extracted bundle files from the Node Explorer container (or local extracted directory).",
 			Suggestion: "Open the Node Explorer tab once for this version so sim-gui extracts the bundle (including nodes/*.zip) into code-server, then re-run Log Scanner.",
 		})
-		report.Counts = countFindings(report.Findings)
-		report.Status = HealthStatusUnknown
+		report.Counts = common.CountFindings(report.Findings)
+		report.Status = common.HealthStatusUnknown
 		report.Data = data
 		report.Summary = "Support bundle is not extracted yet; open Node Explorer first."
 		return report, nil
@@ -274,7 +275,7 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 	return finalizeLogReport(report, data), nil
 }
 
-func finalizeLogReport(report *DiagnosticReport, data *LogScannerData) *DiagnosticReport {
+func finalizeLogReport(report *common.DiagnosticReport, data *LogScannerData) *common.DiagnosticReport {
 	sort.Slice(data.Matches, func(i, j int) bool {
 		if data.Matches[i].Source != data.Matches[j].Source {
 			return data.Matches[i].Source < data.Matches[j].Source
@@ -286,11 +287,11 @@ func finalizeLogReport(report *DiagnosticReport, data *LogScannerData) *Diagnost
 	})
 
 	if data.Summary.TotalMatches > 0 {
-		sev := SeverityInfo
+		sev := common.SeverityInfo
 		if data.Query == "" {
-			sev = SeverityWarning
+			sev = common.SeverityWarning
 		}
-		report.Findings = append(report.Findings, Finding{
+		report.Findings = append(report.Findings, common.Finding{
 			Severity:   sev,
 			Category:   "logs",
 			Resource:   fmt.Sprintf("%d files matched", data.Summary.FilesMatched),
@@ -300,9 +301,9 @@ func finalizeLogReport(report *DiagnosticReport, data *LogScannerData) *Diagnost
 		})
 	}
 
-	finalizeReport(report, data, fmt.Sprintf(
+	common.FinalizeReport(report, data, fmt.Sprintf(
 		"Scanned %d log files (source=%s, scope=%s): %d matches in %d files.",
-		data.Summary.FilesScanned, defaultString(data.ScanSource, "local"), data.Scope, data.Summary.TotalMatches, data.Summary.FilesMatched,
+		data.Summary.FilesScanned, common.DefaultString(data.ScanSource, "local"), data.Scope, data.Summary.TotalMatches, data.Summary.FilesMatched,
 	))
 	return report
 }
@@ -821,7 +822,7 @@ func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResu
 		args = append(args, "--", argB)
 		stdout, stderr, err := utils.ExecKubectl(opts.RuntimeExec, args...)
 		if err != nil {
-			return nil, fmt.Errorf("kubectl logs failed: %s", formatKubectlErr(err, stderr))
+			return nil, fmt.Errorf("kubectl logs failed: %s", common.FormatKubectlErr(err, stderr))
 		}
 		return &LogContentResult{
 			Path:    fmt.Sprintf("pod/%s/%s (kubectl logs)", argA, argB),
@@ -852,7 +853,7 @@ func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResu
 	}
 
 	// Priority 2: local extracted dir
-	ctx := InspectBundleContext(version)
+	ctx := common.InspectBundleContext(version)
 	if ctx == nil || !ctx.HasExtractedFiles || ctx.ExtractedDir == "" {
 		return nil, fmt.Errorf("support bundle is not extracted yet; open Node Explorer once for version %s first", version.ID)
 	}

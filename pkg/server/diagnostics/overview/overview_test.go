@@ -1,8 +1,9 @@
-package diagnostics
+package overview
 
 import (
 	"archive/zip"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,31 +12,11 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
-type mockExecutor struct {
-	responses map[string]struct {
-		stdout string
-		stderr string
-		err    error
-	}
-}
-
-func (m *mockExecutor) Exec(command []string, env []string) (string, string, error) {
-	key := strings.Join(command, " ")
-	if resp, ok := m.responses[key]; ok {
-		return resp.stdout, resp.stderr, resp.err
-	}
-	return "", "not mocked: " + key, fmt.Errorf("command not mocked: %s", key)
-}
-
 func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get nodes -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "node-1", "labels": {"node-role.kubernetes.io/control-plane": "true"}},
@@ -60,7 +41,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get pods -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "healthy-pod", "namespace": "default"},
@@ -84,7 +65,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "pvc-healthy"},
@@ -110,7 +91,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachines.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "vm-ok", "namespace": "default"},
@@ -128,7 +109,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get upgrades.harvesterhci.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "hvst-upgrade-abc", "namespace": "harvester-system", "labels": {"harvesterhci.io/upgradeState": "Failed"}},
@@ -139,7 +120,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get events -A --field-selector type=Warning -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"namespace": "harvester-system"},
@@ -153,7 +134,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 				}`,
 			},
 			"kubectl get settings.harvesterhci.io server-version -o json": {
-				stdout: `{"value": "v1.7.2"}`,
+				Stdout: `{"value": "v1.7.2"}`,
 			},
 		},
 	}
@@ -168,8 +149,8 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 		t.Fatalf("RunOverview returned unexpected error: %v", err)
 	}
 
-	if report.Status != HealthStatusCritical {
-		t.Errorf("expected status %q, got %q", HealthStatusCritical, report.Status)
+	if report.Status != common.HealthStatusCritical {
+		t.Errorf("expected status %q, got %q", common.HealthStatusCritical, report.Status)
 	}
 	if report.Counts.Critical != 4 {
 		// NotReady node + critical unhealthy pod + faulted volume + failed upgrade
@@ -196,7 +177,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 		t.Errorf("expected 1 abnormal VM, got %d", ov.Summary.VMsAbnormal)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: overview", "v1.7.2", "node-2", "broken-pod", "pvc-faulted", "vm-stuck", "hvst-upgrade-abc"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown output to contain %q", needle)
@@ -205,36 +186,32 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 }
 
 func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get nodes -o json": {
-				stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
+				Stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
 			},
 			"kubectl get pods -A -o json": {
-				stdout: `{"items": []}`,
+				Stdout: `{"items": []}`,
 			},
 			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
-				stderr: `error: the server doesn't have a resource type "volumes"`,
-				err:    fmt.Errorf("exit status 1"),
+				Stderr: `error: the server doesn't have a resource type "volumes"`,
+				Err:    fmt.Errorf("exit status 1"),
 			},
 			"kubectl get virtualmachines.kubevirt.io -A -o json": {
-				stderr: `error: the server doesn't have a resource type "virtualmachines"`,
-				err:    fmt.Errorf("exit status 1"),
+				Stderr: `error: the server doesn't have a resource type "virtualmachines"`,
+				Err:    fmt.Errorf("exit status 1"),
 			},
 			"kubectl get upgrades.harvesterhci.io -A -o json": {
-				stderr: `error: the server doesn't have a resource type "upgrades"`,
-				err:    fmt.Errorf("exit status 1"),
+				Stderr: `error: the server doesn't have a resource type "upgrades"`,
+				Err:    fmt.Errorf("exit status 1"),
 			},
 			"kubectl get events -A --field-selector type=Warning -o json": {
-				stdout: `{"items": []}`,
+				Stdout: `{"items": []}`,
 			},
 			"kubectl get settings.harvesterhci.io server-version -o json": {
-				stderr: `error: the server doesn't have a resource type "settings"`,
-				err:    fmt.Errorf("exit status 1"),
+				Stderr: `error: the server doesn't have a resource type "settings"`,
+				Err:    fmt.Errorf("exit status 1"),
 			},
 		},
 	}
@@ -243,7 +220,7 @@ func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected graceful handling of missing CRDs, got error: %v", err)
 	}
-	if report.Status != HealthStatusHealthy {
+	if report.Status != common.HealthStatusHealthy {
 		t.Errorf("expected healthy status, got %q", report.Status)
 	}
 	if len(report.Warnings) != 0 {
@@ -259,7 +236,7 @@ func TestAnalyzeUpgrades_SortedByTargetVersionDesc(t *testing.T) {
 		{"metadata": {"namespace": "harvester-system", "name": "hvst-upgrade-4"}, "spec": {"version": "v1.7.3"}, "status": {"conditions": [{"type": "Completed", "status": "True"}]}}
 	]}`
 	data := &OverviewData{}
-	report := &DiagnosticReport{}
+	report := &common.DiagnosticReport{}
 	if err := analyzeUpgrades(raw, data, report); err != nil {
 		t.Fatalf("analyzeUpgrades failed: %v", err)
 	}
@@ -298,7 +275,7 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := InspectBundleContext(model.Version{
+	ctx := common.InspectBundleContext(model.Version{
 		ID:   "v1",
 		Type: model.VersionTypeSupportBundle,
 		Path: tmpDir,
@@ -338,7 +315,7 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 	zw.Close()
 	zf.Close()
 
-	zipCtx := InspectBundleContext(model.Version{
+	zipCtx := common.InspectBundleContext(model.Version{
 		ID:         "v2",
 		Type:       model.VersionTypeSupportBundle,
 		Path:       filepath.Join(tmpDir, "not-extracted"),

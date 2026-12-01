@@ -1,7 +1,8 @@
-package diagnostics
+package vm
 
 import (
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,14 +12,10 @@ import (
 )
 
 func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get virtualmachine.kubevirt.io web-01 -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"metadata": {"name": "web-01", "namespace": "default"},
 					"spec": {
 						"runStrategy": "RerunOnFailure",
@@ -46,7 +43,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachineinstance.kubevirt.io web-01 -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"status": {
 						"phase": "Running",
 						"nodeName": "node-1",
@@ -57,7 +54,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get pods -n default -l harvesterhci.io/vmName=web-01 -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "virt-launcher-web-01-abc", "creationTimestamp": "2026-09-24T10:00:00Z"},
 						"spec": {"nodeName": "node-1"},
@@ -70,10 +67,10 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get pods -n default -l vm.kubevirt.io/name=web-01 -o json": {
-				stdout: `{"items": []}`,
+				Stdout: `{"items": []}`,
 			},
 			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "web-01-mig-1", "creationTimestamp": "2026-09-24T11:00:00Z"},
 						"spec": {"vmiName": "web-01"},
@@ -92,7 +89,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get pvc -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "web-01-disk-0"},
 						"spec": {"storageClassName": "longhorn-image-ubuntu", "volumeName": "pvc-12345"},
@@ -101,7 +98,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get storageclass -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "longhorn-image-ubuntu"},
 						"parameters": {"backingImage": "vmi-ubuntu-24"}
@@ -109,7 +106,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachineimages.harvesterhci.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "image-ubuntu", "namespace": "harvester-public"},
 						"spec": {"displayName": "ubuntu-24.04.qcow2", "backend": "backingimage"},
@@ -123,7 +120,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get volumes.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "pvc-12345"},
 						"spec": {
@@ -145,7 +142,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "pvc-12345-r-1"},
 						"spec": {
@@ -160,7 +157,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "vlan100", "namespace": "default"},
 						"spec": {"config": "{\"cniVersion\":\"0.3.1\",\"type\":\"bridge\",\"bridge\":\"mgmt-br\",\"vlan\":100}"}
@@ -168,7 +165,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 				}`,
 			},
 			"kubectl get events -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"type": "Warning",
@@ -197,7 +194,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 		t.Fatalf("RunVMInspector failed: %v", err)
 	}
 
-	if report.Status != HealthStatusDegraded {
+	if report.Status != common.HealthStatusDegraded {
 		t.Errorf("expected status degraded, got %q (findings=%+v)", report.Status, report.Findings)
 	}
 
@@ -227,7 +224,7 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 		t.Errorf("expected exactly 1 filtered event, got %+v", vmData.Events)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: vm", "web-01", "pvc-12345", "mgmt-br (VLAN 100)", "web-01-mig-1"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)
@@ -236,30 +233,26 @@ func TestRunVMInspector_FullChainAndFindings(t *testing.T) {
 }
 
 func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get virtualmachine.kubevirt.io stopped-vm -n default -o json": {
-				stdout: `{
+				Stdout: `{
 					"metadata": {"name": "stopped-vm", "namespace": "default"},
 					"spec": {"runStrategy": "Halted", "template": {"spec": {"volumes": [], "networks": []}}},
 					"status": {"printableStatus": "Stopped", "ready": false}
 				}`,
 			},
 			"kubectl get virtualmachineinstance.kubevirt.io stopped-vm -n default -o json": {
-				stderr: "NotFound",
-				err:    fmt.Errorf("exit status 1"),
+				Stderr: "NotFound",
+				Err:    fmt.Errorf("exit status 1"),
 			},
-			"kubectl get pods -n default -l harvesterhci.io/vmName=stopped-vm -o json": {stdout: `{"items": []}`},
-			"kubectl get pods -n default -l vm.kubevirt.io/name=stopped-vm -o json":   {stdout: `{"items": []}`},
-			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {stdout: `{"items": []}`},
-			"kubectl get pvc -n default -o json":                                      {stdout: `{"items": []}`},
-			"kubectl get volumes.longhorn.io -n longhorn-system -o json":              {stdout: `{"items": []}`},
-			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":   {stdout: `{"items": []}`},
-			"kubectl get events -n default -o json":                                   {stdout: `{"items": []}`},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=stopped-vm -o json":    {Stdout: `{"items": []}`},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=stopped-vm -o json":       {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {Stdout: `{"items": []}`},
+			"kubectl get pvc -n default -o json":                                          {Stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                  {Stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":       {Stdout: `{"items": []}`},
+			"kubectl get events -n default -o json":                                       {Stdout: `{"items": []}`},
 		},
 	}
 
@@ -267,7 +260,7 @@ func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if report.Status != HealthStatusHealthy {
+	if report.Status != common.HealthStatusHealthy {
 		t.Errorf("expected stopped VM to be healthy, got %q (findings=%+v)", report.Status, report.Findings)
 	}
 	vmData := report.Data.(*VMInspectorData)
@@ -277,14 +270,10 @@ func TestRunVMInspector_StoppedVMIsHealthy(t *testing.T) {
 }
 
 func TestListVMInventory_OnlyNamespacesWithVMs(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get virtualmachines.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{"metadata": {"namespace": "prod", "name": "vm-b"}},
 						{"metadata": {"namespace": "default", "name": "vm-1"}},
@@ -308,14 +297,10 @@ func TestListVMInventory_OnlyNamespacesWithVMs(t *testing.T) {
 }
 
 func TestListMigrationVMInventory_DeduplicatesFromVMIMs(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get virtualmachineinstancemigrations.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{"metadata": {"namespace": "prod"}, "spec": {"vmiName": "vm-b"}},
 						{"metadata": {"namespace": "prod"}, "spec": {"vmiName": "vm-b"}},
@@ -351,14 +336,10 @@ func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
 		}
 	}
 
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get virtualmachine.kubevirt.io vm-1 -n app-ns -o json": {
-				stdout: `{
+				Stdout: `{
 					"metadata": {"name": "vm-1", "namespace": "app-ns"},
 					"spec": {
 						"runStrategy": "RerunOnFailure",
@@ -373,15 +354,15 @@ func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachineinstance.kubevirt.io vm-1 -n app-ns -o json": {
-				stdout: `{"status": {"phase": "Running", "nodeName": "node-1"}}`,
+				Stdout: `{"status": {"phase": "Running", "nodeName": "node-1"}}`,
 			},
-			"kubectl get pods -n app-ns -l harvesterhci.io/vmName=vm-1 -o json":               {stdout: `{"items": []}`},
-			"kubectl get pods -n app-ns -l vm.kubevirt.io/name=vm-1 -o json":                 {stdout: `{"items": []}`},
-			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n app-ns -o json":     {stdout: `{"items": []}`},
-			"kubectl get pvc -n app-ns -o json":                                              {stdout: `{"items": []}`},
-			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                                  {stdout: `{"items": []}`},
-			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":                       {stdout: `{"items": []}`},
-			"kubectl get events -n app-ns -o json":                                           {stdout: `{"items": []}`},
+			"kubectl get pods -n app-ns -l harvesterhci.io/vmName=vm-1 -o json":          {Stdout: `{"items": []}`},
+			"kubectl get pods -n app-ns -l vm.kubevirt.io/name=vm-1 -o json":             {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n app-ns -o json": {Stdout: `{"items": []}`},
+			"kubectl get pvc -n app-ns -o json":                                          {Stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                 {Stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":      {Stdout: `{"items": []}`},
+			"kubectl get events -n app-ns -o json":                                       {Stdout: `{"items": []}`},
 		},
 	}
 
@@ -393,7 +374,7 @@ func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunVMInspector failed: %v", err)
 	}
-	if report.Status != HealthStatusHealthy || report.Counts.Critical != 0 {
+	if report.Status != common.HealthStatusHealthy || report.Counts.Critical != 0 {
 		t.Fatalf("expected healthy (0 critical) when NAD namespace is uncollected, got status=%q findings=%+v", report.Status, report.Findings)
 	}
 	vmData := report.Data.(*VMInspectorData)

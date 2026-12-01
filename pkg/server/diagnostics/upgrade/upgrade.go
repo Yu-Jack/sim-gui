@@ -1,8 +1,9 @@
-package diagnostics
+package upgrade
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,7 +13,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
-type UpgradeCondition = KubeCondition
+type UpgradeCondition = common.KubeCondition
 
 type UpgradeNodeStatus struct {
 	NodeName string `json:"nodeName"`
@@ -75,16 +76,16 @@ type UpgradeV2PlanInfo struct {
 }
 
 type UpgradeSummary struct {
-	UpgradesTotal          int `json:"upgradesTotal"`
-	UpgradesFailed         int `json:"upgradesFailed"`
-	UpgradesActive         int `json:"upgradesActive"`
-	UpgradeV2PlansTotal    int `json:"upgradeV2PlansTotal"`
-	ManagedChartsTotal     int `json:"managedChartsTotal"`
-	ManagedChartsNotReady  int `json:"managedChartsNotReady"`
-	PlansTotal             int `json:"plansTotal"`
-	JobsTotal              int `json:"jobsTotal"`
-	JobsFailed             int `json:"jobsFailed"`
-	LogFilesFound          int `json:"logFilesFound"`
+	UpgradesTotal         int `json:"upgradesTotal"`
+	UpgradesFailed        int `json:"upgradesFailed"`
+	UpgradesActive        int `json:"upgradesActive"`
+	UpgradeV2PlansTotal   int `json:"upgradeV2PlansTotal"`
+	ManagedChartsTotal    int `json:"managedChartsTotal"`
+	ManagedChartsNotReady int `json:"managedChartsNotReady"`
+	PlansTotal            int `json:"plansTotal"`
+	JobsTotal             int `json:"jobsTotal"`
+	JobsFailed            int `json:"jobsFailed"`
+	LogFilesFound         int `json:"logFilesFound"`
 }
 
 type UpgradeDiagnosticsData struct {
@@ -99,8 +100,8 @@ type UpgradeDiagnosticsData struct {
 
 // RunUpgradeDiagnostics inspects Harvester Upgrade CRs, per-node upgrade/draining states,
 // system-upgrade-controller Plans, upgrade Jobs, and local bundle upgrade log files.
-func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := newReport("upgrade", workspaceName, version)
+func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*common.DiagnosticReport, error) {
+	report := common.NewReport("upgrade", workspaceName, version)
 
 	data := &UpgradeDiagnosticsData{
 		Upgrades:        []UpgradeDetail{},
@@ -112,15 +113,15 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	var (
-		upgradesRes   kubectlResult
-		upgradeV2Res  kubectlResult
-		chartsRes     kubectlResult
-		plansRes      kubectlResult
-		cattleJobsRes kubectlResult
-		harvJobsRes   kubectlResult
+		upgradesRes   common.KubectlResult
+		upgradeV2Res  common.KubectlResult
+		chartsRes     common.KubectlResult
+		plansRes      common.KubectlResult
+		cattleJobsRes common.KubectlResult
+		harvJobsRes   common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
 	batch.Run(&upgradeV2Res, "get", "upgradeplans.management.harvesterhci.io", "-A", "-o", "json")
 	batch.Run(&chartsRes, "get", "managedcharts.management.cattle.io", "-n", "fleet-local", "-o", "json")
@@ -129,47 +130,47 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	batch.Run(&harvJobsRes, "get", "jobs", "-n", "harvester-system", "-o", "json")
 	batch.Wait()
 
-	if upgradesRes.err != nil && strings.TrimSpace(upgradesRes.stdout) == "" &&
-		cattleJobsRes.err != nil && strings.TrimSpace(cattleJobsRes.stdout) == "" &&
-		harvJobsRes.err != nil && strings.TrimSpace(harvJobsRes.stdout) == "" {
-		return nil, fmt.Errorf("failed to query upgrade resources (is the simulator running?): %s", formatKubectlErr(upgradesRes.err, upgradesRes.stderr))
+	if upgradesRes.Err != nil && strings.TrimSpace(upgradesRes.Stdout) == "" &&
+		cattleJobsRes.Err != nil && strings.TrimSpace(cattleJobsRes.Stdout) == "" &&
+		harvJobsRes.Err != nil && strings.TrimSpace(harvJobsRes.Stdout) == "" {
+		return nil, fmt.Errorf("failed to query upgrade resources (is the simulator running?): %s", common.FormatKubectlErr(upgradesRes.Err, upgradesRes.Stderr))
 	}
 
 	// 1. Harvester Upgrades
-	if upgradesRes.err != nil && strings.TrimSpace(upgradesRes.stdout) == "" {
-		if !isMissingResourceErr(upgradesRes.stderr, upgradesRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %s", formatKubectlErr(upgradesRes.err, upgradesRes.stderr)))
+	if upgradesRes.Err != nil && strings.TrimSpace(upgradesRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(upgradesRes.Stderr, upgradesRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %s", common.FormatKubectlErr(upgradesRes.Err, upgradesRes.Stderr)))
 		}
-	} else if err := analyzeUpgradeCRs(upgradesRes.stdout, data, report); err != nil {
+	} else if err := analyzeUpgradeCRs(upgradesRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("upgrades: %v", err))
 	}
 
 	// 1b. Upgrade V2 (UpgradePlan, optional CRD)
-	if upgradeV2Res.err == nil && strings.TrimSpace(upgradeV2Res.stdout) != "" {
-		if err := analyzeUpgradeV2Plans(upgradeV2Res.stdout, data, report); err != nil {
+	if upgradeV2Res.Err == nil && strings.TrimSpace(upgradeV2Res.Stdout) != "" {
+		if err := analyzeUpgradeV2Plans(upgradeV2Res.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("upgradeplans: %v", err))
 		}
 	}
 
 	// 1c. ManagedCharts in fleet-local (optional CRD)
-	if chartsRes.err == nil && strings.TrimSpace(chartsRes.stdout) != "" {
-		if err := analyzeManagedCharts(chartsRes.stdout, data, report); err != nil {
+	if chartsRes.Err == nil && strings.TrimSpace(chartsRes.Stdout) != "" {
+		if err := analyzeManagedCharts(chartsRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("managedcharts: %v", err))
 		}
 	}
 
 	// 2. System Upgrade Controller Plans
-	if plansRes.err != nil && strings.TrimSpace(plansRes.stdout) == "" {
-		if !isMissingResourceErr(plansRes.stderr, plansRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("plans: %s", formatKubectlErr(plansRes.err, plansRes.stderr)))
+	if plansRes.Err != nil && strings.TrimSpace(plansRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(plansRes.Stderr, plansRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("plans: %s", common.FormatKubectlErr(plansRes.Err, plansRes.Stderr)))
 		}
-	} else if err := analyzeUpgradePlans(plansRes.stdout, data); err != nil {
+	} else if err := analyzeUpgradePlans(plansRes.Stdout, data); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("plans: %v", err))
 	}
 
 	// 3. Upgrade Jobs (cattle-system & harvester-system)
-	analyzeUpgradeJobs(cattleJobsRes.stdout, "cattle-system", data, report)
-	analyzeUpgradeJobs(harvJobsRes.stdout, "harvester-system", data, report)
+	analyzeUpgradeJobs(cattleJobsRes.Stdout, "cattle-system", data, report)
+	analyzeUpgradeJobs(harvJobsRes.Stdout, "harvester-system", data, report)
 
 	// 4. Local bundle upgrade log files (if extracted)
 	if report.BundleContext != nil && report.BundleContext.HasExtractedFiles {
@@ -177,7 +178,7 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 		data.Summary.LogFilesFound = len(data.UpgradeLogFiles)
 	}
 
-	finalizeReport(report, data, fmt.Sprintf(
+	common.FinalizeReport(report, data, fmt.Sprintf(
 		"%d Harvester upgrades (%d failed, %d active), %d V2 plans, %d/%d ManagedCharts not ready, %d upgrade jobs (%d failed).",
 		data.Summary.UpgradesTotal, data.Summary.UpgradesFailed, data.Summary.UpgradesActive,
 		data.Summary.UpgradeV2PlansTotal, data.Summary.ManagedChartsNotReady, data.Summary.ManagedChartsTotal,
@@ -187,7 +188,7 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	return report, nil
 }
 
-func analyzeUpgradeV2Plans(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {
+func analyzeUpgradeV2Plans(raw string, data *UpgradeDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -223,12 +224,12 @@ func analyzeUpgradeV2Plans(raw string, data *UpgradeDiagnosticsData, report *Dia
 
 		for _, c := range p.Conditions {
 			if c.Status == "False" && (c.Type == "Available" || c.Type == "Progressing" || c.Type == "Completed") {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "upgrade-v2",
 					Resource:   fmt.Sprintf("upgradeplan/%s/%s", p.Namespace, p.Name),
-					Title:      fmt.Sprintf("UpgradePlan %s (%s) condition %s=False", p.Name, defaultString(p.CurrentPhase, "Unknown"), c.Type),
-					Message:    defaultString(c.Message, defaultString(c.Reason, "Condition is False")),
+					Title:      fmt.Sprintf("UpgradePlan %s (%s) condition %s=False", p.Name, common.DefaultString(p.CurrentPhase, "Unknown"), c.Type),
+					Message:    common.DefaultString(c.Message, common.DefaultString(c.Reason, "Condition is False")),
 					Suggestion: "Check harvester-upgrade-manager pod logs in harvester-system.",
 				})
 			}
@@ -237,7 +238,7 @@ func analyzeUpgradeV2Plans(raw string, data *UpgradeDiagnosticsData, report *Dia
 	return nil
 }
 
-func analyzeManagedCharts(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {
+func analyzeManagedCharts(raw string, data *UpgradeDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -323,12 +324,12 @@ func analyzeManagedCharts(raw string, data *UpgradeDiagnosticsData, report *Diag
 
 		if !ready {
 			data.Summary.ManagedChartsNotReady++
-			detail := defaultString(msg, fmt.Sprintf("%d/%d ready", mc.ReadyCount, mc.DesiredReady))
+			detail := common.DefaultString(msg, fmt.Sprintf("%d/%d ready", mc.ReadyCount, mc.DesiredReady))
 			if len(nonReady) > 0 {
-				detail = fmt.Sprintf("%s/%s (%s): %s", nonReady[0].Kind, nonReady[0].Name, nonReady[0].Namespace, defaultString(nonReady[0].Message, detail))
+				detail = fmt.Sprintf("%s/%s (%s): %s", nonReady[0].Kind, nonReady[0].Name, nonReady[0].Namespace, common.DefaultString(nonReady[0].Message, detail))
 			}
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "managedchart",
 				Resource:   "managedchart/fleet-local/" + mc.Name,
 				Title:      fmt.Sprintf("ManagedChart %s is NotReady", mc.Name),
@@ -347,7 +348,7 @@ func analyzeManagedCharts(raw string, data *UpgradeDiagnosticsData, report *Diag
 	return nil
 }
 
-func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *DiagnosticReport) error {
+func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -391,12 +392,12 @@ func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *Diagnos
 				}
 			}
 			if c.Status == "False" && c.Type != "Completed" {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "upgrade",
 					Resource:   fmt.Sprintf("upgrade/%s/%s", item.Metadata.Namespace, item.Metadata.Name),
 					Title:      fmt.Sprintf("Upgrade condition %s is False", c.Type),
-					Message:    defaultString(c.Message, defaultString(c.Reason, "Condition status is False")),
+					Message:    common.DefaultString(c.Message, common.DefaultString(c.Reason, "Condition status is False")),
 					Suggestion: "Check harvester-system upgrade controller logs and corresponding Jobs.",
 				})
 			}
@@ -425,21 +426,21 @@ func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *Diagnos
 			})
 			lowerState := strings.ToLower(ns.State)
 			if strings.Contains(lowerState, "fail") {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityCritical,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityCritical,
 					Category:   "upgrade",
 					Resource:   fmt.Sprintf("upgrade-node/%s", nodeName),
 					Title:      fmt.Sprintf("Node %s upgrade failed (%s)", nodeName, ns.State),
-					Message:    defaultString(ns.Message, defaultString(ns.Reason, "Node upgrade reported failure")),
+					Message:    common.DefaultString(ns.Message, common.DefaultString(ns.Reason, "Node upgrade reported failure")),
 					Suggestion: fmt.Sprintf("Check apply-* job logs in cattle-system and nodes/%s/logs/ for node %s.", nodeName, nodeName),
 				})
 			} else if !completed && ns.State != "" && !strings.EqualFold(ns.State, "Succeeded") && !strings.EqualFold(ns.State, "Images preloaded") {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityInfo,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityInfo,
 					Category:   "upgrade",
 					Resource:   fmt.Sprintf("upgrade-node/%s", nodeName),
 					Title:      fmt.Sprintf("Node %s currently in %s stage", nodeName, ns.State),
-					Message:    defaultString(ns.Message, fmt.Sprintf("Upgrade %s node stage is %s", item.Metadata.Name, ns.State)),
+					Message:    common.DefaultString(ns.Message, fmt.Sprintf("Upgrade %s node stage is %s", item.Metadata.Name, ns.State)),
 					Suggestion: "If stuck in Pre-draining, check non-migratable VMs, PDBs, or degraded Longhorn volumes.",
 				})
 			}
@@ -465,11 +466,11 @@ func analyzeUpgradeCRs(raw string, data *UpgradeDiagnosticsData, report *Diagnos
 
 		if failed {
 			data.Summary.UpgradesFailed++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "upgrade",
 				Resource:   fmt.Sprintf("upgrade/%s/%s", u.Namespace, u.Name),
-				Title:      fmt.Sprintf("Harvester upgrade %s (%s → %s) failed", u.Name, defaultString(u.PreviousVersion, "?"), u.TargetVersion),
+				Title:      fmt.Sprintf("Harvester upgrade %s (%s → %s) failed", u.Name, common.DefaultString(u.PreviousVersion, "?"), u.TargetVersion),
 				Message:    fmt.Sprintf("Upgrade state is %s.", u.State),
 				Suggestion: "Inspect failed conditions, nodeStatuses, and failed Jobs below.",
 			})
@@ -518,7 +519,7 @@ func analyzeUpgradePlans(raw string, data *UpgradeDiagnosticsData) error {
 	return nil
 }
 
-func analyzeUpgradeJobs(raw, namespace string, data *UpgradeDiagnosticsData, report *DiagnosticReport) {
+func analyzeUpgradeJobs(raw, namespace string, data *UpgradeDiagnosticsData, report *common.DiagnosticReport) {
 	if strings.TrimSpace(raw) == "" {
 		return
 	}
@@ -570,8 +571,8 @@ func analyzeUpgradeJobs(raw, namespace string, data *UpgradeDiagnosticsData, rep
 
 		if job.Failed > 0 {
 			data.Summary.JobsFailed++
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "upgrade",
 				Resource:   fmt.Sprintf("job/%s/%s", namespace, job.Name),
 				Title:      fmt.Sprintf("Upgrade job %s failed (%d failed attempts)", job.Name, job.Failed),

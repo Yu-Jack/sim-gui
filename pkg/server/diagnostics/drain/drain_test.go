@@ -1,7 +1,8 @@
-package diagnostics
+package drain
 
 import (
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"strings"
 	"testing"
 
@@ -9,14 +10,10 @@ import (
 )
 
 func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get nodes -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {
 							"name": "node-1",
@@ -32,7 +29,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get pods -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{
 							"metadata": {"name": "virt-launcher-db-1", "namespace": "default", "ownerReferences": [{"kind": "VirtualMachineInstance"}]},
@@ -48,7 +45,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachineinstances.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"namespace": "default", "name": "db-1"},
 						"spec": {"volumes": [{"name": "disk-0", "persistentVolumeClaim": {"claimName": "db-1-disk-0"}}]},
@@ -57,7 +54,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get pvc -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"namespace": "default", "name": "db-1-disk-0"},
 						"spec": {"volumeName": "pvc-sole-replica"}
@@ -65,10 +62,10 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get pv -o json": {
-				stdout: `{"items":[{"metadata":{"name":"pvc-sole-replica"},"spec":{"csi":{"driver":"driver.longhorn.io","volumeHandle":"pvc-sole-replica"}}}]}`,
+				Stdout: `{"items":[{"metadata":{"name":"pvc-sole-replica"},"spec":{"csi":{"driver":"driver.longhorn.io","volumeHandle":"pvc-sole-replica"}}}]}`,
 			},
 			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"spec": {"volumeName": "pvc-sole-replica", "nodeID": "node-1"},
 						"status": {"currentState": "running"}
@@ -76,7 +73,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get pdb -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"namespace": "longhorn-system", "name": "instance-manager-pdb"},
 						"status": {"currentHealthy": 1, "desiredHealthy": 1, "expectedPods": 1, "disruptionsAllowed": 0}
@@ -84,7 +81,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get virtualmachineinstancemigrations.kubevirt.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"namespace": "default", "name": "db-1-mig"},
 						"spec": {"vmiName": "db-1"},
@@ -93,7 +90,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 				}`,
 			},
 			"kubectl get kubevirt.kubevirt.io kubevirt -n harvester-system -o json": {
-				stdout: `{"spec": {"configuration": {}}}`,
+				Stdout: `{"spec": {"configuration": {}}}`,
 			},
 		},
 	}
@@ -102,7 +99,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunDrainDiagnostics failed: %v", err)
 	}
-	if report.Status != HealthStatusDegraded {
+	if report.Status != common.HealthStatusDegraded {
 		t.Errorf("expected warning for potential last-replica risk on draining node, got %q", report.Status)
 	}
 	d := report.Data.(*DrainDiagnosticsData)
@@ -110,7 +107,7 @@ func TestRunDrainDiagnostics_LastReplicaPDBAndStuckMigration(t *testing.T) {
 		t.Errorf("unexpected drain summary: %+v", d.Summary)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: drain", "pvc-sole-replica", "instance-manager-pdb", "db-1-mig"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)
@@ -132,15 +129,15 @@ func TestDrainPDBMatchesOnlyTargetNodePods(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		draining    map[string]bool
-		severity    Severity
+		severity    common.Severity
 		wantTargets int
 	}{
-		{"no drain", map[string]bool{}, SeverityInfo, 0},
-		{"draining node", map[string]bool{"node-1": true}, SeverityWarning, 1},
+		{"no drain", map[string]bool{}, common.SeverityInfo, 0},
+		{"draining node", map[string]bool{"node-1": true}, common.SeverityWarning, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &DrainDiagnosticsData{PDBCheck: DrainCheckStatus{Complete: true}}
-			report := &DiagnosticReport{}
+			report := &common.DiagnosticReport{}
 			if err := analyzeBlockingPDBs(pdbs, pods, "", tc.draining, data, report); err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +155,7 @@ func TestDrainPDBMatchesOnlyTargetNodePods(t *testing.T) {
 		})
 	}
 	data := &DrainDiagnosticsData{PDBCheck: DrainCheckStatus{Complete: true}}
-	if err := analyzeBlockingPDBs(pdbs, "", "node-1", nil, data, &DiagnosticReport{}); err != nil {
+	if err := analyzeBlockingPDBs(pdbs, "", "node-1", nil, data, &common.DiagnosticReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if data.PDBCheck.Complete {
@@ -172,22 +169,22 @@ func TestDrainLastReplicaResolvesCSIVolumeAndMissingData(t *testing.T) {
 	pvs := `{"items":[{"metadata":{"name":"pv-name"},"spec":{"csi":{"driver":"driver.longhorn.io","volumeHandle":"volume-handle"}}}]}`
 	replicas := `{"items":[{"spec":{"volumeName":"volume-handle","nodeID":"node-1"},"status":{"currentState":"running"}}]}`
 	data := &DrainDiagnosticsData{LastReplicaCheck: DrainCheckStatus{Complete: true}}
-	report := &DiagnosticReport{}
+	report := &common.DiagnosticReport{}
 	if err := analyzeLastHealthyReplicas(vmis, pvcs, pvs, replicas, "", nil, data, report); err != nil {
 		t.Fatal(err)
 	}
-	if len(data.LastReplicaBlockers) != 1 || data.LastReplicaBlockers[0].LonghornVolume != "volume-handle" || report.Findings[0].Severity != SeverityWarning {
+	if len(data.LastReplicaBlockers) != 1 || data.LastReplicaBlockers[0].LonghornVolume != "volume-handle" || report.Findings[0].Severity != common.SeverityWarning {
 		t.Fatalf("expected potential risk using CSI volume handle: %+v, %+v", data, report.Findings)
 	}
 	data = &DrainDiagnosticsData{LastReplicaCheck: DrainCheckStatus{Complete: true}}
-	if err := analyzeLastHealthyReplicas(vmis, `{"items":[]}`, pvs, replicas, "", nil, data, &DiagnosticReport{}); err != nil {
+	if err := analyzeLastHealthyReplicas(vmis, `{"items":[]}`, pvs, replicas, "", nil, data, &common.DiagnosticReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if data.LastReplicaCheck.Complete || len(data.LastReplicaCheck.Reasons) == 0 || len(data.LastReplicaBlockers) != 0 {
 		t.Fatalf("missing PVC must be incomplete: %+v", data)
 	}
 	data = &DrainDiagnosticsData{LastReplicaCheck: DrainCheckStatus{Complete: true}}
-	if err := analyzeLastHealthyReplicas(vmis, pvcs, pvs, `{"items":[]}`, "", nil, data, &DiagnosticReport{}); err != nil {
+	if err := analyzeLastHealthyReplicas(vmis, pvcs, pvs, `{"items":[]}`, "", nil, data, &common.DiagnosticReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if data.LastReplicaCheck.Complete {
@@ -200,7 +197,7 @@ func TestDrainPendingEvacuationMatchesAnnotation(t *testing.T) {
 	for _, node := range []string{"node-1", "node-2"} {
 		t.Run(node, func(t *testing.T) {
 			data := &DrainDiagnosticsData{}
-			analyzeStuckMigrations(raw, node, data, &DiagnosticReport{})
+			analyzeStuckMigrations(raw, node, data, &common.DiagnosticReport{})
 			if node == "node-1" && (len(data.StuckMigrations) != 1 || data.StuckMigrations[0].SourceNode != node) {
 				t.Fatalf("missing evacuation migration: %+v", data.StuckMigrations)
 			}
@@ -212,29 +209,26 @@ func TestDrainPendingEvacuationMatchesAnnotation(t *testing.T) {
 }
 
 func TestDrainMissingPVCQueryIsIncomplete(t *testing.T) {
-	exec := &mockExecutor{responses: map[string]struct {
-		stdout string
-		stderr string
-		err    error
-	}{
-		"kubectl get nodes -o json":                                           {stdout: `{"items":[]}`},
-		"kubectl get pods -A -o json":                                         {stdout: `{"items":[]}`},
-		"kubectl get pdb -A -o json":                                          {stdout: `{"items":[]}`},
-		"kubectl get virtualmachineinstances.kubevirt.io -A -o json":          {stdout: `{"items":[]}`},
-		"kubectl get pvc -A -o json":                                          {stderr: "permission denied", err: fmt.Errorf("denied")},
-		"kubectl get pv -o json":                                              {stdout: `{"items":[]}`},
-		"kubectl get replicas.longhorn.io -n longhorn-system -o json":         {stdout: `{"items":[]}`},
-		"kubectl get virtualmachineinstancemigrations.kubevirt.io -A -o json": {stdout: `{"items":[]}`},
-	}}
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get nodes -o json":                                           {Stdout: `{"items":[]}`},
+			"kubectl get pods -A -o json":                                         {Stdout: `{"items":[]}`},
+			"kubectl get pdb -A -o json":                                          {Stdout: `{"items":[]}`},
+			"kubectl get virtualmachineinstances.kubevirt.io -A -o json":          {Stdout: `{"items":[]}`},
+			"kubectl get pvc -A -o json":                                          {Stderr: "permission denied", Err: fmt.Errorf("denied")},
+			"kubectl get pv -o json":                                              {Stdout: `{"items":[]}`},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json":         {Stdout: `{"items":[]}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -A -o json": {Stdout: `{"items":[]}`},
+		}}
 	report, err := RunDrainDiagnostics(exec, model.Version{Type: model.VersionTypeRuntime}, "ws", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := report.Data.(*DrainDiagnosticsData)
-	if report.Status != HealthStatusUnknown || data.LastReplicaCheck.Complete || !strings.Contains(strings.Join(data.LastReplicaCheck.Reasons, " "), "permission denied") {
+	if report.Status != common.HealthStatusUnknown || data.LastReplicaCheck.Complete || !strings.Contains(strings.Join(data.LastReplicaCheck.Reasons, " "), "permission denied") {
 		t.Fatalf("missing PVC error must be visible: status=%s check=%+v", report.Status, data.LastReplicaCheck)
 	}
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	if strings.Contains(md, "No issues detected.") {
 		t.Errorf("incomplete report markdown must not claim no issues detected:\n%s", md)
 	}
@@ -243,7 +237,7 @@ func TestDrainMissingPVCQueryIsIncomplete(t *testing.T) {
 func TestDrainCompletedMaintenanceNodeIsNotDraining(t *testing.T) {
 	raw := `{"items":[{"metadata":{"name":"node-1","annotations":{"harvesterhci.io/maintain-status":"completed"}},"spec":{"unschedulable":false},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
 	data := &DrainDiagnosticsData{}
-	report := &DiagnosticReport{}
+	report := &common.DiagnosticReport{}
 	draining := map[string]bool{}
 	if err := analyzeDrainNodes(raw, "", data, report, draining); err != nil {
 		t.Fatal(err)

@@ -1,8 +1,9 @@
-package diagnostics
+package drain
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"sort"
 	"strings"
 
@@ -101,8 +102,8 @@ func incompleteDrainCheck(check *DrainCheckStatus, reason string) {
 // RunDrainDiagnostics identifies Maintenance Mode and Node Drain blockers:
 // cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs,
 // stuck VMIMs, and un-evicted non-DaemonSet pods.
-func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspaceName, targetNode string) (*DiagnosticReport, error) {
-	report := newReport("drain", workspaceName, version)
+func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspaceName, targetNode string) (*common.DiagnosticReport, error) {
+	report := common.NewReport("drain", workspaceName, version)
 
 	data := &DrainDiagnosticsData{
 		TargetNode:          targetNode,
@@ -116,19 +117,19 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	}
 
 	var (
-		nodesRes      kubectlResult
-		podsRes       kubectlResult
-		vmisRes       kubectlResult
-		vmimsRes      kubectlResult
-		pvcsRes       kubectlResult
-		replicasRes   kubectlResult
-		pdbsRes       kubectlResult
-		kvRes         kubectlResult
-		pvsRes        kubectlResult
-		namespacesRes kubectlResult
+		nodesRes      common.KubectlResult
+		podsRes       common.KubectlResult
+		vmisRes       common.KubectlResult
+		vmimsRes      common.KubectlResult
+		pvcsRes       common.KubectlResult
+		replicasRes   common.KubectlResult
+		pdbsRes       common.KubectlResult
+		kvRes         common.KubectlResult
+		pvsRes        common.KubectlResult
+		namespacesRes common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&nodesRes, "get", "nodes", "-o", "json")
 	batch.Run(&podsRes, "get", "pods", "-A", "-o", "json")
 	batch.Run(&vmisRes, "get", "virtualmachineinstances.kubevirt.io", "-A", "-o", "json")
@@ -143,25 +144,25 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	}
 	batch.Wait()
 
-	if nodesRes.err != nil {
-		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", formatKubectlErr(nodesRes.err, nodesRes.stderr))
+	if nodesRes.Err != nil {
+		return nil, fmt.Errorf("failed to query cluster nodes (is the simulator running?): %s", common.FormatKubectlErr(nodesRes.Err, nodesRes.Stderr))
 	}
 
-	if kvRes.err == nil && strings.TrimSpace(kvRes.stdout) != "" {
-		if kv := parseKubeVirtConfig(kvRes.stdout); kv != nil {
+	if kvRes.Err == nil && strings.TrimSpace(kvRes.Stdout) != "" {
+		if kv := common.ParseKubeVirtConfig(kvRes.Stdout); kv != nil {
 			data.KubeVirtCPUModel = kv.CPUModel
 		}
 	}
 
 	// 1. Parse Nodes & find target/draining nodes
 	drainingNodes := map[string]bool{}
-	if err := analyzeDrainNodes(nodesRes.stdout, targetNode, data, report, drainingNodes); err != nil {
+	if err := analyzeDrainNodes(nodesRes.Stdout, targetNode, data, report, drainingNodes); err != nil {
 		return nil, err
 	}
 
 	if version.Type != model.VersionTypeRuntime {
 		var namespaces corev1.NamespaceList
-		if namespacesRes.err != nil || json.Unmarshal([]byte(namespacesRes.stdout), &namespaces) != nil || namespaces.Items == nil || report.BundleContext == nil || len(report.BundleContext.CollectedNamespaces) == 0 {
+		if namespacesRes.Err != nil || json.Unmarshal([]byte(namespacesRes.Stdout), &namespaces) != nil || namespaces.Items == nil || report.BundleContext == nil || len(report.BundleContext.CollectedNamespaces) == 0 {
 			incompleteDrainCheck(&data.LastReplicaCheck, "Bundle namespace coverage could not be determined.")
 			incompleteDrainCheck(&data.PDBCheck, "Bundle namespace coverage could not be determined.")
 		} else {
@@ -179,64 +180,64 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 	}
 
 	// 2. Un-evicted non-DaemonSet pods on draining/target nodes
-	if podsRes.err != nil {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", formatKubectlErr(podsRes.err, podsRes.stderr)))
+	if podsRes.Err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", common.FormatKubectlErr(podsRes.Err, podsRes.Stderr)))
 		incompleteDrainCheck(&data.PDBCheck, "Pod data could not be retrieved.")
 	}
-	if strings.TrimSpace(podsRes.stdout) != "" {
-		analyzeDrainPods(podsRes.stdout, targetNode, drainingNodes, data)
+	if strings.TrimSpace(podsRes.Stdout) != "" {
+		analyzeDrainPods(podsRes.Stdout, targetNode, drainingNodes, data)
 	}
 
 	// 3. Last Healthy Replica check (VMI -> PVC -> PV -> Longhorn Replicas)
-	if vmisRes.err != nil && strings.TrimSpace(vmisRes.stdout) == "" && !isMissingResourceErr(vmisRes.stderr, vmisRes.err) {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("vmis: %s", formatKubectlErr(vmisRes.err, vmisRes.stderr)))
+	if vmisRes.Err != nil && strings.TrimSpace(vmisRes.Stdout) == "" && !common.IsMissingResourceErr(vmisRes.Stderr, vmisRes.Err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("vmis: %s", common.FormatKubectlErr(vmisRes.Err, vmisRes.Stderr)))
 	}
-	if replicasRes.err != nil && strings.TrimSpace(replicasRes.stdout) == "" && !isMissingResourceErr(replicasRes.stderr, replicasRes.err) {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("replicas: %s", formatKubectlErr(replicasRes.err, replicasRes.stderr)))
+	if replicasRes.Err != nil && strings.TrimSpace(replicasRes.Stdout) == "" && !common.IsMissingResourceErr(replicasRes.Stderr, replicasRes.Err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("replicas: %s", common.FormatKubectlErr(replicasRes.Err, replicasRes.Stderr)))
 	}
 	for _, input := range []struct {
 		name   string
-		result kubectlResult
+		result common.KubectlResult
 	}{{"VMIs", vmisRes}, {"PVCs", pvcsRes}, {"PVs", pvsRes}, {"Longhorn replicas", replicasRes}} {
-		if input.result.err != nil || strings.TrimSpace(input.result.stdout) == "" {
-			incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("%s could not be retrieved: %s", input.name, formatKubectlErr(input.result.err, input.result.stderr)))
+		if input.result.Err != nil || strings.TrimSpace(input.result.Stdout) == "" {
+			incompleteDrainCheck(&data.LastReplicaCheck, fmt.Sprintf("%s could not be retrieved: %s", input.name, common.FormatKubectlErr(input.result.Err, input.result.Stderr)))
 		}
 	}
-	if vmisRes.err == nil && pvcsRes.err == nil && pvsRes.err == nil && replicasRes.err == nil {
-		if err := analyzeLastHealthyReplicas(vmisRes.stdout, pvcsRes.stdout, pvsRes.stdout, replicasRes.stdout, targetNode, drainingNodes, data, report); err != nil {
+	if vmisRes.Err == nil && pvcsRes.Err == nil && pvsRes.Err == nil && replicasRes.Err == nil {
+		if err := analyzeLastHealthyReplicas(vmisRes.Stdout, pvcsRes.Stdout, pvsRes.Stdout, replicasRes.Stdout, targetNode, drainingNodes, data, report); err != nil {
 			incompleteDrainCheck(&data.LastReplicaCheck, err.Error())
 		}
 	}
 
 	// 4. Blocking PDBs (disruptionsAllowed == 0)
-	if pdbsRes.err != nil {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("pdbs: %s", formatKubectlErr(pdbsRes.err, pdbsRes.stderr)))
+	if pdbsRes.Err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pdbs: %s", common.FormatKubectlErr(pdbsRes.Err, pdbsRes.Stderr)))
 		incompleteDrainCheck(&data.PDBCheck, "PDB data could not be retrieved.")
 	}
-	if err := analyzeBlockingPDBs(pdbsRes.stdout, podsRes.stdout, targetNode, drainingNodes, data, report); err != nil {
+	if err := analyzeBlockingPDBs(pdbsRes.Stdout, podsRes.Stdout, targetNode, drainingNodes, data, report); err != nil {
 		incompleteDrainCheck(&data.PDBCheck, err.Error())
 	}
 
 	// 5. Stuck VM Migrations
-	if vmimsRes.err != nil && strings.TrimSpace(vmimsRes.stdout) == "" && !isMissingResourceErr(vmimsRes.stderr, vmimsRes.err) {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("vmims: %s", formatKubectlErr(vmimsRes.err, vmimsRes.stderr)))
-	} else if vmimsRes.err == nil && strings.TrimSpace(vmimsRes.stdout) != "" {
-		analyzeStuckMigrations(vmimsRes.stdout, targetNode, data, report)
+	if vmimsRes.Err != nil && strings.TrimSpace(vmimsRes.Stdout) == "" && !common.IsMissingResourceErr(vmimsRes.Stderr, vmimsRes.Err) {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("vmims: %s", common.FormatKubectlErr(vmimsRes.Err, vmimsRes.Stderr)))
+	} else if vmimsRes.Err == nil && strings.TrimSpace(vmimsRes.Stdout) != "" {
+		analyzeStuckMigrations(vmimsRes.Stdout, targetNode, data, report)
 	}
 
-	finalizeReport(report, data, fmt.Sprintf(
+	common.FinalizeReport(report, data, fmt.Sprintf(
 		"%d cordoned/draining nodes, %d potential last-replica risks, %d zero-disruption PDBs, %d active migrations, %d non-DaemonSet pods on selected nodes.",
 		data.Summary.NodesDrainingOrCordoned, data.Summary.LastReplicaBlockers,
 		data.Summary.BlockingPDBs, data.Summary.StuckMigrations, data.Summary.UnevictedPods,
 	))
-	if report.Status == HealthStatusHealthy && (!data.LastReplicaCheck.Complete || !data.PDBCheck.Complete) {
-		report.Status = HealthStatusUnknown
+	if report.Status == common.HealthStatusHealthy && (!data.LastReplicaCheck.Complete || !data.PDBCheck.Complete) {
+		report.Status = common.HealthStatusUnknown
 	}
 
 	return report, nil
 }
 
-func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, report *DiagnosticReport, drainingNodes map[string]bool) error {
+func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, report *common.DiagnosticReport, drainingNodes map[string]bool) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -290,11 +291,11 @@ func analyzeDrainNodes(raw, targetNode string, data *DrainDiagnosticsData, repor
 			drainingNodes[ns.Name] = true
 			data.Summary.NodesDrainingOrCordoned++
 			if ns.DrainRequested || isActiveMaintenance {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "drain",
 					Resource:   "node/" + ns.Name,
-					Title:      fmt.Sprintf("Node %s is cordoned/draining (%s)", ns.Name, defaultString(ns.MaintainStatus, "unschedulable")),
+					Title:      fmt.Sprintf("Node %s is cordoned/draining (%s)", ns.Name, common.DefaultString(ns.MaintainStatus, "unschedulable")),
 					Message:    fmt.Sprintf("unschedulable=%v, drain-requested=%v, drain-forced=%v", ns.Unschedulable, ns.DrainRequested, ns.DrainForced),
 					Suggestion: "Check Last Healthy Replica blockers, zero-disruption PDBs, and stuck VM migrations below.",
 				})
@@ -377,7 +378,7 @@ func analyzeLastHealthyReplicas(
 	vmisRaw, pvcsRaw, pvsRaw, replicasRaw, targetNode string,
 	drainingNodes map[string]bool,
 	data *DrainDiagnosticsData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 ) error {
 	// Map ns/pvcName -> pvName
 	pvcToPV := map[string]string{}
@@ -467,7 +468,7 @@ func analyzeLastHealthyReplicas(
 				Name      string `json:"name"`
 			} `json:"metadata"`
 			Spec struct {
-				Volumes []rawVMVolumeSpec `json:"volumes"`
+				Volumes []common.RawVMVolumeSpec `json:"volumes"`
 			} `json:"spec"`
 			Status struct {
 				NodeName string `json:"nodeName"`
@@ -531,8 +532,8 @@ func analyzeLastHealthyReplicas(
 					OnTargetNode:   drainingNodes[node] || targetNode == node,
 				}
 				data.LastReplicaBlockers = append(data.LastReplicaBlockers, blocker)
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "drain",
 					Resource:   fmt.Sprintf("vm/%s/%s", blocker.VMNamespace, blocker.VMName),
 					Title:      fmt.Sprintf("Potential last-replica risk on node %s", node),
@@ -547,7 +548,7 @@ func analyzeLastHealthyReplicas(
 	return nil
 }
 
-func analyzeBlockingPDBs(raw, podsRaw, targetNode string, drainingNodes map[string]bool, data *DrainDiagnosticsData, report *DiagnosticReport) error {
+func analyzeBlockingPDBs(raw, podsRaw, targetNode string, drainingNodes map[string]bool, data *DrainDiagnosticsData, report *common.DiagnosticReport) error {
 	var list policyv1.PodDisruptionBudgetList
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
 		return fmt.Errorf("cannot parse PDB data: %w", err)
@@ -612,11 +613,11 @@ func analyzeBlockingPDBs(raw, podsRaw, targetNode string, drainingNodes map[stri
 
 	data.Summary.BlockingPDBs = len(data.BlockingPDBs)
 	if len(data.BlockingPDBs) > 0 {
-		severity := SeverityInfo
+		severity := common.SeverityInfo
 		if relatedCount > 0 {
-			severity = SeverityWarning
+			severity = common.SeverityWarning
 		}
-		report.Findings = append(report.Findings, Finding{
+		report.Findings = append(report.Findings, common.Finding{
 			Severity:   severity,
 			Category:   "drain",
 			Resource:   fmt.Sprintf("pdb (%d with 0 disruptions allowed)", len(data.BlockingPDBs)),
@@ -637,7 +638,7 @@ func isDaemonSetPod(refs []metav1.OwnerReference) bool {
 	return false
 }
 
-func analyzeStuckMigrations(raw, targetNode string, data *DrainDiagnosticsData, report *DiagnosticReport) {
+func analyzeStuckMigrations(raw, targetNode string, data *DrainDiagnosticsData, report *common.DiagnosticReport) {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -691,8 +692,8 @@ func analyzeStuckMigrations(raw, targetNode string, data *DrainDiagnosticsData, 
 		if data.KubeVirtCPUModel == "" {
 			hint += " Note: KubeVirt spec.configuration.cpuModel is not set (heterogeneous CPU clusters should set a common cpuModel)."
 		}
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "drain",
 			Resource:   fmt.Sprintf("vmim/%s/%s", ex.Namespace, ex.Name),
 			Title:      fmt.Sprintf("%d active/in-progress VM migrations detected", len(data.StuckMigrations)),

@@ -1,8 +1,9 @@
-package diagnostics
+package storage
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"sort"
 	"strings"
 
@@ -95,8 +96,8 @@ type StorageDiagnosticsData struct {
 }
 
 // RunStorageDiagnostics inspects Longhorn nodes, disks, volumes, replicas, and K8s PVCs/PVs.
-func RunStorageDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
-	report := newReport("storage", workspaceName, version)
+func RunStorageDiagnostics(exec executor.Executor, version model.Version, workspaceName string) (*common.DiagnosticReport, error) {
+	report := common.NewReport("storage", workspaceName, version)
 
 	data := &StorageDiagnosticsData{
 		Nodes:          []LonghornNodeInfo{},
@@ -106,16 +107,16 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	var (
-		lhNodesRes    kubectlResult
-		lhVolumesRes  kubectlResult
-		lhReplicasRes kubectlResult
-		pvcsRes       kubectlResult
-		pvsRes        kubectlResult
-		scsRes        kubectlResult
-		vmsRes        kubectlResult
+		lhNodesRes    common.KubectlResult
+		lhVolumesRes  common.KubectlResult
+		lhReplicasRes common.KubectlResult
+		pvcsRes       common.KubectlResult
+		pvsRes        common.KubectlResult
+		scsRes        common.KubectlResult
+		vmsRes        common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&lhNodesRes, "get", "nodes.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	batch.Run(&lhVolumesRes, "get", "volumes.longhorn.io", "-n", "longhorn-system", "-o", "json")
 	batch.Run(&lhReplicasRes, "get", "replicas.longhorn.io", "-n", "longhorn-system", "-o", "json")
@@ -126,57 +127,57 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	batch.Wait()
 
 	// If even PVCs fail and Longhorn fails, cluster is likely unreachable.
-	if pvcsRes.err != nil && strings.TrimSpace(pvcsRes.stdout) == "" && lhVolumesRes.err != nil && strings.TrimSpace(lhVolumesRes.stdout) == "" {
-		return nil, fmt.Errorf("failed to query storage resources (is the simulator running?): %s", formatKubectlErr(pvcsRes.err, pvcsRes.stderr))
+	if pvcsRes.Err != nil && strings.TrimSpace(pvcsRes.Stdout) == "" && lhVolumesRes.Err != nil && strings.TrimSpace(lhVolumesRes.Stdout) == "" {
+		return nil, fmt.Errorf("failed to query storage resources (is the simulator running?): %s", common.FormatKubectlErr(pvcsRes.Err, pvcsRes.Stderr))
 	}
 
 	// 1. Longhorn Nodes & Disks
-	if lhNodesRes.err != nil && strings.TrimSpace(lhNodesRes.stdout) == "" {
-		if !isMissingResourceErr(lhNodesRes.stderr, lhNodesRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn nodes: %s", formatKubectlErr(lhNodesRes.err, lhNodesRes.stderr)))
+	if lhNodesRes.Err != nil && strings.TrimSpace(lhNodesRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(lhNodesRes.Stderr, lhNodesRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn nodes: %s", common.FormatKubectlErr(lhNodesRes.Err, lhNodesRes.Stderr)))
 		}
-	} else if err := analyzeLonghornNodes(lhNodesRes.stdout, data, report); err != nil {
+	} else if err := analyzeLonghornNodes(lhNodesRes.Stdout, data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn nodes: %v", err))
 	}
 
 	// 2. Longhorn Replicas (compute per-volume counts first)
 	volRunningReps := map[string]int{}
 	volFailedReps := map[string]int{}
-	if lhReplicasRes.err != nil && strings.TrimSpace(lhReplicasRes.stdout) == "" {
-		if !isMissingResourceErr(lhReplicasRes.stderr, lhReplicasRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %s", formatKubectlErr(lhReplicasRes.err, lhReplicasRes.stderr)))
+	if lhReplicasRes.Err != nil && strings.TrimSpace(lhReplicasRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(lhReplicasRes.Stderr, lhReplicasRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %s", common.FormatKubectlErr(lhReplicasRes.Err, lhReplicasRes.Stderr)))
 		}
-	} else if err := analyzeLonghornReplicas(lhReplicasRes.stdout, data, report, volRunningReps, volFailedReps); err != nil {
+	} else if err := analyzeLonghornReplicas(lhReplicasRes.Stdout, data, report, volRunningReps, volFailedReps); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %v", err))
 	}
 
 	// Build StorageClass -> expected numberOfReplicas and PVC -> StorageClass maps
-	scReplicas := parseStorageClassReplicas(scsRes.stdout)
+	scReplicas := parseStorageClassReplicas(scsRes.Stdout)
 	pvcSCMap := map[string]string{}
-	if pvcsRes.err == nil && strings.TrimSpace(pvcsRes.stdout) != "" {
-		if err := analyzeStoragePVCs(pvcsRes.stdout, data, report, pvcSCMap); err != nil {
+	if pvcsRes.Err == nil && strings.TrimSpace(pvcsRes.Stdout) != "" {
+		if err := analyzeStoragePVCs(pvcsRes.Stdout, data, report, pvcSCMap); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %v", err))
 		}
 	}
 
 	// 3. Longhorn Volumes
-	pvcVMMap := parsePVCToVMMap(vmsRes.stdout)
-	if lhVolumesRes.err != nil && strings.TrimSpace(lhVolumesRes.stdout) == "" {
-		if !isMissingResourceErr(lhVolumesRes.stderr, lhVolumesRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", formatKubectlErr(lhVolumesRes.err, lhVolumesRes.stderr)))
+	pvcVMMap := parsePVCToVMMap(vmsRes.Stdout)
+	if lhVolumesRes.Err != nil && strings.TrimSpace(lhVolumesRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(lhVolumesRes.Stderr, lhVolumesRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", common.FormatKubectlErr(lhVolumesRes.Err, lhVolumesRes.Stderr)))
 		}
-	} else if err := analyzeStorageVolumes(lhVolumesRes.stdout, data, report, volRunningReps, volFailedReps, pvcSCMap, scReplicas, pvcVMMap); err != nil {
+	} else if err := analyzeStorageVolumes(lhVolumesRes.Stdout, data, report, volRunningReps, volFailedReps, pvcSCMap, scReplicas, pvcVMMap); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %v", err))
 	}
 
 	// 4. PVs
-	if pvsRes.err == nil && strings.TrimSpace(pvsRes.stdout) != "" {
-		if err := analyzeStoragePVs(pvsRes.stdout, data, report); err != nil {
+	if pvsRes.Err == nil && strings.TrimSpace(pvsRes.Stdout) != "" {
+		if err := analyzeStoragePVs(pvsRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("pvs: %v", err))
 		}
 	}
 
-	finalizeReport(report, data, fmt.Sprintf(
+	common.FinalizeReport(report, data, fmt.Sprintf(
 		"Longhorn nodes %d/%d ready, %d/%d disks unhealthy, %d volumes (%d healthy, %d degraded, %d faulted), %d failed replicas, %d unbound PVCs.",
 		data.Summary.LonghornNodesReady, data.Summary.LonghornNodesTotal,
 		data.Summary.DisksUnhealthy, data.Summary.DisksTotal,
@@ -187,7 +188,7 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	return report, nil
 }
 
-func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *DiagnosticReport) error {
+func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *common.DiagnosticReport) error {
 	type lhCond struct {
 		Status  string `json:"status"`
 		Reason  string `json:"reason"`
@@ -232,7 +233,7 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *Diag
 			AllowScheduling: item.Spec.AllowScheduling,
 			Ready:           nodeReady,
 			Schedulable:     nodeSched,
-			ReadyMessage:    defaultString(readyCond.Message, readyCond.Reason),
+			ReadyMessage:    common.DefaultString(readyCond.Message, readyCond.Reason),
 			Disks:           []LonghornDiskInfo{},
 		}
 
@@ -240,23 +241,23 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *Diag
 		if nodeReady {
 			data.Summary.LonghornNodesReady++
 		} else {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "storage",
 				Resource:   "longhorn-node/" + item.Metadata.Name,
 				Title:      "Longhorn node is NotReady",
-				Message:    defaultString(nodeInfo.ReadyMessage, "Longhorn node Ready condition is False"),
+				Message:    common.DefaultString(nodeInfo.ReadyMessage, "Longhorn node Ready condition is False"),
 				Suggestion: "Check longhorn-manager and instance-manager pods on this node.",
 			})
 		}
 
 		if !nodeSched || !item.Spec.AllowScheduling {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityWarning,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityWarning,
 				Category:   "storage",
 				Resource:   "longhorn-node/" + item.Metadata.Name,
 				Title:      "Longhorn node scheduling is disabled or unschedulable",
-				Message:    defaultString(schedCond.Message, fmt.Sprintf("allowScheduling=%v, schedulable=%v", item.Spec.AllowScheduling, nodeSched)),
+				Message:    common.DefaultString(schedCond.Message, fmt.Sprintf("allowScheduling=%v, schedulable=%v", item.Spec.AllowScheduling, nodeSched)),
 				Suggestion: "Verify whether the node is in maintenance/draining or out of disk space.",
 			})
 		}
@@ -294,17 +295,17 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *Diag
 				data.Summary.DisksUnhealthy++
 			}
 			if !dReady {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityCritical,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityCritical,
 					Category:   "storage",
 					Resource:   fmt.Sprintf("longhorn-disk/%s/%s", item.Metadata.Name, diskName),
 					Title:      "Longhorn disk is NotReady",
-					Message:    defaultString(msg, fmt.Sprintf("Disk %s (%s) on node %s is not ready.", diskName, diskSpec.Path, item.Metadata.Name)),
+					Message:    common.DefaultString(msg, fmt.Sprintf("Disk %s (%s) on node %s is not ready.", diskName, diskSpec.Path, item.Metadata.Name)),
 					Suggestion: fmt.Sprintf("Check mount status and kernel/dmesg errors for %s on node %s.", diskSpec.Path, item.Metadata.Name),
 				})
 			} else if usedPct >= 95 {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityCritical,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityCritical,
 					Category:   "storage",
 					Resource:   fmt.Sprintf("longhorn-disk/%s/%s", item.Metadata.Name, diskName),
 					Title:      fmt.Sprintf("Longhorn disk almost full (%.1f%% used)", usedPct),
@@ -312,12 +313,12 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *Diag
 					Suggestion: "Free up space, clean unused snapshots/backups, or add storage capacity.",
 				})
 			} else if usedPct >= 85 || !dSched {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityWarning,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityWarning,
 					Category:   "storage",
 					Resource:   fmt.Sprintf("longhorn-disk/%s/%s", item.Metadata.Name, diskName),
 					Title:      fmt.Sprintf("Longhorn disk warning (schedulable=%v, %.1f%% used)", dSched, usedPct),
-					Message:    defaultString(msg, fmt.Sprintf("Disk %s (%s) on node %s may block replica scheduling.", diskName, diskSpec.Path, item.Metadata.Name)),
+					Message:    common.DefaultString(msg, fmt.Sprintf("Disk %s (%s) on node %s may block replica scheduling.", diskName, diskSpec.Path, item.Metadata.Name)),
 					Suggestion: "Check Longhorn minimal available percentage and disk scheduling settings.",
 				})
 			}
@@ -334,7 +335,7 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *Diag
 func analyzeLonghornReplicas(
 	raw string,
 	data *StorageDiagnosticsData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 	volRunningReps map[string]int,
 	volFailedReps map[string]int,
 ) error {
@@ -394,12 +395,12 @@ func analyzeLonghornReplicas(
 		if ex.InstanceManagerName != "" {
 			imHint = fmt.Sprintf("Check logs/longhorn-system/%s.log and grep for %s.", ex.InstanceManagerName, ex.Name)
 		}
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("longhorn-replicas (%d unhealthy)", data.Summary.ReplicasFailed),
 			Title:      fmt.Sprintf("%d Longhorn replicas failed or mismatched desireState", data.Summary.ReplicasFailed),
-			Message:    fmt.Sprintf("Example: %s (volume=%s, node=%s, desire=%s, current=%s, instanceManager=%s)", ex.Name, ex.VolumeName, ex.NodeID, defaultString(ex.DesireState, "-"), ex.CurrentState, defaultString(ex.InstanceManagerName, "-")),
+			Message:    fmt.Sprintf("Example: %s (volume=%s, node=%s, desire=%s, current=%s, instanceManager=%s)", ex.Name, ex.VolumeName, ex.NodeID, common.DefaultString(ex.DesireState, "-"), ex.CurrentState, common.DefaultString(ex.InstanceManagerName, "-")),
 			Suggestion: imHint,
 		})
 	}
@@ -453,7 +454,7 @@ func parsePVCToVMMap(raw string) map[string]vmOwnerRef {
 			Spec struct {
 				Template struct {
 					Spec struct {
-						Volumes []rawVMVolumeSpec `json:"volumes"`
+						Volumes []common.RawVMVolumeSpec `json:"volumes"`
 					} `json:"spec"`
 				} `json:"template"`
 			} `json:"spec"`
@@ -484,7 +485,7 @@ func parsePVCToVMMap(raw string) map[string]vmOwnerRef {
 func analyzeStorageVolumes(
 	raw string,
 	data *StorageDiagnosticsData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 	volRunningReps map[string]int,
 	volFailedReps map[string]int,
 	pvcSCMap map[string]string,
@@ -587,8 +588,8 @@ func analyzeStorageVolumes(
 	})
 
 	if data.Summary.VolumesFaulted > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityCritical,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityCritical,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("longhorn-volumes (%d faulted)", data.Summary.VolumesFaulted),
 			Title:      fmt.Sprintf("%d Longhorn volumes are faulted", data.Summary.VolumesFaulted),
@@ -597,8 +598,8 @@ func analyzeStorageVolumes(
 		})
 	}
 	if data.Summary.VolumesDegraded > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("longhorn-volumes (%d degraded)", data.Summary.VolumesDegraded),
 			Title:      fmt.Sprintf("%d Longhorn volumes are degraded", data.Summary.VolumesDegraded),
@@ -610,7 +611,7 @@ func analyzeStorageVolumes(
 	return nil
 }
 
-func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *DiagnosticReport, pvcSCMap map[string]string) error {
+func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *common.DiagnosticReport, pvcSCMap map[string]string) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -656,8 +657,8 @@ func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *Diagno
 	})
 
 	if data.Summary.PVCsUnbound > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("pvcs (%d unbound)", data.Summary.PVCsUnbound),
 			Title:      fmt.Sprintf("%d PVCs are not Bound", data.Summary.PVCsUnbound),
@@ -669,7 +670,7 @@ func analyzeStoragePVCs(raw string, data *StorageDiagnosticsData, report *Diagno
 	return nil
 }
 
-func analyzeStoragePVs(raw string, data *StorageDiagnosticsData, report *DiagnosticReport) error {
+func analyzeStoragePVs(raw string, data *StorageDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -694,8 +695,8 @@ func analyzeStoragePVs(raw string, data *StorageDiagnosticsData, report *Diagnos
 	}
 
 	if len(failedPVs) > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "storage",
 			Resource:   fmt.Sprintf("pvs (%d failed)", len(failedPVs)),
 			Title:      fmt.Sprintf("%d PersistentVolumes are in Failed phase", len(failedPVs)),

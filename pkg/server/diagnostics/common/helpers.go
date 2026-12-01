@@ -1,4 +1,4 @@
-package diagnostics
+package common
 
 import (
 	"encoding/json"
@@ -12,35 +12,35 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
-type kubectlResult struct {
-	stdout string
-	stderr string
-	err    error
+type KubectlResult struct {
+	Stdout string
+	Stderr string
+	Err    error
 }
 
-// kubectlBatch executes independent kubectl commands concurrently and waits for completion.
-type kubectlBatch struct {
+// KubectlBatch executes independent kubectl commands concurrently and waits for completion.
+type KubectlBatch struct {
 	exec executor.Executor
 	wg   sync.WaitGroup
 }
 
-func newKubectlBatch(exec executor.Executor) *kubectlBatch {
-	return &kubectlBatch{exec: exec}
+func NewKubectlBatch(exec executor.Executor) *KubectlBatch {
+	return &KubectlBatch{exec: exec}
 }
 
-func (b *kubectlBatch) Run(dst *kubectlResult, args ...string) {
+func (b *KubectlBatch) Run(dst *KubectlResult, args ...string) {
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
-		dst.stdout, dst.stderr, dst.err = utils.ExecKubectl(b.exec, args...)
+		dst.Stdout, dst.Stderr, dst.Err = utils.ExecKubectl(b.exec, args...)
 	}()
 }
 
-func (b *kubectlBatch) Wait() {
+func (b *KubectlBatch) Wait() {
 	b.wg.Wait()
 }
 
-func newReport(module, workspaceName string, version model.Version) *DiagnosticReport {
+func NewReport(module, workspaceName string, version model.Version) *DiagnosticReport {
 	return &DiagnosticReport{
 		Module:        module,
 		Workspace:     workspaceName,
@@ -51,10 +51,10 @@ func newReport(module, workspaceName string, version model.Version) *DiagnosticR
 	}
 }
 
-func finalizeReport(report *DiagnosticReport, data any, summary string) {
-	sortFindings(report.Findings)
-	report.Counts = countFindings(report.Findings)
-	report.Status = computeHealthStatus(report.Counts)
+func FinalizeReport(report *DiagnosticReport, data any, summary string) {
+	SortFindings(report.Findings)
+	report.Counts = CountFindings(report.Findings)
+	report.Status = ComputeHealthStatus(report.Counts)
 	if report.Status == HealthStatusHealthy && len(report.Warnings) > 0 {
 		report.Status = HealthStatusUnknown
 	}
@@ -62,7 +62,7 @@ func finalizeReport(report *DiagnosticReport, data any, summary string) {
 	report.Summary = summary
 }
 
-func sortFindings(findings []Finding) {
+func SortFindings(findings []Finding) {
 	rank := func(s Severity) int {
 		switch s {
 		case SeverityCritical:
@@ -85,7 +85,7 @@ func sortFindings(findings []Finding) {
 	})
 }
 
-func countFindings(findings []Finding) FindingCounts {
+func CountFindings(findings []Finding) FindingCounts {
 	var c FindingCounts
 	for _, f := range findings {
 		switch f.Severity {
@@ -100,7 +100,7 @@ func countFindings(findings []Finding) FindingCounts {
 	return c
 }
 
-func computeHealthStatus(counts FindingCounts) HealthStatus {
+func ComputeHealthStatus(counts FindingCounts) HealthStatus {
 	if counts.Critical > 0 {
 		return HealthStatusCritical
 	}
@@ -110,14 +110,14 @@ func computeHealthStatus(counts FindingCounts) HealthStatus {
 	return HealthStatusHealthy
 }
 
-func defaultString(val, fallback string) string {
+func DefaultString(val, fallback string) string {
 	if strings.TrimSpace(val) != "" {
 		return val
 	}
 	return fallback
 }
 
-func formatKubectlErr(err error, stderr string) string {
+func FormatKubectlErr(err error, stderr string) string {
 	s := strings.TrimSpace(stderr)
 	if s != "" {
 		return s
@@ -128,7 +128,7 @@ func formatKubectlErr(err error, stderr string) string {
 	return "unknown error"
 }
 
-func isMissingResourceErr(stderr string, err error) bool {
+func IsMissingResourceErr(stderr string, err error) bool {
 	combined := strings.ToLower(stderr)
 	if err != nil {
 		combined += " " + strings.ToLower(err.Error())
@@ -138,7 +138,7 @@ func isMissingResourceErr(stderr string, err error) bool {
 		strings.Contains(combined, "no matches for kind")
 }
 
-func isCriticalPodReason(reason string) bool {
+func IsCriticalPodReason(reason string) bool {
 	switch reason {
 	case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError", "OOMKilled", "RunContainerError":
 		return true
@@ -147,27 +147,7 @@ func isCriticalPodReason(reason string) bool {
 	}
 }
 
-// Shared Kubernetes JSON shapes reused across diagnostic modules.
-type KubeCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-}
-
-type KubeObjectMeta struct {
-	Name              string            `json:"name"`
-	Namespace         string            `json:"namespace,omitempty"`
-	CreationTimestamp string            `json:"creationTimestamp,omitempty"`
-	Labels            map[string]string `json:"labels,omitempty"`
-	Annotations       map[string]string `json:"annotations,omitempty"`
-}
-
-type KubeList[T any] struct {
-	Items []T `json:"items"`
-}
-
-func parseMetadataNames(raw string) []string {
+func ParseMetadataNames(raw string) []string {
 	var list KubeList[struct {
 		Metadata KubeObjectMeta `json:"metadata"`
 	}]

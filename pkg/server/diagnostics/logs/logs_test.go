@@ -1,6 +1,7 @@
-package diagnostics
+package logs
 
 import (
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,23 +59,23 @@ func TestRunLogScanner_NodeAndPodLogs(t *testing.T) {
 		t.Fatalf("expected pod match for pvc-bad-r-1, got %+v", qData)
 	}
 
-	md := FormatMarkdown(qReport)
+	md := common.FormatMarkdown(qReport)
 	if !strings.Contains(md, "instance-manager-abc.log") || !strings.Contains(md, "pvc-bad-r-1") {
 		t.Errorf("unexpected markdown: %s", md)
 	}
 }
 
 type staticExec struct {
-	stdout string
+	Stdout string
 }
 
 func (s *staticExec) Exec(_ []string, _ []string) (string, string, error) {
-	return s.stdout, "", nil
+	return s.Stdout, "", nil
 }
 
 func TestRunLogScanner_PrefersCodeServerContainer(t *testing.T) {
 	exec := &staticExec{
-		stdout: strings.Join([]string{
+		Stdout: strings.Join([]string{
 			"ROOT:/home/coder/project/sample-ws-v1/supportbundle_123",
 			"NODE:node-1",
 			"FILE:node|node-1|nodes/node-1/logs/kubelet.log|2",
@@ -135,7 +136,7 @@ func TestReadLogTail_LocalAndContainer(t *testing.T) {
 		t.Fatalf("unexpected local tail result: path=%q out=%q", pathLabel, out)
 	}
 
-	cExec := &staticExec{stdout: "PATH:logs/longhorn-system/im-1.log\nerrA\nerrB\n"}
+	cExec := &staticExec{Stdout: "PATH:logs/longhorn-system/im-1.log\nerrA\nerrB\n"}
 	cPath, cOut, err := ReadLogTail(model.Version{
 		ID:   "v1",
 		Type: model.VersionTypeSupportBundle,
@@ -264,7 +265,7 @@ func TestReadLogContent_PathAndLineRange(t *testing.T) {
 	}
 
 	// Container mode parsing with PATH + TOTAL
-	cExec := &staticExec{stdout: "PATH:logs/default/vm-pod/compute.log\nTOTAL:7\nL3\nL4\nL5\n"}
+	cExec := &staticExec{Stdout: "PATH:logs/default/vm-pod/compute.log\nTOTAL:7\nL3\nL4\nL5\n"}
 	cRes, err := ReadLogContent(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: "/nonexistent"}, LogReadOptions{
 		Path:             "logs/default/vm-pod/compute.log",
 		StartLine:        3,

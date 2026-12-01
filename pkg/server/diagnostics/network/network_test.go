@@ -1,6 +1,7 @@
-package diagnostics
+package network
 
 import (
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"strings"
 	"testing"
 
@@ -8,17 +9,13 @@ import (
 )
 
 func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T) {
-	exec := &mockExecutor{
-		responses: map[string]struct {
-			stdout string
-			stderr string
-			err    error
-		}{
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
 			"kubectl get nodes -o json": {
-				stdout: `{"items": [{"metadata": {"name": "node-1"}}, {"metadata": {"name": "node-2"}}]}`,
+				Stdout: `{"items": [{"metadata": {"name": "node-1"}}, {"metadata": {"name": "node-2"}}]}`,
 			},
 			"kubectl get clusternetworks.network.harvesterhci.io -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [
 						{"metadata": {"name": "mgmt"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
 						{"metadata": {"name": "vlan-net"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
@@ -26,7 +23,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 				}`,
 			},
 			"kubectl get vlanconfigs.network.harvesterhci.io -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "vc-vlan-net"},
 						"spec": {
@@ -38,7 +35,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 				}`,
 			},
 			"kubectl get vlanstatuses.network.harvesterhci.io -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {"name": "node-1-vlan-net"},
 						"status": {
@@ -51,7 +48,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 				}`,
 			},
 			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json": {
-				stdout: `{
+				Stdout: `{
 					"items": [{
 						"metadata": {
 							"name": "vlan100",
@@ -70,7 +67,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 		t.Fatalf("RunNetworkDiagnostics failed: %v", err)
 	}
 
-	if report.Status != HealthStatusCritical {
+	if report.Status != common.HealthStatusCritical {
 		t.Errorf("expected critical status due to NotReady VlanStatus, got %q", report.Status)
 	}
 
@@ -95,7 +92,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 		t.Errorf("expected finding about missing VlanStatus coverage on node-2, got %+v", report.Findings)
 	}
 
-	md := FormatMarkdown(report)
+	md := common.FormatMarkdown(report)
 	for _, needle := range []string{"# Harvester Diagnostics: network", "vlan-net", "vlan100", "link down on ens3", `"bridge":"vlan-net-br"`} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)

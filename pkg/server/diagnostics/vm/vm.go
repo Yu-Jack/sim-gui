@@ -1,8 +1,9 @@
-package diagnostics
+package vm
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"sort"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 
 const maxVMEvents = 30
 
-type VMCondition = KubeCondition
+type VMCondition = common.KubeCondition
 
 type VMSummaryInfo struct {
 	Name             string            `json:"name"`
@@ -27,12 +28,6 @@ type VMSummaryInfo struct {
 	Memory           string            `json:"memory,omitempty"`
 	NodeSelector     map[string]string `json:"nodeSelector,omitempty"`
 	Conditions       []VMCondition     `json:"conditions"`
-}
-
-type KubeVirtConfigInfo struct {
-	CPUModel          string `json:"cpuModel,omitempty"`
-	AllowAutoConverge *bool  `json:"allowAutoConverge,omitempty"`
-	AllowPostCopy     *bool  `json:"allowPostCopy,omitempty"`
 }
 
 type VMIInterfaceInfo struct {
@@ -158,14 +153,14 @@ type VMEventInfo struct {
 }
 
 type VMInspectorData struct {
-	VM             VMSummaryInfo       `json:"vm"`
-	VMI            VMISummaryInfo      `json:"vmi"`
-	KubeVirtConfig *KubeVirtConfigInfo `json:"kubeVirtConfig,omitempty"`
-	Pods           []VMPodInfo         `json:"pods"`
-	Migrations     []VMMigrationInfo   `json:"migrations"`
-	Volumes        []VMVolumeChain     `json:"volumes"`
-	Networks       []VMNetworkInfo     `json:"networks"`
-	Events         []VMEventInfo       `json:"events"`
+	VM             VMSummaryInfo              `json:"vm"`
+	VMI            VMISummaryInfo             `json:"vmi"`
+	KubeVirtConfig *common.KubeVirtConfigInfo `json:"kubeVirtConfig,omitempty"`
+	Pods           []VMPodInfo                `json:"pods"`
+	Migrations     []VMMigrationInfo          `json:"migrations"`
+	Volumes        []VMVolumeChain            `json:"volumes"`
+	Networks       []VMNetworkInfo            `json:"networks"`
+	Events         []VMEventInfo              `json:"events"`
 }
 
 type VMInventory struct {
@@ -179,13 +174,13 @@ type VMInventory struct {
 func ListVMInventory(exec executor.Executor) (*VMInventory, error) {
 	stdout, stderr, err := utils.ExecKubectl(exec, "get", "virtualmachines.kubevirt.io", "-A", "-o", "json")
 	if err != nil && strings.TrimSpace(stdout) == "" {
-		if isMissingResourceErr(stderr, err) {
+		if common.IsMissingResourceErr(stderr, err) {
 			return &VMInventory{
 				Namespaces:     []string{},
 				VMsByNamespace: map[string][]string{},
 			}, nil
 		}
-		return nil, fmt.Errorf("failed to list VirtualMachines: %s", formatKubectlErr(err, stderr))
+		return nil, fmt.Errorf("failed to list VirtualMachines: %s", common.FormatKubectlErr(err, stderr))
 	}
 
 	var list struct {
@@ -226,13 +221,13 @@ func ListVMInventory(exec executor.Executor) (*VMInventory, error) {
 func ListMigrationVMInventory(exec executor.Executor) (*VMInventory, error) {
 	stdout, stderr, err := utils.ExecKubectl(exec, "get", "virtualmachineinstancemigrations.kubevirt.io", "-A", "-o", "json")
 	if err != nil && strings.TrimSpace(stdout) == "" {
-		if isMissingResourceErr(stderr, err) {
+		if common.IsMissingResourceErr(stderr, err) {
 			return &VMInventory{
 				Namespaces:     []string{},
 				VMsByNamespace: map[string][]string{},
 			}, nil
 		}
-		return nil, fmt.Errorf("failed to list VirtualMachineInstanceMigrations: %s", formatKubectlErr(err, stderr))
+		return nil, fmt.Errorf("failed to list VirtualMachineInstanceMigrations: %s", common.FormatKubectlErr(err, stderr))
 	}
 
 	var list struct {
@@ -284,7 +279,7 @@ func ListMigrationVMInventory(exec executor.Executor) (*VMInventory, error) {
 
 // RunVMInspector inspects a single VirtualMachine end-to-end across VM, VMI,
 // virt-launcher pods, migrations, PVC -> PV -> Longhorn Volume chain, NAD networks, and events.
-func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*DiagnosticReport, error) {
+func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*common.DiagnosticReport, error) {
 	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
 		return nil, err
 	}
@@ -292,7 +287,7 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		return nil, err
 	}
 
-	report := newReport("vm", workspaceName, version)
+	report := common.NewReport("vm", workspaceName, version)
 
 	data := &VMInspectorData{
 		VM:         VMSummaryInfo{Name: vmName, Namespace: namespace, Conditions: []VMCondition{}},
@@ -305,22 +300,22 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	}
 
 	var (
-		vmRes         kubectlResult
-		vmiRes        kubectlResult
-		kvConfigRes   kubectlResult
-		podsHarvRes   kubectlResult
-		podsKVRes     kubectlResult
-		migrationsRes kubectlResult
-		pvcsRes       kubectlResult
-		scsRes        kubectlResult
-		vmImagesRes   kubectlResult
-		lhVolsRes     kubectlResult
-		lhReplicasRes kubectlResult
-		nadsRes       kubectlResult
-		eventsRes     kubectlResult
+		vmRes         common.KubectlResult
+		vmiRes        common.KubectlResult
+		kvConfigRes   common.KubectlResult
+		podsHarvRes   common.KubectlResult
+		podsKVRes     common.KubectlResult
+		migrationsRes common.KubectlResult
+		pvcsRes       common.KubectlResult
+		scsRes        common.KubectlResult
+		vmImagesRes   common.KubectlResult
+		lhVolsRes     common.KubectlResult
+		lhReplicasRes common.KubectlResult
+		nadsRes       common.KubectlResult
+		eventsRes     common.KubectlResult
 	)
 
-	batch := newKubectlBatch(exec)
+	batch := common.NewKubectlBatch(exec)
 	batch.Run(&vmRes, "get", "virtualmachine.kubevirt.io", vmName, "-n", namespace, "-o", "json")
 	batch.Run(&vmiRes, "get", "virtualmachineinstance.kubevirt.io", vmName, "-n", namespace, "-o", "json")
 	batch.Run(&kvConfigRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
@@ -336,32 +331,32 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	batch.Run(&eventsRes, "get", "events", "-n", namespace, "-o", "json")
 	batch.Wait()
 
-	if vmRes.err != nil || strings.TrimSpace(vmRes.stdout) == "" {
-		return nil, fmt.Errorf("VirtualMachine %s/%s not found: %s", namespace, vmName, formatKubectlErr(vmRes.err, vmRes.stderr))
+	if vmRes.Err != nil || strings.TrimSpace(vmRes.Stdout) == "" {
+		return nil, fmt.Errorf("VirtualMachine %s/%s not found: %s", namespace, vmName, common.FormatKubectlErr(vmRes.Err, vmRes.Stderr))
 	}
 
 	// 1. Parse VM spec & status (also extracts volume specs & network specs)
-	volSpecs, netSpecs, err := parseVMResource(vmRes.stdout, data, report)
+	volSpecs, netSpecs, err := parseVMResource(vmRes.Stdout, data, report)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse VirtualMachine %s/%s: %w", namespace, vmName, err)
 	}
 
 	// 1b. Parse KubeVirt cluster config (optional)
-	if kvConfigRes.err == nil && strings.TrimSpace(kvConfigRes.stdout) != "" {
-		data.KubeVirtConfig = parseKubeVirtConfig(kvConfigRes.stdout)
+	if kvConfigRes.Err == nil && strings.TrimSpace(kvConfigRes.Stdout) != "" {
+		data.KubeVirtConfig = common.ParseKubeVirtConfig(kvConfigRes.Stdout)
 	}
 
 	// 2. Parse VMI (optional — absent when VM is stopped)
-	if vmiRes.err == nil && strings.TrimSpace(vmiRes.stdout) != "" {
-		if err := parseVMIResource(vmiRes.stdout, data, report); err != nil {
+	if vmiRes.Err == nil && strings.TrimSpace(vmiRes.Stdout) != "" {
+		if err := parseVMIResource(vmiRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("vmi: %v", err))
 		}
 	} else {
 		// Check if VM expects to be running while VMI does not exist
 		expectedRunning := isVMExpectedRunning(data.VM)
 		if expectedRunning && !strings.EqualFold(data.VM.PrintableStatus, "Stopped") && !strings.EqualFold(data.VM.PrintableStatus, "Halted") {
-			report.Findings = append(report.Findings, Finding{
-				Severity:   SeverityCritical,
+			report.Findings = append(report.Findings, common.Finding{
+				Severity:   common.SeverityCritical,
 				Category:   "vm",
 				Resource:   fmt.Sprintf("vm/%s/%s", namespace, vmName),
 				Title:      "VirtualMachineInstance is missing for a non-stopped VM",
@@ -373,49 +368,36 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 
 	// 3. Parse virt-launcher Pods (merge harvesterhci.io/vmName and vm.kubevirt.io/name selectors)
 	podNames := map[string]struct{}{}
-	if err := parseVMPods(podsHarvRes.stdout, podsKVRes.stdout, data, report, podNames); err != nil {
+	if err := parseVMPods(podsHarvRes.Stdout, podsKVRes.Stdout, data, report, podNames); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %v", err))
 	}
 
 	// 4. Parse Migrations
 	migrationNames := map[string]struct{}{}
-	if migrationsRes.err != nil && strings.TrimSpace(migrationsRes.stdout) == "" {
-		if !isMissingResourceErr(migrationsRes.stderr, migrationsRes.err) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("migrations: %s", formatKubectlErr(migrationsRes.err, migrationsRes.stderr)))
+	if migrationsRes.Err != nil && strings.TrimSpace(migrationsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(migrationsRes.Stderr, migrationsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("migrations: %s", common.FormatKubectlErr(migrationsRes.Err, migrationsRes.Stderr)))
 		}
-	} else if err := parseVMMigrations(migrationsRes.stdout, vmName, data, report, migrationNames); err != nil {
+	} else if err := parseVMMigrations(migrationsRes.Stdout, vmName, data, report, migrationNames); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("migrations: %v", err))
 	}
 
 	// 5. Link Storage Chain: VM volumes -> PVC -> SC/VMImage -> PV -> Longhorn Volume -> Replicas
 	pvcNames := map[string]struct{}{}
-	linkVMStorage(volSpecs, namespace, pvcsRes.stdout, scsRes.stdout, vmImagesRes.stdout, lhVolsRes.stdout, lhReplicasRes.stdout, data, report, pvcNames)
+	linkVMStorage(volSpecs, namespace, pvcsRes.Stdout, scsRes.Stdout, vmImagesRes.Stdout, lhVolsRes.Stdout, lhReplicasRes.Stdout, data, report, pvcNames)
 
 	// 6. Link Networks: VM networks -> NAD + VMI interfaces
-	linkVMNetworks(netSpecs, namespace, nadsRes.stdout, data, report)
+	linkVMNetworks(netSpecs, namespace, nadsRes.Stdout, data, report)
 
 	// 7. Filter relevant Events
-	if eventsRes.err == nil && strings.TrimSpace(eventsRes.stdout) != "" {
-		if err := parseVMEvents(eventsRes.stdout, vmName, podNames, pvcNames, migrationNames, data, report); err != nil {
+	if eventsRes.Err == nil && strings.TrimSpace(eventsRes.Stdout) != "" {
+		if err := parseVMEvents(eventsRes.Stdout, vmName, podNames, pvcNames, migrationNames, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("events: %v", err))
 		}
 	}
 
-	finalizeReport(report, data, buildVMSummaryText(data, countFindings(report.Findings)))
+	common.FinalizeReport(report, data, buildVMSummaryText(data, common.CountFindings(report.Findings)))
 	return report, nil
-}
-
-type rawVMVolumeSpec struct {
-	Name                  string
-	PersistentVolumeClaim *struct {
-		ClaimName string `json:"claimName"`
-	} `json:"persistentVolumeClaim"`
-	DataVolume *struct {
-		Name string `json:"name"`
-	} `json:"dataVolume"`
-	ContainerDisk   any `json:"containerDisk"`
-	CloudInitNoCloud any `json:"cloudInitNoCloud"`
-	CloudInitConfigDrive any `json:"cloudInitConfigDrive"`
 }
 
 type rawVMNetworkSpec struct {
@@ -426,7 +408,7 @@ type rawVMNetworkSpec struct {
 	} `json:"multus"`
 }
 
-func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport) ([]rawVMVolumeSpec, []rawVMNetworkSpec, error) {
+func parseVMResource(raw string, data *VMInspectorData, report *common.DiagnosticReport) ([]common.RawVMVolumeSpec, []rawVMNetworkSpec, error) {
 	var vm struct {
 		Metadata struct {
 			Name      string `json:"name"`
@@ -439,7 +421,7 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 				Spec struct {
 					EvictionStrategy string            `json:"evictionStrategy"`
 					NodeSelector     map[string]string `json:"nodeSelector"`
-					Domain       struct {
+					Domain           struct {
 						CPU struct {
 							Cores   int `json:"cores"`
 							Sockets int `json:"sockets"`
@@ -457,8 +439,8 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 							} `json:"requests"`
 						} `json:"resources"`
 					} `json:"domain"`
-					Volumes  []rawVMVolumeSpec  `json:"volumes"`
-					Networks []rawVMNetworkSpec `json:"networks"`
+					Volumes  []common.RawVMVolumeSpec `json:"volumes"`
+					Networks []rawVMNetworkSpec       `json:"networks"`
 				} `json:"spec"`
 			} `json:"template"`
 		} `json:"spec"`
@@ -491,7 +473,7 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 		RunStrategy:      vm.Spec.RunStrategy,
 		Running:          vm.Spec.Running,
 		EvictionStrategy: vm.Spec.Template.Spec.EvictionStrategy,
-		PrintableStatus:  defaultString(vm.Status.PrintableStatus, "Unknown"),
+		PrintableStatus:  common.DefaultString(vm.Status.PrintableStatus, "Unknown"),
 		Ready:            vm.Status.Ready,
 		CPUCores:         cores,
 		Memory:           mem,
@@ -504,25 +486,25 @@ func parseVMResource(raw string, data *VMInspectorData, report *DiagnosticReport
 
 	ps := data.VM.PrintableStatus
 	if ps != "Running" && ps != "Stopped" && ps != "Halted" {
-		sev := SeverityWarning
+		sev := common.SeverityWarning
 		if strings.Contains(strings.ToLower(ps), "error") || strings.Contains(strings.ToLower(ps), "crash") {
-			sev = SeverityCritical
+			sev = common.SeverityCritical
 		}
-		report.Findings = append(report.Findings, Finding{
+		report.Findings = append(report.Findings, common.Finding{
 			Severity:   sev,
 			Category:   "vm",
 			Resource:   fmt.Sprintf("vm/%s/%s", data.VM.Namespace, data.VM.Name),
 			Title:      fmt.Sprintf("VM is in %s state", ps),
-			Message:    defaultString(findVMConditionMessage(data.VM.Conditions), fmt.Sprintf("VirtualMachine printableStatus is %s (ready=%v)", ps, data.VM.Ready)),
+			Message:    common.DefaultString(findVMConditionMessage(data.VM.Conditions), fmt.Sprintf("VirtualMachine printableStatus is %s (ready=%v)", ps, data.VM.Ready)),
 			Suggestion: "Inspect VM conditions, virt-launcher pod status, and storage volumes below.",
 		})
 	} else if ps == "Running" && !data.VM.Ready {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "vm",
 			Resource:   fmt.Sprintf("vm/%s/%s", data.VM.Namespace, data.VM.Name),
 			Title:      "VM reports Running but Ready=False",
-			Message:    defaultString(findVMConditionMessage(data.VM.Conditions), "VM Ready condition is False"),
+			Message:    common.DefaultString(findVMConditionMessage(data.VM.Conditions), "VM Ready condition is False"),
 			Suggestion: "Check VMI conditions and virt-launcher pod readiness.",
 		})
 	}
@@ -545,18 +527,18 @@ func isVMExpectedRunning(vm VMSummaryInfo) bool {
 func findVMConditionMessage(conds []VMCondition) string {
 	for _, c := range conds {
 		if c.Status == "False" && (c.Message != "" || c.Reason != "") {
-			return fmt.Sprintf("%s: %s", c.Type, defaultString(c.Message, c.Reason))
+			return fmt.Sprintf("%s: %s", c.Type, common.DefaultString(c.Message, c.Reason))
 		}
 	}
 	return ""
 }
 
-func parseVMIResource(raw string, data *VMInspectorData, report *DiagnosticReport) error {
+func parseVMIResource(raw string, data *VMInspectorData, report *common.DiagnosticReport) error {
 	var vmi struct {
 		Status struct {
-			Phase          string `json:"phase"`
-			NodeName       string `json:"nodeName"`
-			GuestOSInfo    struct {
+			Phase       string `json:"phase"`
+			NodeName    string `json:"nodeName"`
+			GuestOSInfo struct {
 				PrettyName string `json:"prettyName"`
 				Name       string `json:"name"`
 			} `json:"guestOSInfo"`
@@ -592,23 +574,23 @@ func parseVMIResource(raw string, data *VMInspectorData, report *DiagnosticRepor
 	}
 
 	if vmi.Status.Phase != "" && vmi.Status.Phase != "Running" {
-		sev := SeverityWarning
+		sev := common.SeverityWarning
 		if vmi.Status.Phase == "Failed" {
-			sev = SeverityCritical
+			sev = common.SeverityCritical
 		}
-		report.Findings = append(report.Findings, Finding{
+		report.Findings = append(report.Findings, common.Finding{
 			Severity:   sev,
 			Category:   "vmi",
 			Resource:   fmt.Sprintf("vmi/%s/%s", data.VM.Namespace, data.VM.Name),
 			Title:      fmt.Sprintf("VMI phase is %s", vmi.Status.Phase),
-			Message:    defaultString(findVMConditionMessage(data.VMI.Conditions), fmt.Sprintf("VMI on node %q is in phase %s", vmi.Status.NodeName, vmi.Status.Phase)),
-			Suggestion: fmt.Sprintf("Check virt-handler and virt-launcher logs on node %s.", defaultString(vmi.Status.NodeName, "<unscheduled>")),
+			Message:    common.DefaultString(findVMConditionMessage(data.VMI.Conditions), fmt.Sprintf("VMI on node %q is in phase %s", vmi.Status.NodeName, vmi.Status.Phase)),
+			Suggestion: fmt.Sprintf("Check virt-handler and virt-launcher logs on node %s.", common.DefaultString(vmi.Status.NodeName, "<unscheduled>")),
 		})
 	}
 
 	if vmi.Status.MigrationState != nil && vmi.Status.MigrationState.Failed {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "migration",
 			Resource:   fmt.Sprintf("vmi/%s/%s", data.VM.Namespace, data.VM.Name),
 			Title:      "Latest VMI live migration failed",
@@ -620,7 +602,7 @@ func parseVMIResource(raw string, data *VMInspectorData, report *DiagnosticRepor
 	return nil
 }
 
-func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *DiagnosticReport, podNames map[string]struct{}) error {
+func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *common.DiagnosticReport, podNames map[string]struct{}) error {
 	type podList struct {
 		Items []struct {
 			Metadata struct {
@@ -679,13 +661,13 @@ func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *Diagnosti
 					if reason == "" {
 						reason = cs.State.Waiting.Reason
 					}
-					if isCriticalPodReason(cs.State.Waiting.Reason) {
+					if common.IsCriticalPodReason(cs.State.Waiting.Reason) {
 						isCritical = true
 					}
 				}
 				if cs.State.Terminated != nil && cs.State.Terminated.ExitCode != 0 {
 					if reason == "" {
-						reason = defaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
+						reason = common.DefaultString(cs.State.Terminated.Reason, fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode))
 					}
 					isCritical = true
 				}
@@ -704,16 +686,16 @@ func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *Diagnosti
 			data.Pods = append(data.Pods, p)
 
 			if p.Phase == "Failed" || p.Phase == "Pending" || isCritical || (p.Phase == "Running" && total > 0 && ready < total) {
-				sev := SeverityWarning
+				sev := common.SeverityWarning
 				if p.Phase == "Failed" || isCritical {
-					sev = SeverityCritical
+					sev = common.SeverityCritical
 				}
-				report.Findings = append(report.Findings, Finding{
+				report.Findings = append(report.Findings, common.Finding{
 					Severity:   sev,
 					Category:   "pod",
 					Resource:   fmt.Sprintf("pod/%s/%s", data.VM.Namespace, p.Name),
-					Title:      fmt.Sprintf("virt-launcher pod is %s (%s)", p.Phase, defaultString(p.Reason, p.ReadyCount)),
-					Message:    fmt.Sprintf("Pod %s on node %s has ready=%s, restarts=%d.", p.Name, defaultString(p.NodeName, "<unscheduled>"), p.ReadyCount, p.Restarts),
+					Title:      fmt.Sprintf("virt-launcher pod is %s (%s)", p.Phase, common.DefaultString(p.Reason, p.ReadyCount)),
+					Message:    fmt.Sprintf("Pod %s on node %s has ready=%s, restarts=%d.", p.Name, common.DefaultString(p.NodeName, "<unscheduled>"), p.ReadyCount, p.Restarts),
 					Suggestion: fmt.Sprintf("Check logs/%s/%s.log in the extracted bundle or run kubectl describe pod.", data.VM.Namespace, p.Name),
 				})
 			}
@@ -727,7 +709,7 @@ func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *Diagnosti
 	return nil
 }
 
-func parseVMMigrations(raw, vmName string, data *VMInspectorData, report *DiagnosticReport, migrationNames map[string]struct{}) error {
+func parseVMMigrations(raw, vmName string, data *VMInspectorData, report *common.DiagnosticReport, migrationNames map[string]struct{}) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -791,12 +773,12 @@ func parseVMMigrations(raw, vmName string, data *VMInspectorData, report *Diagno
 	}
 	if failedCount > 0 {
 		latest := data.Migrations[0]
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityWarning,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
 			Category:   "migration",
 			Resource:   fmt.Sprintf("vmim/%s/%s", data.VM.Namespace, latest.Name),
 			Title:      fmt.Sprintf("%d of %d VM migrations failed", failedCount, len(data.Migrations)),
-			Message:    defaultString(latest.FailureReason, fmt.Sprintf("Latest migration %s phase=%s (%s -> %s)", latest.Name, latest.Phase, latest.SourceNode, latest.TargetNode)),
+			Message:    common.DefaultString(latest.FailureReason, fmt.Sprintf("Latest migration %s phase=%s (%s -> %s)", latest.Name, latest.Phase, latest.SourceNode, latest.TargetNode)),
 			Suggestion: "Use the Live Migration tab to verify nodeSelector/node label compatibility across nodes.",
 		})
 	}
@@ -805,7 +787,7 @@ func parseVMMigrations(raw, vmName string, data *VMInspectorData, report *Diagno
 }
 
 func linkVMStorage(
-	volSpecs []rawVMVolumeSpec,
+	volSpecs []common.RawVMVolumeSpec,
 	namespace string,
 	pvcsRaw string,
 	scsRaw string,
@@ -813,7 +795,7 @@ func linkVMStorage(
 	lhVolsRaw string,
 	lhReplicasRaw string,
 	data *VMInspectorData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 	pvcNames map[string]struct{},
 ) {
 	type pvcItem struct {
@@ -887,11 +869,11 @@ func linkVMStorage(
 					Backend     string `json:"backend"`
 				} `json:"spec"`
 				Status struct {
-					StorageClassName string          `json:"storageClassName"`
-					Progress         int             `json:"progress"`
-					Size             int64           `json:"size"`
-					VirtualSize      int64           `json:"virtualSize"`
-					Conditions       []KubeCondition `json:"conditions"`
+					StorageClassName string                 `json:"storageClassName"`
+					Progress         int                    `json:"progress"`
+					Size             int64                  `json:"size"`
+					VirtualSize      int64                  `json:"virtualSize"`
+					Conditions       []common.KubeCondition `json:"conditions"`
 				} `json:"status"`
 			} `json:"items"`
 		}
@@ -906,7 +888,7 @@ func linkVMStorage(
 				info := VMImageInfo{
 					Namespace:   item.Metadata.Namespace,
 					Name:        item.Metadata.Name,
-					DisplayName: defaultString(item.Spec.DisplayName, item.Metadata.Name),
+					DisplayName: common.DefaultString(item.Spec.DisplayName, item.Metadata.Name),
 					Backend:     item.Spec.Backend,
 					Progress:    item.Status.Progress,
 					Imported:    imported,
@@ -1081,8 +1063,8 @@ func linkVMStorage(
 				chain.PVName = pvc.VolumeName
 			} else {
 				chain.PVCPhase = "Missing"
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityCritical,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityCritical,
 					Category:   "storage",
 					Resource:   fmt.Sprintf("pvc/%s/%s", namespace, chain.PVCName),
 					Title:      fmt.Sprintf("Referenced PVC %s not found", chain.PVCName),
@@ -1102,8 +1084,8 @@ func linkVMStorage(
 			}
 
 			if chain.PVCPhase != "" && chain.PVCPhase != "Bound" && chain.PVCPhase != "Missing" {
-				report.Findings = append(report.Findings, Finding{
-					Severity:   SeverityCritical,
+				report.Findings = append(report.Findings, common.Finding{
+					Severity:   common.SeverityCritical,
 					Category:   "storage",
 					Resource:   fmt.Sprintf("pvc/%s/%s", namespace, chain.PVCName),
 					Title:      fmt.Sprintf("PVC %s is %s (not Bound)", chain.PVCName, chain.PVCPhase),
@@ -1147,8 +1129,8 @@ func linkVMStorage(
 
 				rob := strings.ToLower(lh.Robustness)
 				if rob == "faulted" {
-					report.Findings = append(report.Findings, Finding{
-						Severity:   SeverityCritical,
+					report.Findings = append(report.Findings, common.Finding{
+						Severity:   common.SeverityCritical,
 						Category:   "storage",
 						Resource:   "longhorn-volume/" + lh.Name,
 						Title:      fmt.Sprintf("Attached Longhorn volume %s is Faulted", lh.Name),
@@ -1156,12 +1138,12 @@ func linkVMStorage(
 						Suggestion: "Check replicas and instance-manager logs in longhorn-system.",
 					})
 				} else if rob == "degraded" {
-					report.Findings = append(report.Findings, Finding{
-						Severity:   SeverityWarning,
+					report.Findings = append(report.Findings, common.Finding{
+						Severity:   common.SeverityWarning,
 						Category:   "storage",
 						Resource:   "longhorn-volume/" + lh.Name,
 						Title:      fmt.Sprintf("Attached Longhorn volume %s is Degraded", lh.Name),
-						Message:    fmt.Sprintf("Disk %q (PVC %s) is running with degraded replicas on node %s.", chain.DiskName, chain.PVCName, defaultString(lh.CurrentNodeID, "-")),
+						Message:    fmt.Sprintf("Disk %q (PVC %s) is running with degraded replicas on node %s.", chain.DiskName, chain.PVCName, common.DefaultString(lh.CurrentNodeID, "-")),
 						Suggestion: "Check Longhorn node disk space and replica rebuild status.",
 					})
 				}
@@ -1177,7 +1159,7 @@ func linkVMNetworks(
 	namespace string,
 	nadsRaw string,
 	data *VMInspectorData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 ) {
 	type nadParsed struct {
 		Bridge string
@@ -1243,8 +1225,8 @@ func linkVMNetworks(
 					info.VlanID = nad.VlanID
 				} else if !report.BundleContext.IsNamespaceCollected(nadNamespace) {
 					info.NADStatus = "not_collected"
-					report.Findings = append(report.Findings, Finding{
-						Severity:   SeverityInfo,
+					report.Findings = append(report.Findings, common.Finding{
+						Severity:   common.SeverityInfo,
 						Category:   "network",
 						Resource:   "nad/" + lookupKey,
 						Title:      fmt.Sprintf("NAD namespace %q was not collected in this support bundle", nadNamespace),
@@ -1255,8 +1237,8 @@ func linkVMNetworks(
 					exists := false
 					info.NADExists = &exists
 					info.NADStatus = "missing"
-					report.Findings = append(report.Findings, Finding{
-						Severity:   SeverityCritical,
+					report.Findings = append(report.Findings, common.Finding{
+						Severity:   common.SeverityCritical,
 						Category:   "network",
 						Resource:   "nad/" + lookupKey,
 						Title:      fmt.Sprintf("Referenced NetworkAttachmentDefinition %s not found", lookupKey),
@@ -1278,7 +1260,7 @@ func parseVMEvents(
 	pvcNames map[string]struct{},
 	migrationNames map[string]struct{},
 	data *VMInspectorData,
-	report *DiagnosticReport,
+	report *common.DiagnosticReport,
 ) error {
 	var list struct {
 		Items []struct {
@@ -1356,8 +1338,8 @@ func parseVMEvents(
 	}
 
 	if warningCount > 0 {
-		report.Findings = append(report.Findings, Finding{
-			Severity:   SeverityInfo,
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityInfo,
 			Category:   "event",
 			Resource:   fmt.Sprintf("vm/%s/%s", data.VM.Namespace, data.VM.Name),
 			Title:      fmt.Sprintf("%d Warning events associated with this VM", warningCount),
@@ -1369,29 +1351,7 @@ func parseVMEvents(
 	return nil
 }
 
-func parseKubeVirtConfig(raw string) *KubeVirtConfigInfo {
-	var kv struct {
-		Spec struct {
-			Configuration struct {
-				CPUModel   string `json:"cpuModel"`
-				Migrations struct {
-					AllowAutoConverge *bool `json:"allowAutoConverge"`
-					AllowPostCopy     *bool `json:"allowPostCopy"`
-				} `json:"migrations"`
-			} `json:"configuration"`
-		} `json:"spec"`
-	}
-	if err := json.Unmarshal([]byte(raw), &kv); err != nil {
-		return nil
-	}
-	return &KubeVirtConfigInfo{
-		CPUModel:          kv.Spec.Configuration.CPUModel,
-		AllowAutoConverge: kv.Spec.Configuration.Migrations.AllowAutoConverge,
-		AllowPostCopy:     kv.Spec.Configuration.Migrations.AllowPostCopy,
-	}
-}
-
-func buildVMSummaryText(data *VMInspectorData, counts FindingCounts) string {
+func buildVMSummaryText(data *VMInspectorData, counts common.FindingCounts) string {
 	node := "unscheduled"
 	if data.VMI.Exists && data.VMI.NodeName != "" {
 		node = data.VMI.NodeName

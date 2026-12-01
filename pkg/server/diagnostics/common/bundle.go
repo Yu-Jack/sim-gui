@@ -1,4 +1,4 @@
-package diagnostics
+package common
 
 import (
 	"archive/zip"

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
 	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
@@ -31,13 +32,14 @@ func Run(addr string, dataDir string, dev bool) error {
 	upd.Start()
 	log.Println("Update checker started (checks every 1 hour)")
 
-	srv, err := api.NewServer(store, dataDir, upd)
+	svc, err := service.New(store, dataDir, upd)
 	if err != nil {
 		return err
 	}
+	srv := api.NewServer(svc)
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
-	mux.Handle("/mcp", simmcp.NewHandler(srv))
+	mux.Handle("/mcp", simmcp.NewHandler(svc))
 
 	if !dev {
 		if err := registerUIHandler(mux); err != nil {

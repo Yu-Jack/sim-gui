@@ -1,4 +1,4 @@
-package core
+package service
 
 import (
 	"context"
@@ -39,26 +39,26 @@ func versionCacheScope(workspaceName, versionID string) string {
 	return fmt.Sprintf("%s/%s", workspaceName, versionID)
 }
 
-func (d *Deps) InvalidateVersionCache(workspaceName, versionID string) {
-	if d.ExecCache != nil {
-		d.ExecCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
+func (s *Service) InvalidateVersionCache(workspaceName, versionID string) {
+	if s.ExecCache != nil {
+		s.ExecCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
 	}
 }
 
-func (d *Deps) InvalidateWorkspaceCache(workspaceName string) {
-	if d.ExecCache != nil {
-		d.ExecCache.InvalidatePrefix(workspaceName + "/")
+func (s *Service) InvalidateWorkspaceCache(workspaceName string) {
+	if s.ExecCache != nil {
+		s.ExecCache.InvalidatePrefix(workspaceName + "/")
 	}
 }
 
-func (d *Deps) ClearExecCache() {
-	if d.ExecCache != nil {
-		d.ExecCache.Clear()
+func (s *Service) ClearExecCache() {
+	if s.ExecCache != nil {
+		s.ExecCache.Clear()
 	}
 }
 
-func (d *Deps) ResetVersionReadyState(workspaceName, versionID string) error {
-	ws, err := d.Store.GetWorkspace(workspaceName)
+func (s *Service) ResetVersionReadyState(workspaceName, versionID string) error {
+	ws, err := s.Store.GetWorkspace(workspaceName)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (d *Deps) ResetVersionReadyState(workspaceName, versionID string) error {
 	}
 
 	if updated {
-		if err := d.Store.UpdateWorkspace(*ws); err != nil {
+		if err := s.Store.UpdateWorkspace(*ws); err != nil {
 			return err
 		}
 	}
@@ -81,8 +81,8 @@ func (d *Deps) ResetVersionReadyState(workspaceName, versionID string) error {
 	return nil
 }
 
-func (d *Deps) MarkVersionReady(workspaceName, versionID string) error {
-	ws, err := d.Store.GetWorkspace(workspaceName)
+func (s *Service) MarkVersionReady(workspaceName, versionID string) error {
+	ws, err := s.Store.GetWorkspace(workspaceName)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (d *Deps) MarkVersionReady(workspaceName, versionID string) error {
 	}
 
 	if updated {
-		if err := d.Store.UpdateWorkspace(*ws); err != nil {
+		if err := s.Store.UpdateWorkspace(*ws); err != nil {
 			return err
 		}
 	}
@@ -105,8 +105,8 @@ func (d *Deps) MarkVersionReady(workspaceName, versionID string) error {
 	return nil
 }
 
-func (d *Deps) GetVersion(workspaceName, versionID string) (*model.Version, error) {
-	ws, err := d.Store.GetWorkspace(workspaceName)
+func (s *Service) GetVersion(workspaceName, versionID string) (*model.Version, error) {
+	ws, err := s.Store.GetWorkspace(workspaceName)
 	if err != nil {
 		return nil, err
 	}
@@ -118,12 +118,12 @@ func (d *Deps) GetVersion(workspaceName, versionID string) (*model.Version, erro
 	return nil, fmt.Errorf("version %s not found in workspace %s", versionID, workspaceName)
 }
 
-func (d *Deps) GetExecutor(workspaceName, versionID string) (executor.Executor, error) {
-	return d.GetExecutorContext(context.Background(), workspaceName, versionID)
+func (s *Service) GetExecutor(workspaceName, versionID string) (executor.Executor, error) {
+	return s.GetExecutorContext(context.Background(), workspaceName, versionID)
 }
 
-func (d *Deps) GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error) {
-	targetVersion, err := d.GetVersion(workspaceName, versionID)
+func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error) {
+	targetVersion, err := s.GetVersion(workspaceName, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -134,9 +134,9 @@ func (d *Deps) GetExecutorContext(ctx context.Context, workspaceName, versionID 
 	} else {
 		// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
 		instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
-		containerExec := executor.NewContainerExecutor(d.Docker, instanceName)
-		if d.ExecCache != nil {
-			exec = executor.NewCachedExecutor(containerExec, d.ExecCache, versionCacheScope(workspaceName, versionID))
+		containerExec := executor.NewContainerExecutor(s.Docker, instanceName)
+		if s.ExecCache != nil {
+			exec = executor.NewCachedExecutor(containerExec, s.ExecCache, versionCacheScope(workspaceName, versionID))
 		} else {
 			exec = containerExec
 		}
@@ -145,24 +145,24 @@ func (d *Deps) GetExecutorContext(ctx context.Context, workspaceName, versionID 
 	return executor.WithContext(ctx, exec), nil
 }
 
-func (d *Deps) GetCodeServerExecutorContext(ctx context.Context) executor.Executor {
-	if d.Docker == nil {
+func (s *Service) GetCodeServerExecutorContext(ctx context.Context) executor.Executor {
+	if s.Docker == nil {
 		return nil
 	}
 	const codeServerInstance = "sim-cli-code-server"
-	containers, err := d.Docker.FindRunningContainer(codeServerInstance)
+	containers, err := s.Docker.FindRunningContainer(codeServerInstance)
 	if err != nil || len(containers) == 0 {
 		return nil
 	}
-	return executor.WithContext(ctx, executor.NewContainerExecutor(d.Docker, codeServerInstance))
+	return executor.WithContext(ctx, executor.NewContainerExecutor(s.Docker, codeServerInstance))
 }
 
 // IsVersionRunning reports whether a version's simulator container is currently running.
-func (d *Deps) IsVersionRunning(workspaceName string, v model.Version) bool {
-	if v.Type == model.VersionTypeRuntime || d.Docker == nil {
+func (s *Service) IsVersionRunning(workspaceName string, v model.Version) bool {
+	if v.Type == model.VersionTypeRuntime || s.Docker == nil {
 		return false
 	}
 	instanceName := fmt.Sprintf("%s-%s", workspaceName, v.ID)
-	containers, err := d.Docker.FindRunningContainer(instanceName)
+	containers, err := s.Docker.FindRunningContainer(instanceName)
 	return err == nil && len(containers) > 0
 }

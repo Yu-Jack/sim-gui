@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Yu-Jack/sim-gui/pkg/server/api"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,7 +52,7 @@ func extractCleanYAMLSection(rawYAML, section string) string {
 	return string(out)
 }
 
-func formatResourceHistoryMarkdown(workspace, resourceRef, section string, diffOnly bool, results []api.ResourceVersionResult) string {
+func formatResourceHistoryMarkdown(workspace, resourceRef, section string, diffOnly bool, results []service.ResourceVersionResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Resource History: `%s`\n\n", resourceRef)
 	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Section**: `%s` | **DiffOnly**: `%v`\n\n", workspace, section, diffOnly)
@@ -213,7 +213,7 @@ func computeLineDiff(oldText, newText string) string {
 	return out.String()
 }
 
-func formatLiveMigrationMarkdown(workspace, versionID, namespace string, res api.LiveMigrationCheckResult) string {
+func formatLiveMigrationMarkdown(workspace, versionID, namespace string, res service.LiveMigrationCheckResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Live Migration Compatibility: `%s/%s`\n\n", namespace, res.PodName)
 	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Version**: `%s`\n", workspace, versionID)

@@ -7,27 +7,27 @@ import (
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Backend defines the server capabilities required by MCP tools.
-// *api.Server implements this interface; keeping the dependency one-way
+// *service.Service implements this interface; keeping the dependency one-way
 // (server -> mcp -> api) avoids circular imports between api and mcp.
 type Backend interface {
 	ListWorkspaces() ([]model.Workspace, error)
-	DataDir() string
+	GetDataDir() string
 	GetVersion(workspaceName, versionID string) (*model.Version, error)
 	IsVersionRunning(workspaceName string, v model.Version) bool
 	GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error)
 	GetCodeServerExecutorContext(ctx context.Context) executor.Executor
 	InvalidateVersionCache(workspaceName, versionID string)
 	BuildWorkspaceKubeconfig(workspaceName, versionIDFilter string) ([]byte, []string, error)
-	CollectResourceHistory(workspaceName, resourceRef string) ([]api.ResourceVersionResult, error)
-	CheckLiveMigration(workspaceName, versionID, namespace, podName string) api.LiveMigrationCheckResult
+	CollectResourceHistory(workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)
+	CheckLiveMigration(workspaceName, versionID, namespace, podName string) service.LiveMigrationCheckResult
 }
 
 type diagnosticRunner func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error)

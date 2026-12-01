@@ -1,7 +1,7 @@
 package diagnostics
 
 import (
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +32,7 @@ func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := NewHandler(&core.Deps{
+	h := NewHandler(&service.Service{
 		Store: &stubStore{
 			workspaces: []model.Workspace{
 				{

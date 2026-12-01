@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
 type stubBackend struct {
@@ -21,7 +21,7 @@ type stubBackend struct {
 }
 
 func (b *stubBackend) ListWorkspaces() ([]model.Workspace, error) { return b.workspaces, nil }
-func (b *stubBackend) DataDir() string                            { return b.dataDir }
+func (b *stubBackend) GetDataDir() string                         { return b.dataDir }
 func (b *stubBackend) GetVersion(wsName, verID string) (*model.Version, error) {
 	for _, ws := range b.workspaces {
 		if ws.Name == wsName {
@@ -43,15 +43,15 @@ func (b *stubBackend) InvalidateVersionCache(_, _ string)                       
 func (b *stubBackend) BuildWorkspaceKubeconfig(_, _ string) ([]byte, []string, error) {
 	return nil, nil, fmt.Errorf("not implemented")
 }
-func (b *stubBackend) CollectResourceHistory(_, _ string) ([]api.ResourceVersionResult, error) {
+func (b *stubBackend) CollectResourceHistory(_, _ string) ([]service.ResourceVersionResult, error) {
 	return nil, fmt.Errorf("not implemented")
 }
-func (b *stubBackend) CheckLiveMigration(_, _, _, _ string) api.LiveMigrationCheckResult {
-	return api.LiveMigrationCheckResult{Error: "not implemented"}
+func (b *stubBackend) CheckLiveMigration(_, _, _, _ string) service.LiveMigrationCheckResult {
+	return service.LiveMigrationCheckResult{Error: "not implemented"}
 }
 
 // Compile-time check that *api.Server satisfies Backend.
-var _ Backend = (*api.Server)(nil)
+var _ Backend = (*service.Service)(nil)
 
 func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 	handler := NewHandler(&stubBackend{
@@ -133,7 +133,7 @@ func TestFormatResourceHistoryMarkdown_StripsNoiseAndDeduplicates(t *testing.T) 
 	v2YAML := "apiVersion: kubevirt.io/v1\nkind: VirtualMachine\nmetadata:\n  name: vm-1\n  resourceVersion: \"101\"\n  managedFields:\n    - manager: kubevirt\nspec:\n  runStrategy: RerunOnFailure\n"
 	v3YAML := "apiVersion: kubevirt.io/v1\nkind: VirtualMachine\nmetadata:\n  name: vm-1\n  resourceVersion: \"102\"\nspec:\n  runStrategy: Halted\n"
 
-	md := formatResourceHistoryMarkdown("sample-ws", "default/virtualmachine/vm-1", "spec", true, []api.ResourceVersionResult{
+	md := formatResourceHistoryMarkdown("sample-ws", "default/virtualmachine/vm-1", "spec", true, []service.ResourceVersionResult{
 		{VersionID: "v1", Status: "found", Content: v1YAML},
 		{VersionID: "v2", Status: "found", Content: v2YAML},
 		{VersionID: "v3", Status: "found", Content: v3YAML},

@@ -3,7 +3,7 @@ package workspace
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"os"
 	"sort"
@@ -16,11 +16,11 @@ import (
 )
 
 type Handler struct {
-	*core.Deps
+	*service.Service
 }
 
-func NewHandler(deps *core.Deps) *Handler {
-	return &Handler{Deps: deps}
+func NewHandler(svc *service.Service) *Handler {
+	return &Handler{Service: svc}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -135,7 +135,7 @@ func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.R
 
 	// Clean all versions and collect results
 	h.InvalidateWorkspaceCache(name)
-	var results []core.CleanVersionResult
+	var results []service.CleanVersionResult
 	for _, version := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
 		err := h.Cleaner.CleanInstance(instanceName)
@@ -143,13 +143,13 @@ func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.R
 			// Reset ready state after successful clean
 			err = h.ResetVersionReadyState(name, version.ID)
 		}
-		results = append(results, core.CleanVersionResult{
+		results = append(results, service.CleanVersionResult{
 			VersionID: version.ID,
 			Error:     err,
 		})
 	}
 
-	errors := core.FormatCleanResults(results)
+	errors := service.FormatCleanResults(results)
 
 	if len(errors) > 0 {
 		http.Error(w, fmt.Sprintf("Some operations failed: %v", strings.Join(errors, "; ")), http.StatusInternalServerError)
@@ -169,7 +169,7 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 
 	// Clean all versions across all workspaces
 	h.ClearExecCache()
-	var results []core.CleanVersionResult
+	var results []service.CleanVersionResult
 	for _, ws := range workspaces {
 		for _, version := range ws.Versions {
 			instanceName := fmt.Sprintf("%s-%s", ws.Name, version.ID)
@@ -178,14 +178,14 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 				// Reset ready state after successful clean
 				err = h.ResetVersionReadyState(ws.Name, version.ID)
 			}
-			results = append(results, core.CleanVersionResult{
+			results = append(results, service.CleanVersionResult{
 				VersionID: fmt.Sprintf("%s/%s", ws.Name, version.ID),
 				Error:     err,
 			})
 		}
 	}
 
-	errors := core.FormatCleanResults(results)
+	errors := service.FormatCleanResults(results)
 
 	if len(errors) > 0 {
 		http.Error(w, fmt.Sprintf("Some operations failed: %v", strings.Join(errors, "; ")), http.StatusInternalServerError)
@@ -193,107 +193,6 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-}
-
-type ResourceVersionResult struct {
-	VersionID string `json:"versionID"`
-	Content   string `json:"content"`
-	Error     string `json:"error,omitempty"`
-	Status    string `json:"status"` // "found", "not_found", "stopped", "error"
-}
-
-func (h *Handler) CollectResourceHistory(name, resource string) ([]ResourceVersionResult, error) {
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
-		return nil, err
-	}
-
-	var results []ResourceVersionResult
-
-	for _, v := range ws.Versions {
-		if v.Type != model.VersionTypeRuntime {
-			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
-			containers, err := h.Docker.FindRunningContainer(instanceName)
-			if err != nil || len(containers) == 0 {
-				results = append(results, ResourceVersionResult{
-					VersionID: v.ID,
-					Status:    "stopped",
-					Error:     "Container not running",
-				})
-				continue
-			}
-		}
-
-		exec, err := h.GetExecutor(name, v.ID)
-		if err != nil {
-			results = append(results, ResourceVersionResult{
-				VersionID: v.ID,
-				Status:    "error",
-				Error:     err.Error(),
-			})
-			continue
-		}
-
-		// Execute kubectl get <resource> -o yaml
-		// Support format: namespace/type/name or type/name
-		parts := strings.Split(resource, "/")
-		var args []string
-		if len(parts) == 3 {
-			namespace := parts[0]
-			resourceType := parts[1]
-			resourceName := parts[2]
-			if err := utils.ValidateK8sName("namespace", namespace); err != nil {
-				return nil, err
-			}
-			if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
-				return nil, err
-			}
-			if err := utils.ValidateK8sName("resourceName", resourceName); err != nil {
-				return nil, err
-			}
-			args = []string{"get", "-n", namespace, "-o", "yaml", "--", resourceType, resourceName}
-		} else if len(parts) == 2 {
-			resourceType := parts[0]
-			resourceName := parts[1]
-			if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
-				return nil, err
-			}
-			if err := utils.ValidateK8sName("resourceName", resourceName); err != nil {
-				return nil, err
-			}
-			args = []string{"get", "-o", "yaml", "--", resourceType, resourceName}
-		} else {
-			return nil, fmt.Errorf("invalid resource format %q: expected type/name or namespace/type/name", resource)
-		}
-
-		stdout, stderr, err := utils.ExecKubectl(exec, args...)
-
-		if err != nil {
-			results = append(results, ResourceVersionResult{
-				VersionID: v.ID,
-				Status:    "error",
-				Error:     err.Error(),
-			})
-			continue
-		}
-
-		if stderr != "" {
-			results = append(results, ResourceVersionResult{
-				VersionID: v.ID,
-				Status:    "not_found",
-				Error:     stderr,
-			})
-			continue
-		}
-
-		results = append(results, ResourceVersionResult{
-			VersionID: v.ID,
-			Status:    "found",
-			Content:   stdout,
-		})
-	}
-
-	return results, nil
 }
 
 func (h *Handler) handleGetResourceHistory(w http.ResponseWriter, r *http.Request) {

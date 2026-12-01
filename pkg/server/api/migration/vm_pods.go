@@ -3,7 +3,7 @@ package migration
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"sort"
 	"strings"
@@ -91,7 +91,7 @@ func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check if version exists
-	if !core.HasVersionInWorkspace(ws, req.VersionID) {
+	if !service.HasVersionInWorkspace(ws, req.VersionID) {
 		http.Error(w, "Version not found", http.StatusNotFound)
 		return
 	}

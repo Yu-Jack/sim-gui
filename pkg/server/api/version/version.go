@@ -3,7 +3,7 @@ package version
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,15 +12,14 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/kubeconfig"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/client-go/tools/clientcmd/api"
 )
 
 type Handler struct {
-	*core.Deps
+	*service.Service
 }
 
-func NewHandler(deps *core.Deps) *Handler {
-	return &Handler{Deps: deps}
+func NewHandler(svc *service.Service) *Handler {
+	return &Handler{Service: svc}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -451,76 +450,6 @@ func (h *Handler) monitorReadyState(workspaceName, versionID, instanceName strin
 			fmt.Printf("Monitor ready state failed: %v\n", err)
 		}
 	}()
-}
-
-func (h *Handler) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte, []string, error) {
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if len(ws.Versions) == 0 {
-		return nil, nil, fmt.Errorf("no versions found in workspace %s", name)
-	}
-
-	var kubeconfigs []*api.Config
-	var contexts []string
-
-	for _, version := range ws.Versions {
-		if versionIDFilter != "" && version.ID != versionIDFilter {
-			continue
-		}
-
-		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
-
-		if version.Type == model.VersionTypeRuntime {
-			content, err := os.ReadFile(version.KubeconfigPath)
-			if err != nil {
-				continue
-			}
-			config, err := kubeconfig.ConfigureRuntimeKubeConfig(content, instanceName)
-			if err != nil {
-				continue
-			}
-			kubeconfigs = append(kubeconfigs, config)
-			contexts = append(contexts, instanceName)
-			continue
-		}
-
-		containers, err := h.Docker.FindRunningContainer(instanceName)
-		if err != nil || len(containers) == 0 {
-			continue
-		}
-
-		content, err := h.Docker.ReadFile(instanceName, "/root/.sim/admin.kubeconfig")
-		if err != nil {
-			continue
-		}
-
-		endpoint, port, err := h.Docker.QueryExposedMapping(instanceName)
-		if err != nil {
-			continue
-		}
-
-		config, err := kubeconfig.ConfigureKubeConfig(content, instanceName, endpoint, port)
-		if err != nil {
-			continue
-		}
-
-		kubeconfigs = append(kubeconfigs, config)
-		contexts = append(contexts, instanceName)
-	}
-
-	if len(kubeconfigs) == 0 {
-		return nil, nil, fmt.Errorf("no running versions found in workspace %s", name)
-	}
-
-	mergedConfig := kubeconfig.MergeAllConfigs(kubeconfigs)
-	data, err := clientcmd.Write(*mergedConfig)
-	if err != nil {
-		return nil, nil, err
-	}
-	return data, contexts, nil
 }
 
 func (h *Handler) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.Request) {

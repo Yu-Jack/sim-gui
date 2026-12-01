@@ -122,8 +122,8 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		if verID != "" {
 			fileName = fmt.Sprintf("sim-%s-%s.kubeconfig", safeName, sanitizeFileToken(verID))
 		}
-		baseDir := filepath.Join(h.backend.DataDir(), "kubeconfigs")
-		if h.backend.DataDir() == "" {
+		baseDir := filepath.Join(h.backend.GetDataDir(), "kubeconfigs")
+		if h.backend.GetDataDir() == "" {
 			baseDir = os.TempDir()
 		}
 		if err := os.MkdirAll(baseDir, 0o700); err != nil {

@@ -3,8 +3,9 @@ package diagnostics
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -13,11 +14,11 @@ import (
 )
 
 type Handler struct {
-	*core.Deps
+	*service.Service
 }
 
-func NewHandler(deps *core.Deps) *Handler {
-	return &Handler{Deps: deps}
+func NewHandler(svc *service.Service) *Handler {
+	return &Handler{Service: svc}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -172,8 +173,8 @@ func (h *Handler) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Reques
 		Namespace:        r.URL.Query().Get("namespace"),
 		Pod:              r.URL.Query().Get("pod"),
 		Scope:            r.URL.Query().Get("scope"),
-		MaxPerFile:       core.ParseOptionalIntQuery(r, "maxPerFile"),
-		MaxLineLength:    core.ParseOptionalIntQuery(r, "maxLineLength"),
+		MaxPerFile:       parseOptionalIntQuery(r, "maxPerFile"),
+		MaxLineLength:    parseOptionalIntQuery(r, "maxLineLength"),
 		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
 		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
 	})
@@ -212,11 +213,11 @@ func (h *Handler) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.
 		Container:        r.URL.Query().Get("container"),
 		Node:             r.URL.Query().Get("node"),
 		LogFile:          r.URL.Query().Get("logFile"),
-		AroundLine:       core.ParseOptionalIntQuery(r, "aroundLine"),
-		ContextLines:     core.ParseOptionalIntQuery(r, "contextLines"),
-		StartLine:        core.ParseOptionalIntQuery(r, "startLine"),
-		EndLine:          core.ParseOptionalIntQuery(r, "endLine"),
-		TailLines:        core.ParseOptionalIntQuery(r, "tailLines"),
+		AroundLine:       parseOptionalIntQuery(r, "aroundLine"),
+		ContextLines:     parseOptionalIntQuery(r, "contextLines"),
+		StartLine:        parseOptionalIntQuery(r, "startLine"),
+		EndLine:          parseOptionalIntQuery(r, "endLine"),
+		TailLines:        parseOptionalIntQuery(r, "tailLines"),
 		RuntimeExec:      runtimeExec,
 		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
 		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
@@ -226,7 +227,7 @@ func (h *Handler) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.
 		return
 	}
 
-	if core.WantsMarkdown(r) {
+	if wantsMarkdown(r) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Write([]byte(diagnostics.FormatLogContentMarkdown(name, versionID, res)))
 		return
@@ -236,11 +237,35 @@ func (h *Handler) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.
 }
 
 func writeDiagnosticResponse(w http.ResponseWriter, r *http.Request, report *diagnostics.DiagnosticReport) {
-	if core.WantsMarkdown(r) {
+	if wantsMarkdown(r) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Write([]byte(diagnostics.FormatMarkdown(report)))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(report)
+}
+
+func parseOptionalIntQuery(r *http.Request, key string) int {
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func wantsMarkdown(r *http.Request) bool {
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "markdown" || format == "md" {
+		return true
+	}
+	if format == "json" {
+		return false
+	}
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/markdown")
 }

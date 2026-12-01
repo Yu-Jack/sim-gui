@@ -6,7 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"io"
 	"net/http"
 	"os"
@@ -16,11 +16,11 @@ import (
 )
 
 type Handler struct {
-	*core.Deps
+	*service.Service
 }
 
-func NewHandler(deps *core.Deps) *Handler {
-	return &Handler{Deps: deps}
+func NewHandler(svc *service.Service) *Handler {
+	return &Handler{Service: svc}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {

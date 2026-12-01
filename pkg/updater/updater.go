@@ -17,6 +17,22 @@ import (
 // -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=<sha>"
 var BuildCommit string
 
+// BuildVersion can be injected at build time via:
+// -ldflags "-X github.com/Yu-Jack/sim-gui/pkg/updater.BuildVersion=<tag>"
+var BuildVersion string
+
+// CurrentVersion returns the build version if injected via ldflags, falling back
+// to "dev-<shortCommit>" when a commit is available, or "dev".
+func CurrentVersion() string {
+	if v := strings.TrimSpace(BuildVersion); v != "" {
+		return v
+	}
+	if commit, err := resolveCurrentCommit(); err == nil && commit != "" {
+		return "dev-" + shortCommit(commit)
+	}
+	return "dev"
+}
+
 type UpdateStatus struct {
 	UpdateAvailable bool      `json:"updateAvailable"`
 	CurrentCommit   string    `json:"currentCommit"`
@@ -145,8 +161,13 @@ func shortCommit(sha string) string {
 }
 
 // getCurrentCommit resolves the running build's git commit hash.
-// Priority: ldflags BuildCommit -> Go build info vcs.revision -> git rev-parse HEAD.
 func (u *Updater) getCurrentCommit() (string, error) {
+	return resolveCurrentCommit()
+}
+
+// resolveCurrentCommit resolves the running build's git commit hash.
+// Priority: ldflags BuildCommit -> Go build info vcs.revision -> git rev-parse HEAD.
+func resolveCurrentCommit() (string, error) {
 	if commit := strings.TrimSpace(BuildCommit); commit != "" {
 		return commit, nil
 	}

@@ -26,3 +26,22 @@ func TestShortCommit(t *testing.T) {
 		t.Fatalf("expected abc, got %q", got)
 	}
 }
+
+func TestCurrentVersion(t *testing.T) {
+	origVer, origCommit := BuildVersion, BuildCommit
+	t.Cleanup(func() {
+		BuildVersion = origVer
+		BuildCommit = origCommit
+	})
+
+	BuildVersion = "v0.3.0-rc1"
+	BuildCommit = "1234567890abcdef"
+	if got := CurrentVersion(); got != "v0.3.0-rc1" {
+		t.Fatalf("expected v0.3.0-rc1, got %q", got)
+	}
+
+	BuildVersion = ""
+	if got := CurrentVersion(); got != "dev-1234567" {
+		t.Fatalf("expected dev-1234567, got %q", got)
+	}
+}

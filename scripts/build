@@ -25,7 +25,8 @@ fi
 mkdir -p bin
 
 COMMIT_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
-BUILD_LDFLAGS="-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE -X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=$COMMIT_SHA $LINKFLAGS"
+VERSION_TAG=$(git describe --tags --exact-match 2>/dev/null || echo "")
+BUILD_LDFLAGS="-X github.com/Yu-Jack/sim-gui/pkg/cmd.Image=$SUPPORT_BUNDLE_KIT_IMAGE -X github.com/Yu-Jack/sim-gui/pkg/updater.BuildCommit=$COMMIT_SHA -X github.com/Yu-Jack/sim-gui/pkg/updater.BuildVersion=$VERSION_TAG $LINKFLAGS"
 
 GOARCH=amd64 GOOS=linux CGO_ENABLED=0 go build -ldflags "$BUILD_LDFLAGS" -o bin/sim-cli-linux-amd64
 GOARCH=arm64 GOOS=linux CGO_ENABLED=0 go build -ldflags "$BUILD_LDFLAGS" -o bin/sim-cli-linux-arm64

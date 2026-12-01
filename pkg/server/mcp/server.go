@@ -10,6 +10,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/updater"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -41,7 +42,7 @@ func NewHandler(backend Backend) http.Handler {
 
 	mcpServer := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "sim-gui",
-		Version: "0.1.0",
+		Version: updater.CurrentVersion(),
 	}, nil)
 
 	h.registerWorkspaceTools(mcpServer)

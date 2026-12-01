@@ -14,7 +14,7 @@ func Test_Config(t *testing.T) {
 	assert := require.New(t)
 	contents, err := os.ReadFile("testdata/admin.kubeconfig")
 	assert.NoError(err)
-	config, err := configureKubeConfig(contents, name, endpoint, port)
+	config, err := ConfigureKubeConfig(contents, name, endpoint, port)
 	assert.NoError(err)
 	assert.NotEmpty(config.Clusters[name], "expected to find cluster with changed named")
 	assert.True(config.Clusters[name].InsecureSkipTLSVerify, "expected to find insecure access setup")

@@ -9,6 +9,9 @@ import (
 )
 
 func Test_ContainerLifeCycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Docker integration test in short mode")
+	}
 	assert := require.New(t)
 	client, err := NewClient(context.TODO())
 	assert.NoError(err)

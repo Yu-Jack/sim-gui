@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert, FileSearch } from 'lucide-react';
 import type { Version } from '../../types';
 import { ClusterOverview } from './diagnostics/ClusterOverview';
@@ -13,6 +14,17 @@ import type { ResourceHistorySelection } from './ResourceHistory';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
+const VALID_MODULES = new Set<DiagnosticModule>([
+  'overview',
+  'upgrade',
+  'drain',
+  'vm',
+  'migration',
+  'storage',
+  'network',
+  'logs',
+]);
+
 export interface VMSelection {
   namespace: string;
   vmName: string;
@@ -21,59 +33,120 @@ export interface VMSelection {
 interface DiagnosticsProps {
   workspaceName: string;
   versions: Version[];
-  initialVMSelection?: VMSelection;
   onOpenResourceHistory?: (selection: ResourceHistorySelection) => void;
 }
 
 export const Diagnostics: React.FC<DiagnosticsProps> = ({
   workspaceName,
   versions,
-  initialVMSelection,
   onOpenResourceHistory,
 }) => {
-  const [activeModule, setActiveModule] = useState<DiagnosticModule>(initialVMSelection ? 'vm' : 'overview');
-  const [selectedVersion, setSelectedVersion] = useState<string>('');
-  const [vmSelection, setVMSelection] = useState<VMSelection | undefined>(initialVMSelection);
-  const [storageFilter, setStorageFilter] = useState<string | undefined>();
-  const [logSelection, setLogSelection] = useState<LogScanSelection | undefined>();
-  const [drainNode, setDrainNode] = useState<string | undefined>();
-  const [navigationId, setNavigationId] = useState(0);
-  const effectiveVersion = selectedVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const clearCrossTabState = () => {
-    setVMSelection(undefined);
-    setStorageFilter(undefined);
-    setLogSelection(undefined);
-    setDrainNode(undefined);
+  const rawModule = searchParams.get('module') as DiagnosticModule | null;
+  const activeModule: DiagnosticModule = rawModule && VALID_MODULES.has(rawModule) ? rawModule : 'overview';
+  const urlVersion = searchParams.get('version') || '';
+  const effectiveVersion = urlVersion || (versions.length > 0 ? versions[versions.length - 1].id : '');
+
+  const nsParam = searchParams.get('ns') || '';
+  const vmParam = searchParams.get('vm') || '';
+  const vmSelection: VMSelection | undefined = useMemo(
+    () =>
+      (activeModule === 'vm' || activeModule === 'migration') && nsParam && vmParam
+        ? { namespace: nsParam, vmName: vmParam }
+        : undefined,
+    [activeModule, nsParam, vmParam]
+  );
+
+  const storageFilter = activeModule === 'storage' ? searchParams.get('filter') || undefined : undefined;
+  const drainNode = activeModule === 'drain' ? searchParams.get('node') || undefined : undefined;
+
+  const logQueryParam = searchParams.get('q') || '';
+  const logScopeParam = searchParams.get('scope') as 'nodes' | 'pods' | 'all' | null;
+  const logNodeParam = searchParams.get('node') || '';
+  const logSelection: LogScanSelection | undefined = useMemo(
+    () =>
+      activeModule === 'logs' && logQueryParam
+        ? {
+            query: logQueryParam,
+            scope: logScopeParam === 'nodes' || logScopeParam === 'pods' || logScopeParam === 'all' ? logScopeParam : 'all',
+            node: logNodeParam || undefined,
+          }
+        : undefined,
+    [activeModule, logQueryParam, logScopeParam, logNodeParam]
+  );
+
+  const buildBaseParams = (module: DiagnosticModule, version = effectiveVersion) => {
+    const next = new URLSearchParams();
+    next.set('tab', 'diagnostics');
+    next.set('module', module);
+    if (version) {
+      next.set('version', version);
+    }
+    return next;
   };
 
   const changeVersion = (version: string) => {
-    clearCrossTabState();
-    setSelectedVersion(version);
+    setSearchParams(buildBaseParams(activeModule, version));
   };
+
+  const selectModule = (module: DiagnosticModule) => {
+    if (module === activeModule) return;
+    setSearchParams(buildBaseParams(module));
+  };
+
   const openVM = (module: 'vm' | 'migration', selection: VMSelection) => {
-    clearCrossTabState();
-    setVMSelection(selection);
-    setNavigationId((id) => id + 1);
-    setActiveModule(module);
+    const next = buildBaseParams(module);
+    next.set('ns', selection.namespace);
+    next.set('vm', selection.vmName);
+    setSearchParams(next);
   };
+
+  const syncVMParams = (module: 'vm' | 'migration', selection: VMSelection) => {
+    const next = buildBaseParams(module);
+    next.set('ns', selection.namespace);
+    next.set('vm', selection.vmName);
+    setSearchParams(next, { replace: true });
+  };
+
   const openStorage = (filter?: string) => {
-    clearCrossTabState();
-    setStorageFilter(filter);
-    setNavigationId((id) => id + 1);
-    setActiveModule('storage');
+    const next = buildBaseParams('storage');
+    if (filter) {
+      next.set('filter', filter);
+    }
+    setSearchParams(next);
   };
+
   const openLogs = (selection: LogScanSelection) => {
-    clearCrossTabState();
-    setLogSelection(selection);
-    setNavigationId((id) => id + 1);
-    setActiveModule('logs');
+    const next = buildBaseParams('logs');
+    next.set('q', selection.query);
+    if (selection.scope) next.set('scope', selection.scope);
+    if (selection.node) next.set('node', selection.node);
+    setSearchParams(next);
   };
+
+  const syncLogParams = (selection: LogScanSelection) => {
+    const next = buildBaseParams('logs');
+    if (selection.query) next.set('q', selection.query);
+    if (selection.scope) next.set('scope', selection.scope);
+    if (selection.node) next.set('node', selection.node);
+    setSearchParams(next, { replace: true });
+  };
+
   const openDrain = (node?: string) => {
-    clearCrossTabState();
-    setDrainNode(node);
-    setNavigationId((id) => id + 1);
-    setActiveModule('drain');
+    const next = buildBaseParams('drain');
+    if (node) {
+      next.set('node', node);
+    }
+    setSearchParams(next);
+  };
+
+  const syncDrainNode = (node?: string) => {
+    const next = buildBaseParams('drain');
+    if (node) {
+      next.set('node', node);
+    }
+    setSearchParams(next, { replace: true });
   };
 
   const modules: {
@@ -101,7 +174,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           return (
             <button
               key={m.id}
-              onClick={() => { if (!active) { clearCrossTabState(); setActiveModule(m.id); } }}
+              onClick={() => selectModule(m.id)}
               className={`inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
                 active
                   ? 'bg-indigo-600 text-white shadow-sm'
@@ -136,12 +209,13 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
 
       {activeModule === 'vm' && (
         <VMInspector
-          key={`${effectiveVersion}-${navigationId}`}
+          key={effectiveVersion}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialSelection={vmSelection}
+          onSelectionSync={(selection) => syncVMParams('vm', selection)}
           onOpenMigration={(selection) => openVM('migration', selection)}
           onOpenStorage={(volumeName) => openStorage(volumeName)}
           onOpenLogs={(selection) => openLogs(selection)}
@@ -152,7 +226,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
 
       {activeModule === 'storage' && (
         <StorageDiagnostics
-          key={`${effectiveVersion}-${navigationId}`}
+          key={`${effectiveVersion}-${storageFilter || ''}`}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
@@ -183,12 +257,13 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
 
       {activeModule === 'drain' && (
         <DrainDiagnostics
-          key={`${effectiveVersion}-${navigationId}`}
+          key={effectiveVersion}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialNode={drainNode}
+          onNodeChange={syncDrainNode}
           onOpenVM={(selection) => openVM('vm', selection)}
           onOpenMigration={(selection) => openVM('migration', selection)}
           onOpenStorage={(volumeName) => openStorage(volumeName)}
@@ -197,23 +272,25 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
 
       {activeModule === 'logs' && (
         <LogScanner
-          key={`${effectiveVersion}-${navigationId}`}
+          key={effectiveVersion}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialSelection={logSelection}
+          onSearchSync={syncLogParams}
         />
       )}
 
       {activeModule === 'migration' && (
         <LiveMigrationCheck
-          key={`${effectiveVersion}-${navigationId}`}
+          key={effectiveVersion}
           workspaceName={workspaceName}
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialSelection={vmSelection}
+          onSelectionSync={(selection) => syncVMParams('migration', selection)}
           onOpenVM={(selection) => openVM('vm', selection)}
         />
       )}

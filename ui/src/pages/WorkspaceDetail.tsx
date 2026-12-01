@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Upload, List, Search, Pencil, Folder, Trash2, Loader2, Download, Copy, ChevronDown, Activity } from 'lucide-react';
 import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../api/client';
 import type { Workspace } from '../types';
@@ -8,21 +8,38 @@ import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/work
 import { VersionList } from '../components/workspace/VersionList';
 import { ResourceHistory, type ResourceHistorySelection } from '../components/workspace/ResourceHistory';
 import NodeExplorer from '../components/workspace/NodeExplorer.tsx';
-import { Diagnostics, type VMSelection } from '../components/workspace/Diagnostics';
+import { Diagnostics } from '../components/workspace/Diagnostics';
 import { useToast } from '../contexts/ToastContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 type Tab = 'upload' | 'versions' | 'search' | 'explorer' | 'diagnostics';
 
+const VALID_TABS = new Set<Tab>(['upload', 'versions', 'search', 'explorer', 'diagnostics']);
+
 export const WorkspaceDetail: React.FC = () => {
   const { name } = useParams<{ name: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [statuses, setStatuses] = useState<Record<string, { running: boolean; ready: boolean }>>({});
-  const [activeTab, setActiveTab] = useState<Tab>('versions');
-  const [resourceHistorySelection, setResourceHistorySelection] = useState<ResourceHistorySelection | undefined>();
-  const [historyNavId, setHistoryNavId] = useState(0);
-  const [diagnosticVMSelection, setDiagnosticVMSelection] = useState<VMSelection | undefined>();
-  const [diagnosticNavId, setDiagnosticNavId] = useState(0);
+
+  const rawTab = searchParams.get('tab') as Tab | null;
+  const activeTab: Tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'versions';
+
+  const setActiveTab = (tab: Tab) => {
+    if (tab === activeTab) return;
+    const next = new URLSearchParams();
+    next.set('tab', tab);
+    setSearchParams(next);
+  };
+
+  const resourceHistorySelection: ResourceHistorySelection | undefined =
+    activeTab === 'search' && searchParams.get('type') && searchParams.get('name')
+      ? {
+          namespace: searchParams.get('ns') || 'default',
+          resourceType: searchParams.get('type') || '',
+          resourceName: searchParams.get('name') || '',
+        }
+      : undefined;
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
@@ -289,13 +306,7 @@ export const WorkspaceDetail: React.FC = () => {
             return (
               <button
                 key={tab.id}
-                onClick={() => {
-                  if (activeTab !== tab.id) {
-                    setResourceHistorySelection(undefined);
-                    setDiagnosticVMSelection(undefined);
-                    setActiveTab(tab.id);
-                  }
-                }}
+                onClick={() => setActiveTab(tab.id)}
                 className={`
                   group inline-flex items-center py-4 px-1 border-b-2 font-medium text-sm
                   ${activeTab === tab.id
@@ -338,13 +349,23 @@ export const WorkspaceDetail: React.FC = () => {
 
         {activeTab === 'search' && (
           <ResourceHistory
-            key={historyNavId}
             workspaceName={name}
             initialSelection={resourceHistorySelection}
+            onSearchSync={(selection) => {
+              const next = new URLSearchParams(searchParams);
+              next.set('tab', 'search');
+              next.set('ns', selection.namespace);
+              next.set('type', selection.resourceType);
+              next.set('name', selection.resourceName);
+              setSearchParams(next, { replace: true });
+            }}
             onOpenVM={(selection) => {
-              setDiagnosticVMSelection(selection);
-              setDiagnosticNavId((id) => id + 1);
-              setActiveTab('diagnostics');
+              const next = new URLSearchParams();
+              next.set('tab', 'diagnostics');
+              next.set('module', 'vm');
+              next.set('ns', selection.namespace);
+              next.set('vm', selection.vmName);
+              setSearchParams(next);
             }}
           />
         )}
@@ -357,14 +378,15 @@ export const WorkspaceDetail: React.FC = () => {
 
         {activeTab === 'diagnostics' && (
           <Diagnostics
-            key={diagnosticNavId}
             workspaceName={name}
             versions={workspace.versions}
-            initialVMSelection={diagnosticVMSelection}
             onOpenResourceHistory={(selection) => {
-              setResourceHistorySelection(selection);
-              setHistoryNavId((id) => id + 1);
-              setActiveTab('search');
+              const next = new URLSearchParams();
+              next.set('tab', 'search');
+              next.set('ns', selection.namespace);
+              next.set('type', selection.resourceType);
+              next.set('name', selection.resourceName);
+              setSearchParams(next);
             }}
           />
         )}

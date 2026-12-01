@@ -18,6 +18,7 @@ interface DrainDiagnosticsProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialNode?: string;
+  onNodeChange?: (node?: string) => void;
   onOpenVM: (selection: VMSelection) => void;
   onOpenMigration: (selection: VMSelection) => void;
   onOpenStorage: (volumeName?: string) => void;
@@ -31,11 +32,12 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
   selectedVersion,
   onVersionChange,
   initialNode,
+  onNodeChange,
   onOpenVM,
   onOpenMigration,
   onOpenStorage,
 }) => {
-  const [targetNode, setTargetNode] = useState(initialNode || '');
+  const targetNode = initialNode || '';
   const fetchDrain = useCallback(
     (ws: string, ver: string) => getDiagnosticsDrain(ws, ver, targetNode || undefined),
     [targetNode]
@@ -79,7 +81,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
               Node: <span className="font-mono">{targetNode}</span>
               <button
                 type="button"
-                onClick={() => setTargetNode('')}
+                onClick={() => onNodeChange?.(undefined)}
                 className="text-indigo-500 hover:text-indigo-800"
                 title="Show all nodes"
               >

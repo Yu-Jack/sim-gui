@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, FileText, Monitor } from 'lucide-react';
 import { diffLines } from 'diff';
 import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api/client';
@@ -165,17 +165,20 @@ const ResourceDetailView: React.FC<{
 interface ResourceHistoryProps {
   workspaceName: string;
   initialSelection?: ResourceHistorySelection;
+  onSearchSync?: (selection: ResourceHistorySelection) => void;
   onOpenVM?: (selection: VMSelection) => void;
 }
 
 export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
   workspaceName,
   initialSelection,
+  onSearchSync,
   onOpenVM,
 }) => {
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [resourceType, setResourceType] = useState(initialSelection?.resourceType || '');
   const [resourceName, setResourceName] = useState(initialSelection?.resourceName || '');
+  const manualSkipKeyRef = useRef<string>('');
   
   const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const [availableResourceTypes, setAvailableResourceTypes] = useState<string[]>([]);
@@ -191,9 +194,17 @@ export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
 
   useEffect(() => {
     if (!workspaceName || !initialSelection?.resourceType || !initialSelection?.resourceName) return;
-    let cancelled = false;
     const queryNamespace = initialSelection.namespace.trim() || 'default';
     const query = `${queryNamespace}/${initialSelection.resourceType}/${initialSelection.resourceName}`;
+    if (manualSkipKeyRef.current === query) {
+      manualSkipKeyRef.current = '';
+      return;
+    }
+    let cancelled = false;
+    setNamespace(queryNamespace);
+    setResourceType(initialSelection.resourceType);
+    setResourceName(initialSelection.resourceName);
+    setIsSearching(true);
     getResourceHistory(workspaceName, query)
       .then((results) => {
         if (cancelled) return;
@@ -251,6 +262,12 @@ export const ResourceHistory: React.FC<ResourceHistoryProps> = ({
     
     const queryNamespace = namespace.trim() || 'default';
     const query = `${queryNamespace}/${resourceType}/${resourceName}`;
+    manualSkipKeyRef.current = query;
+    onSearchSync?.({
+      namespace: queryNamespace,
+      resourceType: resourceType.trim(),
+      resourceName: resourceName.trim(),
+    });
     
     setIsSearching(true);
     try {

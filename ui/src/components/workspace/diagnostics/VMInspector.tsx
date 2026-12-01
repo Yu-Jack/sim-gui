@@ -41,6 +41,7 @@ interface VMInspectorProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialSelection?: VMSelection;
+  onSelectionSync?: (selection: VMSelection) => void;
   onOpenMigration?: (selection: VMSelection) => void;
   onOpenStorage?: (volumeName?: string) => void;
   onOpenLogs?: (selection: LogScanSelection) => void;
@@ -56,6 +57,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   selectedVersion,
   onVersionChange,
   initialSelection,
+  onSelectionSync,
   onOpenMigration,
   onOpenStorage,
   onOpenLogs,
@@ -68,6 +70,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   const [vmsByNamespace, setVmsByNamespace] = useState<Record<string, string[]>>({});
   const [loadingInventory, setLoadingInventory] = useState(false);
   const vmInputRef = useRef<HTMLInputElement | null>(null);
+  const manualSkipKeyRef = useRef<string>('');
 
   const [report, setReport] = useState<DiagnosticReport<VMInspectorData> | null>(null);
   const [loading, setLoading] = useState(Boolean(initialSelection && selectedVersion));
@@ -78,7 +81,16 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
   useEffect(() => {
     if (!initialSelection || !selectedVersion) return;
+    const key = `${selectedVersion}/${initialSelection.namespace}/${initialSelection.vmName}`;
+    if (manualSkipKeyRef.current === key) {
+      manualSkipKeyRef.current = '';
+      return;
+    }
     let cancelled = false;
+    setNamespace(initialSelection.namespace);
+    setVmName(initialSelection.vmName);
+    setLoading(true);
+    setError(null);
     getDiagnosticsVM(workspaceName, selectedVersion, initialSelection.namespace, initialSelection.vmName)
       .then((data) => { if (!cancelled) setReport(data); })
       .catch((err: unknown) => { if (!cancelled) setError(extractApiError(err, 'Failed to inspect VirtualMachine')); })
@@ -118,12 +130,16 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
   const handleInspect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedVersion || !namespace.trim() || !vmName.trim()) return;
+    const ns = namespace.trim();
+    const vm = vmName.trim();
+    if (!selectedVersion || !ns || !vm) return;
 
+    manualSkipKeyRef.current = `${selectedVersion}/${ns}/${vm}`;
+    onSelectionSync?.({ namespace: ns, vmName: vm });
     setLoading(true);
     setError(null);
     try {
-      const data = await getDiagnosticsVM(workspaceName, selectedVersion, namespace.trim(), vmName.trim());
+      const data = await getDiagnosticsVM(workspaceName, selectedVersion, ns, vm);
       setReport(data);
     } catch (err: unknown) {
       setError(extractApiError(err, 'Failed to inspect VirtualMachine'));

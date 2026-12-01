@@ -12,10 +12,11 @@ interface Props {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialSelection?: VMSelection;
+  onSelectionSync?: (selection: VMSelection) => void;
   onOpenVM?: (selection: VMSelection) => void;
 }
 
-export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, selectedVersion, onVersionChange, initialSelection, onOpenVM }) => {
+export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, selectedVersion, onVersionChange, initialSelection, onSelectionSync, onOpenVM }) => {
   const effectiveVersion = selectedVersion;
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [vmName, setVmName] = useState(initialSelection?.vmName || '');
@@ -33,11 +34,20 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, s
   const vmInputRef = useRef<HTMLInputElement | null>(null);
   const searchReqRef = useRef(0);
   const podCheckReqRef = useRef(0);
+  const manualSkipKeyRef = useRef<string>('');
   const { showError } = useToast();
 
   useEffect(() => {
     if (!initialSelection || !effectiveVersion) return;
+    const key = `${effectiveVersion}/${initialSelection.namespace}/${initialSelection.vmName}`;
+    if (manualSkipKeyRef.current === key) {
+      manualSkipKeyRef.current = '';
+      return;
+    }
     let cancelled = false;
+    setNamespace(initialSelection.namespace);
+    setVmName(initialSelection.vmName);
+    setLoading(true);
     getVirtualMachinePods(workspaceName, effectiveVersion, initialSelection.namespace, initialSelection.vmName)
       .then((data) => {
         if (cancelled) return;
@@ -130,6 +140,8 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, s
     e.preventDefault();
     if (!effectiveVersion || !namespace || !vmName) return;
 
+    manualSkipKeyRef.current = `${effectiveVersion}/${namespace}/${vmName}`;
+    onSelectionSync?.({ namespace, vmName });
     clearResults();
     const reqId = ++searchReqRef.current;
     setLoading(true);

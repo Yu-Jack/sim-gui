@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   Loader2,
@@ -35,6 +35,7 @@ interface LogScannerProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialSelection?: LogScanSelection;
+  onSearchSync?: (selection: LogScanSelection) => void;
 }
 
 const DEFAULT_ERROR_HIGHLIGHT_PATTERN =
@@ -68,6 +69,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   selectedVersion,
   onVersionChange,
   initialSelection,
+  onSearchSync,
 }) => {
   const [query, setQuery] = useState(initialSelection?.query || '');
   const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>(initialSelection?.scope || 'all');
@@ -77,11 +79,22 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copyingMd, setCopyingMd] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
+  const manualSkipKeyRef = useRef<string>('');
   const { showSuccess, showError } = useToast();
 
   useEffect(() => {
     if (!selectedVersion || !initialSelection?.query?.trim()) return;
+    const key = `${selectedVersion}|${initialSelection.query.trim()}|${initialSelection.scope || 'all'}|${initialSelection.node || ''}`;
+    if (manualSkipKeyRef.current === key) {
+      manualSkipKeyRef.current = '';
+      return;
+    }
     let cancelled = false;
+    setQuery(initialSelection.query);
+    setScope(initialSelection.scope || 'all');
+    setNodeFilter(initialSelection.node || '');
+    setLoading(true);
+    setError(null);
     getDiagnosticsLogs(workspaceName, selectedVersion, {
       query: initialSelection.query.trim(),
       scope: initialSelection.scope || 'all',
@@ -129,6 +142,8 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   const handleScan = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!selectedVersion || !query.trim()) return;
+    manualSkipKeyRef.current = `${selectedVersion}|${query.trim()}|${scope}|${nodeFilter}`;
+    onSearchSync?.({ query: query.trim(), scope, node: nodeFilter || undefined });
     setLoading(true);
     setError(null);
     try {

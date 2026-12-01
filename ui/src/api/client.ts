@@ -827,6 +827,7 @@ export interface NADInfo {
   bridge?: string;
   vlanID?: number;
   validConfig: boolean;
+  config?: string;
 }
 
 export interface NetworkDiagnosticsData {

@@ -447,15 +447,20 @@ func (net *NetworkDiagnosticsData) WriteMarkdown(b *strings.Builder) {
 
 	if len(net.NADs) > 0 {
 		b.WriteString("\n### NetworkAttachmentDefinitions (NADs)\n\n")
-		b.WriteString("| Namespace | Name | ClusterNetwork | Bridge | VLAN |\n")
-		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Namespace | Name | ClusterNetwork | Bridge | VLAN | Config |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
 		for _, n := range net.NADs {
 			vlan := "-"
 			if n.VlanID != nil {
 				vlan = fmt.Sprintf("%d", *n.VlanID)
 			}
-			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | `%s` | %s |\n",
-				n.Namespace, n.Name, defaultString(n.ClusterNetwork, "-"), defaultString(n.Bridge, "-"), vlan)
+			cfgCell := "-"
+			if n.Config != "" {
+				sanitized := strings.ReplaceAll(strings.ReplaceAll(n.Config, "\n", " "), "|", "\\|")
+				cfgCell = fmt.Sprintf("`%s`", sanitized)
+			}
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
+				n.Namespace, n.Name, defaultString(n.ClusterNetwork, "-"), defaultString(n.Bridge, "-"), vlan, cfgCell)
 		}
 	}
 }

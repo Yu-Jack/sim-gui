@@ -55,6 +55,7 @@ type NADInfo struct {
 	Bridge         string `json:"bridge,omitempty"`
 	VlanID         *int   `json:"vlanID,omitempty"`
 	ValidConfig    bool   `json:"validConfig"`
+	Config         string `json:"config,omitempty"`
 }
 
 type NetworkDiagnosticsData struct {
@@ -418,6 +419,7 @@ func analyzeNADs(raw string, cnSet map[string]bool, data *NetworkDiagnosticsData
 			Bridge:         cfg.Bridge,
 			VlanID:         cfg.Vlan,
 			ValidConfig:    valid,
+			Config:         strings.TrimSpace(item.Spec.Config),
 		}
 		data.NADs = append(data.NADs, nad)
 

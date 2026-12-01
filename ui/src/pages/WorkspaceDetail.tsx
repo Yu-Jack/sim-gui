@@ -171,7 +171,7 @@ export const WorkspaceDetail: React.FC = () => {
         onCancel={() => setConfirmDialog({ ...confirmDialog, isOpen: false })}
         variant={confirmDialog.variant}
       />
-      <div className="space-y-6 h-[calc(100vh-100px)] flex flex-col">
+      <div className="space-y-6 min-h-[calc(100vh-100px)] flex flex-col">
       <div className="flex justify-between items-center">
         <div className="flex items-center gap-3">
             <h1 className="text-2xl font-semibold text-gray-900">

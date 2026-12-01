@@ -81,6 +81,9 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 	if netData.Summary.VlanStatusesNotReady != 1 || netData.Summary.NADsTotal != 1 {
 		t.Errorf("unexpected network summary: %+v", netData.Summary)
 	}
+	if len(netData.NADs) != 1 || !strings.Contains(netData.NADs[0].Config, `"vlan":100`) {
+		t.Errorf("expected NAD spec.config to be preserved, got %+v", netData.NADs)
+	}
 	// Should detect missing node-2 coverage on vlan-net
 	foundPartial := false
 	for _, f := range report.Findings {
@@ -93,7 +96,7 @@ func TestRunNetworkDiagnostics_PartialCoverageAndNotReadyVlanStatus(t *testing.T
 	}
 
 	md := FormatMarkdown(report)
-	for _, needle := range []string{"# Harvester Diagnostics: network", "vlan-net", "vlan100", "link down on ens3"} {
+	for _, needle := range []string{"# Harvester Diagnostics: network", "vlan-net", "vlan100", "link down on ens3", `"bridge":"vlan-net-br"`} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown to contain %q", needle)
 		}

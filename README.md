@@ -1,33 +1,45 @@
 # sim-gui
 
-A web-based UI for managing and exploring Harvester support bundles. This application provides an intuitive interface to upload, analyze, and navigate through support bundle contents.
+A local-first web UI, diagnostics suite, and MCP server for exploring and troubleshooting Harvester support bundles and live clusters.
 
 ## Features
 
-### Workspace Management
-- **Workspaces**: Create dedicated debugging environments for each user/customer
-- **Versions**: Track multiple support bundles from the same customer over time
-- **Upload Bundle**: Support single support bundle, multiple split support bundle zip files, and kubeconfig files
-- **Runtime Cluster**: Connect to live clusters by uploading a kubeconfig file, enabling direct `kubectl` operations without a support bundle
+### Workspace & Version Management
+- **Workspaces**: Create dedicated debugging environments for each issue or customer
+- **Versions**: Track multiple support bundles over time under the same workspace
+- **Bundle & Kubeconfig Upload**: Upload single support bundle zips, multi-part split support bundle zips, or kubeconfig files
+- **Runtime Clusters**: Connect directly to live clusters via kubeconfig for `kubectl` and diagnostics without a support bundle
 
-### Analysis & Debugging
-- **Resource Search**: Compare resources across different support bundle versions with intelligent input prompts
-- **Resource History**: View and track changes between support bundle versions
-- **Interactive Node Explorer**: Built-in online VS Code that automatically extracts all support bundle files - no local extraction needed
+### Diagnostics Suite
+Organized to follow a typical Harvester troubleshooting flow, with shared version state and cross-tab navigation:
+- **Cluster Overview**: Cluster-wide health summary, warning/critical findings, and support bundle namespace coverage (collected vs. uncollected namespaces)
+- **Upgrade**: Inspect Harvester V1 `Upgrade` CRs, V2 `UpgradePlan` phases, `ManagedChart` readiness, SUC plans, upgrade jobs, and bundle upgrade logs, with quick links to Drain Blockers
+- **Drain Blockers**: Identify cordoned/draining nodes, potential last-replica VM risks (via CSI `volumeHandle`), zero-disruption PDBs correlated to non-DaemonSet pods on target/draining nodes, active VM migrations (including `evacuationMigration` annotations), un-evicted pods, and check completeness warnings, with one-click drill-down to VM Inspector, Live Migration, or Storage
+- **VM Inspector**: End-to-end 360° VM view with an interactive **VM Topology** diagram, `VirtualMachineImage` linkage, PVC → PV → Longhorn volume/replica/disk `dataPath` chain, Multus NAD `spec.config`, and events
+- **Live Migration**: Check `virt-launcher` Pod `nodeSelector` and `*.node.kubevirt.io/*` CPU/feature compatibility across nodes, with version VMIM indicators and migration-filtered VM search
+- **Storage / Longhorn**: Inspect Longhorn nodes, disk capacity/schedulability, degraded/faulted volumes, failed replicas, and unbound PVCs/PVs
+- **Network / VLAN**: Inspect `ClusterNetwork` and `VlanStatus` node coverage and readiness
+- **Log Scanner**: Search across extracted node and pod logs by keyword and scope
 
-### Utilities
-- **Kubeconfig Export**: Export merged kubeconfig for all active versions (both support bundles and runtime clusters) for easy integration with kubectl or k9s
-- **Image Cleanup**: Clean Docker images for all workspaces or specific workspace while preserving support bundle data
-- **Auto Update Notifications**: Automatically checks for new updates every hour and notifies when updates are available
+### Analysis & Exploration
+- **Resource Search & History**: Search Kubernetes resources across versions with autocomplete and inspect unified diffs across support bundle versions
+- **Interactive Node Explorer**: Built-in online VS Code (`code-server`) that automatically extracts support bundle archives and logs
 
-### Technical Features
-- RESTful API backend with embedded UI
-- Docker-based simulator environment
-- Persistent workspace and version storage
+### AI Agent & MCP Integration
+- **Streamable HTTP MCP Server (`/mcp`)**: Exposes 14 read-only tools (`sim_list_workspaces`, `sim_diagnostics_*`, `sim_live_migration_check`, `sim_resource_history`, `sim_read_log_tail`, `sim_get_kubeconfig`, etc.) for VS Code Copilot, Claude Code, Cursor, and other MCP clients
+- **LLM-Ready Exports**: Every diagnostics view supports `?format=markdown`, **Copy Markdown**, and **Copy API cURL**
+- **Triage Skill**: Includes a built-in triage workflow in `.github/skills/sim-gui-harvester-triage/SKILL.md`. See [docs/diagnostics-skill.md](docs/diagnostics-skill.md) for full MCP and REST API usage.
+
+### Utilities & Architecture
+- **Kubeconfig Export**: Export a merged kubeconfig across active versions (support bundles and runtime clusters) for `kubectl` or `k9s`
+- **Bounded Executor Memory Cache**: Caches successful read-only `kubectl` outputs for immutable support bundles using a byte-bounded LRU cache (default `128 MB`, configurable via `SIM_GUI_CACHE_MAX_MB`), automatically invalidated on container/version lifecycle changes or `?refresh=true`; runtime clusters are never cached
+- **Image Cleanup**: Clean Docker containers/images for a single version, a workspace, or all workspaces while preserving uploaded bundle data
+- **Auto Update Notifications**: Checks GitHub for newer commits every hour and surfaces update status in the UI
+- **Local-First Defaults**: Binds to `127.0.0.1:8080` by default with embedded UI assets, strict input validation, and restricted dev-mode CORS
 
 ## Installation
 
-Build both the UI and the Go binary:
+Build both the UI and the Go binaries:
 
 ```bash
 make build
@@ -35,17 +47,38 @@ make build
 
 ## Usage
 
-After building, run the binary with embedded UI:
+After building, start the server with the embedded UI:
 
 ```bash
 ./scripts/start
 ```
 
-Options:
-- `--addr`: Server address (default: `:8080`)
-- `--data-dir`: Directory to store data (default: `./data`)
+### Server Options
 
-The server will serve both the API and the UI at `http://localhost:8080`.
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--addr` | `127.0.0.1:8080` | Address to listen on |
+| `--data-dir` | `./data` | Directory to store workspaces, bundles, and state |
+| `--dev` | `false` | Dev mode (disables serving embedded static UI and enables local Vite CORS) |
+
+### Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SIM_GUI_CACHE_MAX_MB` | `128` | Max memory (in MB) for the support bundle read-only `kubectl` LRU cache (`0` disables caching) |
+
+Once started, open `http://localhost:8080` for the web UI, or connect an MCP client to `http://localhost:8080/mcp`:
+
+```json
+{
+  "servers": {
+    "sim-gui": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp"
+    }
+  }
+}
+```
 
 ### Standalone CLI
 

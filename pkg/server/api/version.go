@@ -112,6 +112,7 @@ func (s *Server) handleStartSimulator(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Stopped, try to start
+		s.invalidateVersionCache(name, versionID)
 		if err := s.docker.StartContainer(container.ID); err != nil {
 			http.Error(w, fmt.Sprintf("Failed to start existing container: %v", err), http.StatusInternalServerError)
 			return
@@ -124,6 +125,7 @@ func (s *Server) handleStartSimulator(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create Image
+	s.invalidateVersionCache(name, versionID)
 	baseImage := "rancher/support-bundle-kit:master-head"
 	if err := s.docker.CreateImage(instanceName, version.BundlePath, baseImage); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to create image: %v", err), http.StatusInternalServerError)
@@ -164,6 +166,7 @@ func (s *Server) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Failed to stop container: %v", err), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateVersionCache(name, versionID)
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -197,6 +200,7 @@ func (s *Server) handleCleanVersionImage(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Use cleaner to clean and reset ready state
+	s.invalidateVersionCache(name, versionID)
 	if err := s.cleaner.CleanInstance(instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to clean version: %v", err), http.StatusInternalServerError)
 		return
@@ -374,6 +378,7 @@ func (s *Server) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Remove files
+	s.invalidateVersionCache(name, versionID)
 	versionPath := filepath.Join(s.dataDir, "workspaces", name, versionID)
 	if err := os.RemoveAll(versionPath); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to remove files: %v", err), http.StatusInternalServerError)

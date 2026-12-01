@@ -4,18 +4,37 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/docker"
+	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/store"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
 
+const defaultExecCacheMaxMB = 128
+
 type Server struct {
-	store   store.Storage
-	dataDir string
-	docker  *docker.Client
-	cleaner *docker.Cleaner
-	updater *updater.Updater
+	store     store.Storage
+	dataDir   string
+	docker    *docker.Client
+	cleaner   *docker.Cleaner
+	updater   *updater.Updater
+	execCache *executor.ExecCache
+}
+
+func parseExecCacheMaxBytes() int64 {
+	raw := strings.TrimSpace(os.Getenv("SIM_GUI_CACHE_MAX_MB"))
+	if raw == "" {
+		return defaultExecCacheMaxMB * 1024 * 1024
+	}
+	mb, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || mb < 0 {
+		return defaultExecCacheMaxMB * 1024 * 1024
+	}
+	return mb * 1024 * 1024
 }
 
 func NewServer(store store.Storage, dataDir string, upd *updater.Updater) (*Server, error) {
@@ -36,11 +55,12 @@ func NewServer(store store.Storage, dataDir string, upd *updater.Updater) (*Serv
 	cleaner := docker.NewCleaner(cli)
 
 	return &Server{
-		store:   store,
-		dataDir: dataDir,
-		docker:  cli,
-		cleaner: cleaner,
-		updater: upd,
+		store:     store,
+		dataDir:   dataDir,
+		docker:    cli,
+		cleaner:   cleaner,
+		updater:   upd,
+		execCache: executor.NewExecCache(parseExecCacheMaxBytes()),
 	}, nil
 }
 

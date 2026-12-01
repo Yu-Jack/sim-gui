@@ -111,6 +111,7 @@ func (s *Server) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Re
 	}
 
 	// Clean all versions and collect results
+	s.invalidateWorkspaceCache(name)
 	var results []CleanVersionResult
 	for _, version := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
@@ -144,6 +145,7 @@ func (s *Server) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Clean all versions across all workspaces
+	s.clearExecCache()
 	var results []CleanVersionResult
 	for _, ws := range workspaces {
 		for _, version := range ws.Versions {
@@ -433,6 +435,7 @@ func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cleanup all versions
+	s.invalidateWorkspaceCache(name)
 	for _, v := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, v.ID)
 

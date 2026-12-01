@@ -18,6 +18,10 @@ func (s *Server) runDiagnosticHandler(w http.ResponseWriter, r *http.Request, ru
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true") {
+		s.invalidateVersionCache(name, versionID)
+	}
+
 	version, err := s.getVersion(name, versionID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -52,6 +56,10 @@ func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request)
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true") {
+		s.invalidateVersionCache(name, versionID)
+	}
+
 	if _, err := s.getVersion(name, versionID); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -76,6 +84,10 @@ func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleGetDiagnosticsMigrationVMs(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
+
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true") {
+		s.invalidateVersionCache(name, versionID)
+	}
 
 	if _, err := s.getVersion(name, versionID); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)

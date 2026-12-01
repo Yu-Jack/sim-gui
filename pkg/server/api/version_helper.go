@@ -84,6 +84,28 @@ func HasVersionInWorkspace(ws *model.Workspace, versionID string) bool {
 	return false
 }
 
+func versionCacheScope(workspaceName, versionID string) string {
+	return fmt.Sprintf("%s/%s", workspaceName, versionID)
+}
+
+func (s *Server) invalidateVersionCache(workspaceName, versionID string) {
+	if s.execCache != nil {
+		s.execCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
+	}
+}
+
+func (s *Server) invalidateWorkspaceCache(workspaceName string) {
+	if s.execCache != nil {
+		s.execCache.InvalidatePrefix(workspaceName + "/")
+	}
+}
+
+func (s *Server) clearExecCache() {
+	if s.execCache != nil {
+		s.execCache.Clear()
+	}
+}
+
 func (s *Server) GetExecutor(workspaceName, versionID string) (executor.Executor, error) {
 	ws, err := s.store.GetWorkspace(workspaceName)
 	if err != nil {
@@ -106,7 +128,11 @@ func (s *Server) GetExecutor(workspaceName, versionID string) (executor.Executor
 		return executor.NewRuntimeExecutor(targetVersion.KubeconfigPath), nil
 	}
 
-	// Default to support bundle
+	// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
 	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
-	return executor.NewContainerExecutor(s.docker, instanceName), nil
+	containerExec := executor.NewContainerExecutor(s.docker, instanceName)
+	if s.execCache != nil {
+		return executor.NewCachedExecutor(containerExec, s.execCache, versionCacheScope(workspaceName, versionID)), nil
+	}
+	return containerExec, nil
 }

@@ -18,12 +18,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const defaultMCPLogMaxLineLength = 500
+
 type emptyInput struct{}
 
 type workspaceVersionInput struct {
 	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
 	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
 	Format    string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
+	Refresh   bool   `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for this version before running"`
 }
 
 type vmInspectorInput struct {
@@ -32,6 +35,7 @@ type vmInspectorInput struct {
 	Namespace string `json:"namespace" jsonschema:"VirtualMachine namespace"`
 	VMName    string `json:"vmName" jsonschema:"VirtualMachine name"`
 	Format    string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
+	Refresh   bool   `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for this version before running"`
 }
 
 type drainInput struct {
@@ -39,16 +43,20 @@ type drainInput struct {
 	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
 	Node      string `json:"node,omitempty" jsonschema:"Optional node name to scope the drain check"`
 	Format    string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
+	Refresh   bool   `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for this version before running"`
 }
 
 type logScanInput struct {
-	Workspace  string `json:"workspace" jsonschema:"Workspace name (ID)"`
-	VersionID  string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
-	Query      string `json:"query" jsonschema:"Required case-insensitive keyword or error message to search for"`
-	Scope      string `json:"scope,omitempty" jsonschema:"Log scope: all (default), nodes, or pods"`
-	Node       string `json:"node,omitempty" jsonschema:"Optional node name filter for node logs"`
-	MaxPerFile int    `json:"maxPerFile,omitempty" jsonschema:"Maximum matching lines returned per file (default 15, max 50)"`
-	Format     string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
+	Workspace     string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID     string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	Query         string `json:"query" jsonschema:"Required case-insensitive keyword or error message to search for"`
+	Scope         string `json:"scope,omitempty" jsonschema:"Log scope: all (default), nodes, or pods"`
+	Node          string `json:"node,omitempty" jsonschema:"Optional node name filter for node logs"`
+	Namespace     string `json:"namespace,omitempty" jsonschema:"Optional namespace filter for pod logs"`
+	Pod           string `json:"pod,omitempty" jsonschema:"Optional case-insensitive substring filter on pod log path/filename"`
+	MaxPerFile    int    `json:"maxPerFile,omitempty" jsonschema:"Maximum matching lines returned per file (default 15, max 50)"`
+	MaxLineLength *int   `json:"maxLineLength,omitempty" jsonschema:"Optional max characters per matched line (default 500 to protect LLM context; pass 0 for full untruncated lines)"`
+	Format        string `json:"format,omitempty" jsonschema:"Output format: markdown (default) or json"`
 }
 
 type kubeconfigInput struct {
@@ -81,14 +89,19 @@ type listResourcesInput struct {
 }
 
 type readLogTailInput struct {
-	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
-	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
-	Namespace string `json:"namespace,omitempty" jsonschema:"Pod namespace (use with podName)"`
-	PodName   string `json:"podName,omitempty" jsonschema:"Pod name (use with namespace)"`
-	Container string `json:"container,omitempty" jsonschema:"Optional container name for multi-container pods"`
-	Node      string `json:"node,omitempty" jsonschema:"Node name (use with logFile, e.g. node-1)"`
-	LogFile   string `json:"logFile,omitempty" jsonschema:"Node log file name (use with node, e.g. kubelet.log, kernel.log, containerd.log)"`
-	TailLines int    `json:"tailLines,omitempty" jsonschema:"Number of trailing lines to return (default 100, max 300)"`
+	Workspace    string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID    string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	Path         string `json:"path,omitempty" jsonschema:"Bundle-relative log path as returned by sim_diagnostics_logs (e.g. logs/<ns>/<pod>/<container>.log or nodes/<node>/logs/kubelet.log)"`
+	Namespace    string `json:"namespace,omitempty" jsonschema:"Pod namespace (use with podName when path is omitted)"`
+	PodName      string `json:"podName,omitempty" jsonschema:"Pod name (use with namespace when path is omitted)"`
+	Container    string `json:"container,omitempty" jsonschema:"Optional container name for multi-container pods"`
+	Node         string `json:"node,omitempty" jsonschema:"Node name (use with logFile when path is omitted, e.g. node-1)"`
+	LogFile      string `json:"logFile,omitempty" jsonschema:"Node log file name (use with node, e.g. kubelet.log, kernel.log, containerd.log)"`
+	AroundLine   int    `json:"aroundLine,omitempty" jsonschema:"1-based line number to inspect surrounding context (use with contextLines)"`
+	ContextLines int    `json:"contextLines,omitempty" jsonschema:"Lines before and after aroundLine (default 25, max 150)"`
+	StartLine    int    `json:"startLine,omitempty" jsonschema:"1-based inclusive start line for range reading (max 300 lines)"`
+	EndLine      int    `json:"endLine,omitempty" jsonschema:"1-based inclusive end line for range reading (max 300 lines)"`
+	TailLines    int    `json:"tailLines,omitempty" jsonschema:"Number of trailing lines when neither aroundLine nor startLine/endLine is set (default 100, max 300)"`
 }
 
 func (s *Server) newMCPHandler() http.Handler {
@@ -141,7 +154,11 @@ func (s *Server) newMCPHandler() http.Handler {
 							metaSuffix = " | " + strings.Join(metaParts, ", ")
 						}
 					}
-					fmt.Fprintf(&b, "- **`%s`** (%s, %s, ready=%v)%s\n", v.ID, v.Name, vType, v.Ready, metaSuffix)
+					statusParts := fmt.Sprintf("ready=%v", v.Ready)
+					if vType == string(model.VersionTypeSupportBundle) {
+						statusParts = fmt.Sprintf("ready=%v, running=%v", v.Ready, s.isVersionRunning(ws.Name, v))
+					}
+					fmt.Fprintf(&b, "- **`%s`** (%s, %s, %s)%s\n", v.ID, v.Name, vType, statusParts, metaSuffix)
 				}
 				b.WriteString("\n")
 			}
@@ -152,11 +169,14 @@ func (s *Server) newMCPHandler() http.Handler {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_list_vms",
 		Description: "List namespaces containing VirtualMachines and their VM names for a workspace version.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+		if in.Refresh {
+			s.invalidateVersionCache(in.Workspace, in.VersionID)
+		}
 		if _, err := s.getVersion(in.Workspace, in.VersionID); err != nil {
 			return nil, nil, err
 		}
-		exec, err := s.GetExecutor(in.Workspace, in.VersionID)
+		exec, err := s.GetExecutorContext(ctx, in.Workspace, in.VersionID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -174,15 +194,15 @@ func (s *Server) newMCPHandler() http.Handler {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_overview",
 		Description: "Run Cluster Health Overview triage covering nodes, unhealthy pods, Longhorn volumes, VMs, Harvester upgrades, warning events, and bundle namespace coverage.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, diagnostics.RunOverview)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunOverview)
 	})
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_vm",
 		Description: "Run VM 360° Inspector for a specific VirtualMachine linking VM, VMI, KubeVirt config, virt-launcher pods, migrations, PVC -> Longhorn Volume chain, Multus NADs, and events.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in vmInspectorInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, func(exec executor.Executor, version model.Version, wsName string) (*diagnostics.DiagnosticReport, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in vmInspectorInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, func(exec executor.Executor, version model.Version, wsName string) (*diagnostics.DiagnosticReport, error) {
 			return diagnostics.RunVMInspector(exec, version, wsName, strings.TrimSpace(in.Namespace), strings.TrimSpace(in.VMName))
 		})
 	})
@@ -190,47 +210,54 @@ func (s *Server) newMCPHandler() http.Handler {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_storage",
 		Description: "Run Storage / Longhorn Diagnostics covering Longhorn nodes, disk utilization, volumes, failed/mismatched replicas with instanceManagerName, and unbound PVCs/PVs.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, diagnostics.RunStorageDiagnostics)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunStorageDiagnostics)
 	})
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_upgrade",
 		Description: "Run Harvester Upgrade Diagnostics covering Upgrade CRs, Upgrade V2 UpgradePlans, ManagedCharts non-ready resources, SUC plans, upgrade jobs, and bundle upgrade log files.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, diagnostics.RunUpgradeDiagnostics)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunUpgradeDiagnostics)
 	})
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_network",
 		Description: "Run Network / VLAN Diagnostics covering ClusterNetworks, VlanConfigs, VlanStatuses (including partial node coverage), and Multus NADs.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, diagnostics.RunNetworkDiagnostics)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in workspaceVersionInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunNetworkDiagnostics)
 	})
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_drain",
 		Description: "Run Node Drain / Maintenance Blocker Diagnostics identifying cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted pods.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in drainInput) (*mcp.CallToolResult, any, error) {
-		return s.runMCPDiagnostic(in.Workspace, in.VersionID, in.Format, func(exec executor.Executor, version model.Version, wsName string) (*diagnostics.DiagnosticReport, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in drainInput) (*mcp.CallToolResult, any, error) {
+		return s.runMCPDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, func(exec executor.Executor, version model.Version, wsName string) (*diagnostics.DiagnosticReport, error) {
 			return diagnostics.RunDrainDiagnostics(exec, version, wsName, strings.TrimSpace(in.Node))
 		})
 	})
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_diagnostics_logs",
-		Description: "Search extracted support bundle node logs (kernel, kubelet, rke2, containerd) and pod logs inside code-server for a required keyword or error message.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in logScanInput) (*mcp.CallToolResult, any, error) {
+		Description: "Search extracted support bundle node logs (kernel, kubelet, rke2, containerd) and pod logs inside code-server for a required keyword or error message. Supports node, namespace, and pod filters.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in logScanInput) (*mcp.CallToolResult, any, error) {
 		version, err := s.getVersion(in.Workspace, in.VersionID)
 		if err != nil {
 			return nil, nil, err
+		}
+		maxLineLen := defaultMCPLogMaxLineLength
+		if in.MaxLineLength != nil {
+			maxLineLen = *in.MaxLineLength
 		}
 		report, err := diagnostics.RunLogScanner(*version, in.Workspace, diagnostics.LogScanOptions{
 			Query:            in.Query,
 			Scope:            in.Scope,
 			Node:             in.Node,
+			Namespace:        in.Namespace,
+			Pod:              in.Pod,
 			MaxPerFile:       in.MaxPerFile,
-			ContainerExec:    s.getCodeServerExecutor(),
+			MaxLineLength:    maxLineLen,
+			ContainerExec:    s.getCodeServerExecutorContext(ctx),
 			ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", in.Workspace, in.VersionID),
 		})
 		if err != nil {
@@ -241,7 +268,7 @@ func (s *Server) newMCPHandler() http.Handler {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_get_kubeconfig",
-		Description: "Write the workspace (or single version) kubeconfig to a local temp file (/tmp/sim-<workspace>.kubeconfig) and return its path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context.",
+		Description: "Write the workspace (or single version) kubeconfig to a local file (~/.sim-gui/data/kubeconfigs/sim-<workspace>.kubeconfig) and return its path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in kubeconfigInput) (*mcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)
@@ -359,7 +386,7 @@ func (s *Server) newMCPHandler() http.Handler {
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_list_resources",
 		Description: "Read-only list of Kubernetes resource names for any resourceType (including custom CRDs) in a workspace version.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in listResourcesInput) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listResourcesInput) (*mcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)
 		resType := strings.TrimSpace(in.ResourceType)
@@ -379,7 +406,7 @@ func (s *Server) newMCPHandler() http.Handler {
 		if _, err := s.getVersion(wsName, verID); err != nil {
 			return nil, nil, err
 		}
-		exec, err := s.GetExecutor(wsName, verID)
+		exec, err := s.GetExecutorContext(ctx, wsName, verID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -422,8 +449,8 @@ func (s *Server) newMCPHandler() http.Handler {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "sim_read_log_tail",
-		Description: "Read the last N lines of a specific Pod log (namespace + podName) or Node log file (node + logFile) from code-server, local extracted bundle, or live runtime cluster.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in readLogTailInput) (*mcp.CallToolResult, any, error) {
+		Description: "Read trailing lines or a specific line range / context around a line (aroundLine + contextLines or startLine/endLine) from a bundle-relative path (returned by sim_diagnostics_logs), Pod log (namespace + podName), or Node log file (node + logFile).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in readLogTailInput) (*mcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)
 		version, err := s.getVersion(wsName, verID)
@@ -432,25 +459,28 @@ func (s *Server) newMCPHandler() http.Handler {
 		}
 		var runtimeExec executor.Executor
 		if version.Type == model.VersionTypeRuntime {
-			runtimeExec, _ = s.GetExecutor(wsName, verID)
+			runtimeExec, _ = s.GetExecutorContext(ctx, wsName, verID)
 		}
-		pathLabel, content, err := diagnostics.ReadLogTail(*version, diagnostics.LogTailOptions{
+		res, err := diagnostics.ReadLogContent(*version, diagnostics.LogReadOptions{
+			Path:             in.Path,
 			Namespace:        in.Namespace,
 			PodName:          in.PodName,
 			Container:        in.Container,
 			Node:             in.Node,
 			LogFile:          in.LogFile,
+			AroundLine:       in.AroundLine,
+			ContextLines:     in.ContextLines,
+			StartLine:        in.StartLine,
+			EndLine:          in.EndLine,
 			TailLines:        in.TailLines,
 			RuntimeExec:      runtimeExec,
-			ContainerExec:    s.getCodeServerExecutor(),
+			ContainerExec:    s.getCodeServerExecutorContext(ctx),
 			ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", wsName, verID),
 		})
 		if err != nil {
 			return nil, nil, err
 		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "# Log Tail: `%s` (%s / %s)\n\n```text\n%s\n```\n", pathLabel, wsName, verID, strings.TrimRight(content, "\n"))
-		return textToolResult(b.String()), nil, nil
+		return textToolResult(diagnostics.FormatLogContentMarkdown(wsName, verID, res)), nil, nil
 	})
 
 	return mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
@@ -460,12 +490,15 @@ func (s *Server) newMCPHandler() http.Handler {
 	})
 }
 
-func (s *Server) runMCPDiagnostic(workspace, versionID, format string, run diagnosticRunner) (*mcp.CallToolResult, any, error) {
+func (s *Server) runMCPDiagnostic(ctx context.Context, workspace, versionID, format string, refresh bool, run diagnosticRunner) (*mcp.CallToolResult, any, error) {
+	if refresh {
+		s.invalidateVersionCache(workspace, versionID)
+	}
 	version, err := s.getVersion(workspace, versionID)
 	if err != nil {
 		return nil, nil, err
 	}
-	exec, err := s.GetExecutor(workspace, versionID)
+	exec, err := s.GetExecutorContext(ctx, workspace, versionID)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -18,7 +18,6 @@ const (
 	defaultMaxLinesPerFile = 15
 	maxLinesPerFileLimit   = 50
 	maxMatchedFiles        = 40
-	maxLineLength          = 400
 )
 
 var defaultErrorTokens = []string{
@@ -457,9 +456,6 @@ func scanLogsInContainer(exec executor.Executor, containerBaseDir string, data *
 			if colonIdx > 0 {
 				ln, _ := strconv.Atoi(raw[:colonIdx])
 				txt := raw[colonIdx+1:]
-				if len(txt) > maxLineLength {
-					txt = txt[:maxLineLength] + "..."
-				}
 				currentMatch.Lines = append(currentMatch.Lines, LogLineMatch{
 					LineNumber: ln,
 					Text:       txt,
@@ -531,9 +527,6 @@ func scanLogFile(path, queryLower string, maxPerFile int) (int, []LogLineMatch) 
 			continue
 		}
 		total++
-		if len(text) > maxLineLength {
-			text = text[:maxLineLength] + "..."
-		}
 		entry := LogLineMatch{LineNumber: lineNum, Text: text}
 		if len(ring) < maxPerFile {
 			ring = append(ring, entry)

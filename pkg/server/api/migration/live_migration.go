@@ -1,8 +1,9 @@
-package api
+package migration
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"net/http"
 
 	"strings"
@@ -10,6 +11,19 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 	"gopkg.in/yaml.v3"
 )
+
+type Handler struct {
+	*core.Deps
+}
+
+func NewHandler(deps *core.Deps) *Handler {
+	return &Handler{Deps: deps}
+}
+
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/workspaces/{name}/vm-pods", h.handleGetVMPods)
+	mux.HandleFunc("POST /api/workspaces/{name}/live-migration-check", h.handleCheckLiveMigration)
+}
 
 type LiveMigrationCheckResult struct {
 	PodName                   string                    `json:"podName"`
@@ -55,7 +69,7 @@ type NodeList struct {
 	} `yaml:"items"`
 }
 
-func (s *Server) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
 		VersionID string `json:"versionID"`
@@ -72,24 +86,24 @@ func (s *Server) handleCheckLiveMigration(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	// Check if version exists
-	if !HasVersionInWorkspace(ws, req.VersionID) {
+	if !core.HasVersionInWorkspace(ws, req.VersionID) {
 		http.Error(w, "Version not found", http.StatusNotFound)
 		return
 	}
 
-	result := s.checkLiveMigration(name, req.VersionID, req.Namespace, req.PodName)
+	result := h.CheckLiveMigration(name, req.VersionID, req.Namespace, req.PodName)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }
 
-func (s *Server) checkLiveMigration(workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
+func (h *Handler) CheckLiveMigration(workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
 	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
 		return LiveMigrationCheckResult{Error: err.Error()}
 	}
@@ -97,7 +111,7 @@ func (s *Server) checkLiveMigration(workspaceName, versionID, namespace, podName
 		return LiveMigrationCheckResult{Error: err.Error()}
 	}
 
-	exec, err := s.GetExecutor(workspaceName, versionID)
+	exec, err := h.GetExecutor(workspaceName, versionID)
 	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get executor: %v", err),

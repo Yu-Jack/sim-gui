@@ -1,6 +1,7 @@
-package api
+package diagnostics
 
 import (
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,11 +16,11 @@ type stubStore struct {
 	workspaces []model.Workspace
 }
 
-func (s *stubStore) ListWorkspaces() ([]model.Workspace, error)        { return s.workspaces, nil }
-func (s *stubStore) GetWorkspace(_ string) (*model.Workspace, error)   { return &s.workspaces[0], nil }
-func (s *stubStore) CreateWorkspace(_ model.Workspace) error           { return nil }
-func (s *stubStore) UpdateWorkspace(_ model.Workspace) error           { return nil }
-func (s *stubStore) DeleteWorkspace(_ string) error                    { return nil }
+func (s *stubStore) ListWorkspaces() ([]model.Workspace, error)      { return s.workspaces, nil }
+func (s *stubStore) GetWorkspace(_ string) (*model.Workspace, error) { return &s.workspaces[0], nil }
+func (s *stubStore) CreateWorkspace(_ model.Workspace) error         { return nil }
+func (s *stubStore) UpdateWorkspace(_ model.Workspace) error         { return nil }
+func (s *stubStore) DeleteWorkspace(_ string) error                  { return nil }
 
 func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -31,8 +32,8 @@ func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := &Server{
-		store: &stubStore{
+	h := NewHandler(&core.Deps{
+		Store: &stubStore{
 			workspaces: []model.Workspace{
 				{
 					Name: "ws",
@@ -42,10 +43,10 @@ func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 				},
 			},
 		},
-	}
+	})
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/logs/content", srv.handleGetDiagnosticsLogContent)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/logs/content", h.handleGetDiagnosticsLogContent)
 
 	// JSON range response
 	req := httptest.NewRequest(http.MethodGet, "/api/workspaces/ws/versions/v1/diagnostics/logs/content?path=nodes/node-1/logs/kubelet.log&aroundLine=3&contextLines=1", nil)

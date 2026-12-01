@@ -1,8 +1,9 @@
-package api
+package migration
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"net/http"
 	"sort"
 	"strings"
@@ -58,7 +59,7 @@ type MigrationList struct {
 	} `yaml:"items"`
 }
 
-func (s *Server) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
 		VersionID string `json:"versionID"`
@@ -83,19 +84,19 @@ func (s *Server) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	// Check if version exists
-	if !HasVersionInWorkspace(ws, req.VersionID) {
+	if !core.HasVersionInWorkspace(ws, req.VersionID) {
 		http.Error(w, "Version not found", http.StatusNotFound)
 		return
 	}
 
-	exec, err := s.GetExecutor(name, req.VersionID)
+	exec, err := h.GetExecutor(name, req.VersionID)
 	if err != nil {
 		result := VirtualMachinePodsResult{
 			VMName: req.VMName,

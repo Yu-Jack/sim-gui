@@ -1,4 +1,4 @@
-package api
+package codeserver
 
 import (
 	"archive/tar"
@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"io"
 	"net/http"
 	"os"
@@ -13,6 +14,18 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+type Handler struct {
+	*core.Deps
+}
+
+func NewHandler(deps *core.Deps) *Handler {
+	return &Handler{Deps: deps}
+}
+
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/code-server", h.handleStartCodeServer)
+}
 
 const maxExtractDepth = 5
 
@@ -217,18 +230,18 @@ func recursiveExtract(root string) error {
 	return nil
 }
 
-func (s *Server) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
 	// Validate workspace and version exist in store before touching the filesystem
-	if _, err := s.getVersion(name, versionID); err != nil {
+	if _, err := h.GetVersion(name, versionID); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	// Find bundle file
-	versionPath := filepath.Join(s.dataDir, "workspaces", name, versionID)
+	versionPath := filepath.Join(h.DataDir, "workspaces", name, versionID)
 	entries, err := os.ReadDir(versionPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -250,7 +263,7 @@ func (s *Server) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 
 	instanceName := "sim-cli-code-server"
 
-	url, _, err := s.docker.RunCodeServer(instanceName)
+	url, _, err := h.Docker.RunCodeServer(instanceName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -258,7 +271,7 @@ func (s *Server) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 
 	// Check if directory already exists in container
 	targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
-	if _, _, err := s.docker.ExecContainer(instanceName, []string{"test", "-d", targetDir}, nil); err == nil {
+	if _, _, err := h.Docker.ExecContainer(instanceName, []string{"test", "-d", targetDir}, nil); err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
 			"url": url,
@@ -319,7 +332,7 @@ func (s *Server) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Ensure parent directory exists in container
-	_, _, err = s.docker.ExecContainer(instanceName, []string{"mkdir", "-p", "/home/coder/project"}, nil)
+	_, _, err = h.Docker.ExecContainer(instanceName, []string{"mkdir", "-p", "/home/coder/project"}, nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to create directory: %v", err), http.StatusInternalServerError)
 		return
@@ -333,7 +346,7 @@ func (s *Server) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fix permissions
-	_, _, err = s.docker.ExecContainer(instanceName, []string{"sudo", "chown", "coder:coder", "-R", "/home/coder/project"}, nil)
+	_, _, err = h.Docker.ExecContainer(instanceName, []string{"sudo", "chown", "coder:coder", "-R", "/home/coder/project"}, nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to fix permissions: %v", err), http.StatusInternalServerError)
 		return

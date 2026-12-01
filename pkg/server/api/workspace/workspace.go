@@ -1,8 +1,9 @@
-package api
+package workspace
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"net/http"
 	"os"
 	"sort"
@@ -14,8 +15,30 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
-func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
-	workspaces, err := s.store.ListWorkspaces()
+type Handler struct {
+	*core.Deps
+}
+
+func NewHandler(deps *core.Deps) *Handler {
+	return &Handler{Deps: deps}
+}
+
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/workspaces", h.handleListWorkspaces)
+	mux.HandleFunc("POST /api/workspaces", h.handleCreateWorkspace)
+	mux.HandleFunc("GET /api/workspaces/{name}", h.handleGetWorkspace)
+	mux.HandleFunc("DELETE /api/workspaces/{name}", h.handleDeleteWorkspace)
+	mux.HandleFunc("PUT /api/workspaces/{name}", h.handleRenameWorkspace)
+	mux.HandleFunc("POST /api/workspaces/{name}/clean-all", h.handleCleanAllWorkspaceImages)
+	mux.HandleFunc("POST /api/clean-all", h.handleCleanAllImages)
+	mux.HandleFunc("POST /api/workspaces/{name}/resource-history", h.handleGetResourceHistory)
+	mux.HandleFunc("GET /api/workspaces/{name}/namespaces", h.handleGetNamespaces)
+	mux.HandleFunc("GET /api/workspaces/{name}/resource-types", h.handleGetResourceTypes)
+	mux.HandleFunc("GET /api/workspaces/{name}/resources", h.handleGetResources)
+}
+
+func (h *Handler) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
+	workspaces, err := h.Store.ListWorkspaces()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -24,7 +47,7 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(workspaces)
 }
 
-func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -45,7 +68,7 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Versions:    []model.Version{},
 	}
 
-	if err := s.store.CreateWorkspace(ws); err != nil {
+	if err := h.Store.CreateWorkspace(ws); err != nil {
 		if os.IsExist(err) {
 			http.Error(w, "Workspace already exists", http.StatusConflict)
 			return
@@ -59,7 +82,7 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(ws)
 }
 
-func (s *Server) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
 		Name string `json:"name"`
@@ -75,14 +98,14 @@ func (s *Server) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	ws.DisplayName = newDisplayName
-	if err := s.store.UpdateWorkspace(*ws); err != nil {
+	if err := h.Store.UpdateWorkspace(*ws); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -90,9 +113,9 @@ func (s *Server) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -100,33 +123,33 @@ func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(ws)
 }
 
-func (s *Server) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
 	// Get workspace to iterate through versions
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to get workspace: %v", err), http.StatusInternalServerError)
 		return
 	}
 
 	// Clean all versions and collect results
-	s.invalidateWorkspaceCache(name)
-	var results []CleanVersionResult
+	h.InvalidateWorkspaceCache(name)
+	var results []core.CleanVersionResult
 	for _, version := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
-		err := s.cleaner.CleanInstance(instanceName)
+		err := h.Cleaner.CleanInstance(instanceName)
 		if err == nil {
 			// Reset ready state after successful clean
-			err = s.ResetVersionReadyState(name, version.ID)
+			err = h.ResetVersionReadyState(name, version.ID)
 		}
-		results = append(results, CleanVersionResult{
+		results = append(results, core.CleanVersionResult{
 			VersionID: version.ID,
 			Error:     err,
 		})
 	}
 
-	errors := FormatCleanResults(results)
+	errors := core.FormatCleanResults(results)
 
 	if len(errors) > 0 {
 		http.Error(w, fmt.Sprintf("Some operations failed: %v", strings.Join(errors, "; ")), http.StatusInternalServerError)
@@ -136,33 +159,33 @@ func (s *Server) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	// Get all workspaces
-	workspaces, err := s.store.ListWorkspaces()
+	workspaces, err := h.Store.ListWorkspaces()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to list workspaces: %v", err), http.StatusInternalServerError)
 		return
 	}
 
 	// Clean all versions across all workspaces
-	s.clearExecCache()
-	var results []CleanVersionResult
+	h.ClearExecCache()
+	var results []core.CleanVersionResult
 	for _, ws := range workspaces {
 		for _, version := range ws.Versions {
 			instanceName := fmt.Sprintf("%s-%s", ws.Name, version.ID)
-			err := s.cleaner.CleanInstance(instanceName)
+			err := h.Cleaner.CleanInstance(instanceName)
 			if err == nil {
 				// Reset ready state after successful clean
-				err = s.ResetVersionReadyState(ws.Name, version.ID)
+				err = h.ResetVersionReadyState(ws.Name, version.ID)
 			}
-			results = append(results, CleanVersionResult{
+			results = append(results, core.CleanVersionResult{
 				VersionID: fmt.Sprintf("%s/%s", ws.Name, version.ID),
 				Error:     err,
 			})
 		}
 	}
 
-	errors := FormatCleanResults(results)
+	errors := core.FormatCleanResults(results)
 
 	if len(errors) > 0 {
 		http.Error(w, fmt.Sprintf("Some operations failed: %v", strings.Join(errors, "; ")), http.StatusInternalServerError)
@@ -179,8 +202,8 @@ type ResourceVersionResult struct {
 	Status    string `json:"status"` // "found", "not_found", "stopped", "error"
 }
 
-func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersionResult, error) {
-	ws, err := s.store.GetWorkspace(name)
+func (h *Handler) CollectResourceHistory(name, resource string) ([]ResourceVersionResult, error) {
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +213,7 @@ func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersio
 	for _, v := range ws.Versions {
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
-			containers, err := s.docker.FindRunningContainer(instanceName)
+			containers, err := h.Docker.FindRunningContainer(instanceName)
 			if err != nil || len(containers) == 0 {
 				results = append(results, ResourceVersionResult{
 					VersionID: v.ID,
@@ -201,7 +224,7 @@ func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersio
 			}
 		}
 
-		exec, err := s.GetExecutor(name, v.ID)
+		exec, err := h.GetExecutor(name, v.ID)
 		if err != nil {
 			results = append(results, ResourceVersionResult{
 				VersionID: v.ID,
@@ -273,7 +296,7 @@ func (s *Server) collectResourceHistory(name, resource string) ([]ResourceVersio
 	return results, nil
 }
 
-func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetResourceHistory(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
 		Resource string `json:"resource"`
@@ -283,7 +306,7 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	results, err := s.collectResourceHistory(name, req.Resource)
+	results, err := h.CollectResourceHistory(name, req.Resource)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -293,10 +316,10 @@ func (s *Server) handleGetResourceHistory(w http.ResponseWriter, r *http.Request
 	json.NewEncoder(w).Encode(results)
 }
 
-func (s *Server) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.URL.Query().Get("version")
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -305,14 +328,14 @@ func (s *Server) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 	var exec executor.Executor
 	if versionID != "" {
 		var err error
-		exec, err = s.GetExecutor(name, versionID)
+		exec, err = h.GetExecutor(name, versionID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
 	} else {
 		var err error
-		exec, err = utils.FindLatestAvailableExecutor(name, ws, s.docker)
+		exec, err = utils.FindLatestAvailableExecutor(name, ws, h.Docker)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -330,15 +353,15 @@ func (s *Server) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(namespaces)
 }
 
-func (s *Server) handleGetResourceTypes(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetResourceTypes(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
-	exec, err := utils.FindLatestAvailableExecutor(name, ws, s.docker)
+	exec, err := utils.FindLatestAvailableExecutor(name, ws, h.Docker)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -355,7 +378,7 @@ func (s *Server) handleGetResourceTypes(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(resources)
 }
 
-func (s *Server) handleGetResources(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetResources(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	namespace := r.URL.Query().Get("namespace")
 	resourceType := r.URL.Query().Get("resourceType")
@@ -375,7 +398,7 @@ func (s *Server) handleGetResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -390,13 +413,13 @@ func (s *Server) handleGetResources(w http.ResponseWriter, r *http.Request) {
 
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
-			containers, err := s.docker.FindRunningContainer(instanceName)
+			containers, err := h.Docker.FindRunningContainer(instanceName)
 			if err != nil || len(containers) == 0 {
 				continue
 			}
 		}
 
-		exec, err := s.GetExecutor(name, v.ID)
+		exec, err := h.GetExecutor(name, v.ID)
 		if err != nil {
 			continue
 		}
@@ -426,44 +449,44 @@ func (s *Server) handleGetResources(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(filtered)
 }
 
-func (s *Server) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := s.store.GetWorkspace(name)
+	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
 	// Cleanup all versions
-	s.invalidateWorkspaceCache(name)
+	h.InvalidateWorkspaceCache(name)
 	for _, v := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, v.ID)
 
 		// Remove container
-		if err := s.docker.RemoveContainer(instanceName); err != nil {
+		if err := h.Docker.RemoveContainer(instanceName); err != nil {
 			fmt.Printf("Failed to remove container %s: %v\n", instanceName, err)
 		}
 
 		// Remove images
-		_ = s.docker.RemoveImages(instanceName)
+		_ = h.Docker.RemoveImages(instanceName)
 
 		// Cleanup code-server directory
 		codeServerContainer := "sim-cli-code-server"
 		targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, v.ID)
-		if _, _, err := s.docker.ExecContainer(codeServerContainer, []string{"rm", "-rf", targetDir}, nil); err != nil {
+		if _, _, err := h.Docker.ExecContainer(codeServerContainer, []string{"rm", "-rf", targetDir}, nil); err != nil {
 			fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
 		}
 	}
 
 	// Remove workspace directory
-	workspacePath := fmt.Sprintf("%s/workspaces/%s", s.dataDir, name)
+	workspacePath := fmt.Sprintf("%s/workspaces/%s", h.DataDir, name)
 	if err := os.RemoveAll(workspacePath); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to remove workspace files: %v", err), http.StatusInternalServerError)
 		return
 	}
 
 	// Delete from store
-	if err := s.store.DeleteWorkspace(name); err != nil {
+	if err := h.Store.DeleteWorkspace(name); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

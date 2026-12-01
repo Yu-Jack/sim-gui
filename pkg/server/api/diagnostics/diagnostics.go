@@ -1,11 +1,10 @@
-package api
+package diagnostics
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/core"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -13,22 +12,44 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
+type Handler struct {
+	*core.Deps
+}
+
+func NewHandler(deps *core.Deps) *Handler {
+	return &Handler{Deps: deps}
+}
+
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/diagnostics/schema", h.handleGetDiagnosticsSchema)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/overview", h.handleGetDiagnosticsOverview)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/vms", h.handleGetDiagnosticsVMs)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/migration-vms", h.handleGetDiagnosticsMigrationVMs)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/vm", h.handleGetDiagnosticsVM)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/storage", h.handleGetDiagnosticsStorage)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/upgrade", h.handleGetDiagnosticsUpgrade)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/network", h.handleGetDiagnosticsNetwork)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/drain", h.handleGetDiagnosticsDrain)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/logs", h.handleGetDiagnosticsLogs)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/logs/content", h.handleGetDiagnosticsLogContent)
+}
+
 type diagnosticRunner func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error)
 
-func (s *Server) prepareVersionExecutor(r *http.Request) (string, string, *model.Version, executor.Executor, int, error) {
+func (h *Handler) prepareVersionExecutor(r *http.Request) (string, string, *model.Version, executor.Executor, int, error) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true") {
-		s.invalidateVersionCache(name, versionID)
+		h.InvalidateVersionCache(name, versionID)
 	}
 
-	version, err := s.getVersion(name, versionID)
+	version, err := h.GetVersion(name, versionID)
 	if err != nil {
 		return name, versionID, nil, nil, http.StatusNotFound, err
 	}
 
-	exec, err := s.GetExecutorContext(r.Context(), name, versionID)
+	exec, err := h.GetExecutorContext(r.Context(), name, versionID)
 	if err != nil {
 		return name, versionID, version, nil, http.StatusBadRequest, err
 	}
@@ -36,8 +57,8 @@ func (s *Server) prepareVersionExecutor(r *http.Request) (string, string, *model
 	return name, versionID, version, exec, http.StatusOK, nil
 }
 
-func (s *Server) runDiagnosticHandler(w http.ResponseWriter, r *http.Request, run diagnosticRunner) {
-	name, _, version, exec, statusCode, err := s.prepareVersionExecutor(r)
+func (h *Handler) runDiagnosticHandler(w http.ResponseWriter, r *http.Request, run diagnosticRunner) {
+	name, _, version, exec, statusCode, err := h.prepareVersionExecutor(r)
 	if err != nil {
 		http.Error(w, err.Error(), statusCode)
 		return
@@ -52,17 +73,17 @@ func (s *Server) runDiagnosticHandler(w http.ResponseWriter, r *http.Request, ru
 	writeDiagnosticResponse(w, r, report)
 }
 
-func (s *Server) handleGetDiagnosticsSchema(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetDiagnosticsSchema(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(diagnostics.BuildSchema())
 }
 
-func (s *Server) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Request) {
-	s.runDiagnosticHandler(w, r, diagnostics.RunOverview)
+func (h *Handler) handleGetDiagnosticsOverview(w http.ResponseWriter, r *http.Request) {
+	h.runDiagnosticHandler(w, r, diagnostics.RunOverview)
 }
 
-func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request) {
-	_, _, _, exec, statusCode, err := s.prepareVersionExecutor(r)
+func (h *Handler) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request) {
+	_, _, _, exec, statusCode, err := h.prepareVersionExecutor(r)
 	if err != nil {
 		http.Error(w, err.Error(), statusCode)
 		return
@@ -78,8 +99,8 @@ func (s *Server) handleGetDiagnosticsVMs(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(inv)
 }
 
-func (s *Server) handleGetDiagnosticsMigrationVMs(w http.ResponseWriter, r *http.Request) {
-	_, _, _, exec, statusCode, err := s.prepareVersionExecutor(r)
+func (h *Handler) handleGetDiagnosticsMigrationVMs(w http.ResponseWriter, r *http.Request) {
+	_, _, _, exec, statusCode, err := h.prepareVersionExecutor(r)
 	if err != nil {
 		http.Error(w, err.Error(), statusCode)
 		return
@@ -95,7 +116,7 @@ func (s *Server) handleGetDiagnosticsMigrationVMs(w http.ResponseWriter, r *http
 	json.NewEncoder(w).Encode(inv)
 }
 
-func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) {
 	namespace := strings.TrimSpace(r.URL.Query().Get("namespace"))
 	vmName := strings.TrimSpace(r.URL.Query().Get("vmName"))
 	if vmName == "" {
@@ -106,43 +127,31 @@ func (s *Server) handleGetDiagnosticsVM(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
+	h.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
 		return diagnostics.RunVMInspector(exec, version, workspaceName, namespace, vmName)
 	})
 }
 
-func (s *Server) handleGetDiagnosticsStorage(w http.ResponseWriter, r *http.Request) {
-	s.runDiagnosticHandler(w, r, diagnostics.RunStorageDiagnostics)
+func (h *Handler) handleGetDiagnosticsStorage(w http.ResponseWriter, r *http.Request) {
+	h.runDiagnosticHandler(w, r, diagnostics.RunStorageDiagnostics)
 }
 
-func (s *Server) handleGetDiagnosticsUpgrade(w http.ResponseWriter, r *http.Request) {
-	s.runDiagnosticHandler(w, r, diagnostics.RunUpgradeDiagnostics)
+func (h *Handler) handleGetDiagnosticsUpgrade(w http.ResponseWriter, r *http.Request) {
+	h.runDiagnosticHandler(w, r, diagnostics.RunUpgradeDiagnostics)
 }
 
-func (s *Server) handleGetDiagnosticsNetwork(w http.ResponseWriter, r *http.Request) {
-	s.runDiagnosticHandler(w, r, diagnostics.RunNetworkDiagnostics)
+func (h *Handler) handleGetDiagnosticsNetwork(w http.ResponseWriter, r *http.Request) {
+	h.runDiagnosticHandler(w, r, diagnostics.RunNetworkDiagnostics)
 }
 
-func (s *Server) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetDiagnosticsDrain(w http.ResponseWriter, r *http.Request) {
 	targetNode := strings.TrimSpace(r.URL.Query().Get("node"))
-	s.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
+	h.runDiagnosticHandler(w, r, func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error) {
 		return diagnostics.RunDrainDiagnostics(exec, version, workspaceName, targetNode)
 	})
 }
 
-func parseOptionalIntQuery(r *http.Request, key string) int {
-	raw := strings.TrimSpace(r.URL.Query().Get(key))
-	if raw == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
@@ -151,7 +160,7 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	version, err := s.getVersion(name, versionID)
+	version, err := h.GetVersion(name, versionID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -163,9 +172,9 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 		Namespace:        r.URL.Query().Get("namespace"),
 		Pod:              r.URL.Query().Get("pod"),
 		Scope:            r.URL.Query().Get("scope"),
-		MaxPerFile:       parseOptionalIntQuery(r, "maxPerFile"),
-		MaxLineLength:    parseOptionalIntQuery(r, "maxLineLength"),
-		ContainerExec:    s.getCodeServerExecutorContext(r.Context()),
+		MaxPerFile:       core.ParseOptionalIntQuery(r, "maxPerFile"),
+		MaxLineLength:    core.ParseOptionalIntQuery(r, "maxLineLength"),
+		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
 		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
 	})
 	if err != nil {
@@ -176,11 +185,11 @@ func (s *Server) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Request
 	writeDiagnosticResponse(w, r, report)
 }
 
-func (s *Server) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
-	version, err := s.getVersion(name, versionID)
+	version, err := h.GetVersion(name, versionID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -188,7 +197,7 @@ func (s *Server) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.R
 
 	var runtimeExec executor.Executor
 	if version.Type == model.VersionTypeRuntime {
-		runtimeExec, _ = s.GetExecutorContext(r.Context(), name, versionID)
+		runtimeExec, _ = h.GetExecutorContext(r.Context(), name, versionID)
 	}
 
 	podName := strings.TrimSpace(r.URL.Query().Get("podName"))
@@ -203,13 +212,13 @@ func (s *Server) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.R
 		Container:        r.URL.Query().Get("container"),
 		Node:             r.URL.Query().Get("node"),
 		LogFile:          r.URL.Query().Get("logFile"),
-		AroundLine:       parseOptionalIntQuery(r, "aroundLine"),
-		ContextLines:     parseOptionalIntQuery(r, "contextLines"),
-		StartLine:        parseOptionalIntQuery(r, "startLine"),
-		EndLine:          parseOptionalIntQuery(r, "endLine"),
-		TailLines:        parseOptionalIntQuery(r, "tailLines"),
+		AroundLine:       core.ParseOptionalIntQuery(r, "aroundLine"),
+		ContextLines:     core.ParseOptionalIntQuery(r, "contextLines"),
+		StartLine:        core.ParseOptionalIntQuery(r, "startLine"),
+		EndLine:          core.ParseOptionalIntQuery(r, "endLine"),
+		TailLines:        core.ParseOptionalIntQuery(r, "tailLines"),
 		RuntimeExec:      runtimeExec,
-		ContainerExec:    s.getCodeServerExecutorContext(r.Context()),
+		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
 		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
 	})
 	if err != nil {
@@ -217,7 +226,7 @@ func (s *Server) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if wantsMarkdown(r) {
+	if core.WantsMarkdown(r) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Write([]byte(diagnostics.FormatLogContentMarkdown(name, versionID, res)))
 		return
@@ -226,49 +235,8 @@ func (s *Server) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.R
 	json.NewEncoder(w).Encode(res)
 }
 
-func (s *Server) getCodeServerExecutor() executor.Executor {
-	return s.getCodeServerExecutorContext(context.Background())
-}
-
-func (s *Server) getCodeServerExecutorContext(ctx context.Context) executor.Executor {
-	if s.docker == nil {
-		return nil
-	}
-	const codeServerInstance = "sim-cli-code-server"
-	containers, err := s.docker.FindRunningContainer(codeServerInstance)
-	if err != nil || len(containers) == 0 {
-		return nil
-	}
-	return executor.WithContext(ctx, executor.NewContainerExecutor(s.docker, codeServerInstance))
-}
-
-func (s *Server) getVersion(workspaceName, versionID string) (*model.Version, error) {
-	ws, err := s.store.GetWorkspace(workspaceName)
-	if err != nil {
-		return nil, err
-	}
-	for i := range ws.Versions {
-		if ws.Versions[i].ID == versionID {
-			return &ws.Versions[i], nil
-		}
-	}
-	return nil, fmt.Errorf("version %s not found in workspace %s", versionID, workspaceName)
-}
-
-func wantsMarkdown(r *http.Request) bool {
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
-	if format == "markdown" || format == "md" {
-		return true
-	}
-	if format == "json" {
-		return false
-	}
-	accept := strings.ToLower(r.Header.Get("Accept"))
-	return strings.Contains(accept, "text/markdown")
-}
-
 func writeDiagnosticResponse(w http.ResponseWriter, r *http.Request, report *diagnostics.DiagnosticReport) {
-	if wantsMarkdown(r) {
+	if core.WantsMarkdown(r) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Write([]byte(diagnostics.FormatMarkdown(report)))
 		return

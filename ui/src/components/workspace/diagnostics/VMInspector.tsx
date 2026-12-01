@@ -12,6 +12,7 @@ import {
   Cpu,
   Server,
   Share2,
+  GitBranch,
 } from 'lucide-react';
 import {
   getDiagnosticsVMInventory,
@@ -36,6 +37,7 @@ interface VMInspectorProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialSelection?: VMSelection;
+  onOpenMigration?: (selection: VMSelection) => void;
 }
 
 type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
@@ -46,6 +48,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   selectedVersion,
   onVersionChange,
   initialSelection,
+  onOpenMigration,
 }) => {
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [vmName, setVmName] = useState(initialSelection?.vmName || '');
@@ -212,7 +215,17 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
         </div>
 
         {report && (
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 flex-wrap">
+            {data && migrations.length > 0 && onOpenMigration && (
+              <button
+                type="button"
+                onClick={() => onOpenMigration({ namespace: data.vm.namespace, vmName: data.vm.name })}
+                className="inline-flex items-center px-3 py-1.5 border border-indigo-200 text-xs font-medium rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+              >
+                <GitBranch className="h-3.5 w-3.5 mr-1.5" />
+                Check Live Migration →
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopyMarkdown}
@@ -326,7 +339,16 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
             </div>
 
             <div className="overflow-x-auto">
-              {detailTab === 'topology' && <VMTopology data={data} />}
+              {detailTab === 'topology' && (
+                <VMTopology
+                  data={data}
+                  onOpenMigration={
+                    onOpenMigration
+                      ? () => onOpenMigration({ namespace: data.vm.namespace, vmName: data.vm.name })
+                      : undefined
+                  }
+                />
+              )}
 
               {detailTab === 'storage' && (
                 volumes.length === 0 ? (
@@ -481,7 +503,18 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                   </div>
 
                   <div>
-                    <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-700">Live Migrations (VMIM)</div>
+                    <div className="px-4 py-2 bg-gray-50 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-gray-700">Live Migrations (VMIM)</span>
+                      {migrations.length > 0 && onOpenMigration && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMigration({ namespace: data.vm.namespace, vmName: data.vm.name })}
+                          className="inline-flex items-center text-xs font-medium text-indigo-700 hover:underline"
+                        >
+                          Check Live Migration →
+                        </button>
+                      )}
+                    </div>
                     {migrations.length === 0 ? (
                       <div className="p-4 text-sm text-gray-500">No migration history found for this VM.</div>
                     ) : (

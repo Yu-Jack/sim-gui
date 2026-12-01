@@ -17,6 +17,7 @@ import type { VMInspectorData } from '../../../api/client';
 
 interface VMTopologyProps {
   data: VMInspectorData;
+  onOpenMigration?: () => void;
 }
 
 const formatBytes = (bytes?: number): string => {
@@ -39,7 +40,7 @@ const robustnessClass = (rob?: string) => {
   return 'bg-gray-100 text-gray-700 border-gray-200';
 };
 
-export const VMTopology: React.FC<VMTopologyProps> = ({ data }) => {
+export const VMTopology: React.FC<VMTopologyProps> = ({ data, onOpenMigration }) => {
   const volumes = data.volumes ?? [];
   const pods = data.pods ?? [];
   const migrations = data.migrations ?? [];
@@ -156,9 +157,20 @@ export const VMTopology: React.FC<VMTopologyProps> = ({ data }) => {
 
           {/* Live Migrations */}
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase mb-2">
-              <GitBranch className="h-4 w-4 text-amber-600" />
-              Live Migrations ({migrations.length})
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-gray-500 uppercase">
+                <GitBranch className="h-4 w-4 text-amber-600" />
+                Live Migrations ({migrations.length})
+              </div>
+              {migrations.length > 0 && onOpenMigration && (
+                <button
+                  type="button"
+                  onClick={onOpenMigration}
+                  className="text-xs font-medium text-indigo-600 hover:text-indigo-800 hover:underline shrink-0"
+                >
+                  Check →
+                </button>
+              )}
             </div>
             {migrations.length === 0 ? (
               <div className="text-xs text-gray-400 italic">No migration records</div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Loader2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, AlertCircle, Monitor } from 'lucide-react';
 import { checkLiveMigration, getDiagnosticsMigrationVMInventory, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import type { Version } from '../../types';
@@ -12,9 +12,10 @@ interface Props {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   initialSelection?: VMSelection;
+  onOpenVM?: (selection: VMSelection) => void;
 }
 
-export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, selectedVersion, onVersionChange, initialSelection }) => {
+export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, selectedVersion, onVersionChange, initialSelection, onOpenVM }) => {
   const effectiveVersion = selectedVersion;
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [vmName, setVmName] = useState(initialSelection?.vmName || '');
@@ -273,20 +274,44 @@ export const LiveMigrationCheck: React.FC<Props> = ({ workspaceName, versions, s
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={loading || !effectiveVersion || !namespace || !vmName}
-            className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <AlertCircle className="h-4 w-4 mr-2" />}
-            {loading ? 'Searching...' : 'Search VirtualMachine'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={loading || !effectiveVersion || !namespace || !vmName}
+              className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <AlertCircle className="h-4 w-4 mr-2" />}
+              {loading ? 'Searching...' : 'Search VirtualMachine'}
+            </button>
+            {onOpenVM && namespace.trim() && vmName.trim() && (
+              <button
+                type="button"
+                onClick={() => onOpenVM({ namespace: namespace.trim(), vmName: vmName.trim() })}
+                className="inline-flex items-center px-3 py-2 border border-indigo-200 text-sm font-medium rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+              >
+                <Monitor className="h-4 w-4 mr-1.5" />
+                Inspect VM →
+              </button>
+            )}
+          </div>
         </form>
       </div>
 
       {(vmPods.length > 0 || vmMigrations.length > 0) && (
         <div className="bg-white shadow rounded-lg p-6">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Timeline for VM: {vmName}</h3>
+          <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+            <h3 className="text-lg font-medium text-gray-900">Timeline for VM: {vmName}</h3>
+            {onOpenVM && namespace.trim() && vmName.trim() && (
+              <button
+                type="button"
+                onClick={() => onOpenVM({ namespace: namespace.trim(), vmName: vmName.trim() })}
+                className="inline-flex items-center text-sm font-medium text-indigo-600 hover:text-indigo-800 hover:underline"
+              >
+                <Monitor className="h-4 w-4 mr-1.5" />
+                Inspect VM →
+              </button>
+            )}
+          </div>
           <div className="space-y-2">
             {getMergedTimeline().map((item, idx) => {
               if (item.type === 'pod') {

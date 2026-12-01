@@ -104,6 +104,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialSelection={vmSelection}
+          onOpenMigration={(selection) => openVM('migration', selection)}
         />
       )}
 
@@ -165,6 +166,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({ workspaceName, version
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           initialSelection={vmSelection}
+          onOpenVM={(selection) => openVM('vm', selection)}
         />
       )}
     </div>

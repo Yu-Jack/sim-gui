@@ -91,3 +91,12 @@ The `server` command starts the API and UI server.
 ## Development
 
 For development setup and contributing guidelines, please see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Release Workflow
+
+- Push an RC tag such as `v1.2.3-rc1` to automatically build binaries, create a
+  pre-release, and upload the binaries and checksums to it.
+- For other tags, publish a release manually on GitHub (choosing whether it is a
+  pre-release). Publication triggers the build and uploads assets to that release.
+- To retry an existing release, rerun the workflow or use **Run workflow** with
+  its tag. Existing assets are replaced without changing release metadata.

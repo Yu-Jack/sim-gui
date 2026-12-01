@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - "v*.*.*-rc*"
   release:
     types: [published]
   workflow_dispatch:
@@ -13,11 +16,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -66,6 +73,19 @@ jobs:
 
           (cd dist && sha256sum sim-gui-* > checksums.txt)
           ls -lh dist/
+
+      - name: Create RC pre-release if needed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_TAGS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].tag_name')
+          if grep -Fxq -- "${RELEASE_TAG}" <<< "${RELEASE_TAGS}"; then
+            echo "Release already exists; uploading assets without changing its metadata."
+          else
+            gh release create "${RELEASE_TAG}" --verify-tag --prerelease \
+              --title "${RELEASE_TAG}" --generate-notes
+          fi
 
       - name: Upload binaries to GitHub Release
         env:

@@ -1,14 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Loader2,
-  XCircle,
-  HardDrive,
-  Server,
-  Layers,
-  Database,
-  Search,
-  X,
-} from 'lucide-react';
+import { Loader2, XCircle, Search, X } from 'lucide-react';
 import {
   getDiagnosticsStorage,
   getDiagnosticsStorageMarkdown,
@@ -19,8 +10,12 @@ import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
 import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from '../shared/utils';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
-import { formatBytes } from '../../../utils/format';
+import type { ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { StorageSummaryCards, type StorageDetailTab } from './StorageSummaryCards';
+import { StorageVolumesTab } from './StorageVolumesTab';
+import { StorageDisksTab } from './StorageDisksTab';
+import { StorageReplicasTab } from './StorageReplicasTab';
+import { StoragePVCsTab } from './StoragePVCsTab';
 
 interface StorageDiagnosticsProps {
   workspaceName: string;
@@ -31,8 +26,6 @@ interface StorageDiagnosticsProps {
   onOpenVM?: (selection: VMSelection) => void;
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
-
-type StorageDetailTab = 'volumes' | 'disks' | 'replicas' | 'pvcs';
 
 export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
   workspaceName,
@@ -115,86 +108,11 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
             summary={report.summary}
           />
 
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <button
-              onClick={() => setDetailTab('disks')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 ${
-                detailTab === 'disks' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Longhorn Nodes / Disks</span>
-                <Server className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-gray-900">
-                  {data.summary.longhornNodesReady}/{data.summary.longhornNodesTotal}
-                </span>
-                <span className="text-xs text-gray-500">nodes ready</span>
-              </div>
-              {data.summary.disksUnhealthy > 0 && (
-                <p className="text-xs text-red-600 mt-1">{data.summary.disksUnhealthy} disk(s) unhealthy/full</p>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDetailTab('volumes')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 ${
-                detailTab === 'volumes' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Longhorn Volumes</span>
-                <HardDrive className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-gray-900">{data.summary.volumesTotal}</span>
-                <span className="text-xs text-green-700">{data.summary.volumesHealthy} healthy</span>
-              </div>
-              {(data.summary.volumesFaulted > 0 || data.summary.volumesDegraded > 0) && (
-                <p className="text-xs text-red-600 mt-1">
-                  {data.summary.volumesFaulted} faulted · {data.summary.volumesDegraded} degraded
-                </p>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDetailTab('replicas')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 ${
-                detailTab === 'replicas' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Failed Replicas</span>
-                <Layers className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className={`text-2xl font-bold ${data.summary.replicasFailed > 0 ? 'text-red-600' : 'text-gray-900'}`}>
-                  {data.summary.replicasFailed}
-                </span>
-                <span className="text-xs text-gray-500">/ {data.summary.replicasTotal} total</span>
-              </div>
-            </button>
-
-            <button
-              onClick={() => setDetailTab('pvcs')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 ${
-                detailTab === 'pvcs' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Unbound PVCs</span>
-                <Database className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className={`text-2xl font-bold ${data.summary.pvcsUnbound > 0 ? 'text-yellow-700' : 'text-gray-900'}`}>
-                  {data.summary.pvcsUnbound}
-                </span>
-                <span className="text-xs text-gray-500">/ {data.summary.pvcsTotal} total</span>
-              </div>
-            </button>
-          </div>
+          <StorageSummaryCards
+            summary={data.summary}
+            activeTab={detailTab}
+            onSelectTab={setDetailTab}
+          />
 
           <DiagnosticFindingsPanel
             findings={report.findings}
@@ -264,227 +182,22 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
 
             <div className="overflow-x-auto">
               {detailTab === 'volumes' && (
-                displayedVolumes.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No Longhorn volumes match this filter.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Volume</th>
-                        <th className="px-4 py-2.5 text-left">State</th>
-                        <th className="px-4 py-2.5 text-left">Robustness</th>
-                        <th className="px-4 py-2.5 text-left">Replicas (Run/Spec)</th>
-                        <th className="px-4 py-2.5 text-left">Node</th>
-                        <th className="px-4 py-2.5 text-left">PVC</th>
-                        <th className="px-4 py-2.5 text-left">VM</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {displayedVolumes.map((v) => (
-                        <tr key={v.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{
-                                resourceType: 'volumes.longhorn.io',
-                                namespace: 'longhorn-system',
-                                name: v.name,
-                              }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700">{v.state}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span
-                              className={`px-2 py-0.5 rounded font-medium ${
-                                v.robustness.toLowerCase() === 'healthy'
-                                  ? 'bg-green-100 text-green-800'
-                                  : v.robustness.toLowerCase() === 'faulted'
-                                  ? 'bg-red-100 text-red-800'
-                                  : v.robustness.toLowerCase() === 'degraded'
-                                  ? 'bg-yellow-100 text-yellow-800'
-                                  : 'bg-gray-100 text-gray-700'
-                              }`}
-                            >
-                              {v.robustness || '-'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">
-                            {v.runningReplicas}/{v.numberOfReplicas}
-                            {v.failedReplicas > 0 && (
-                              <span className="ml-1 text-red-600">({v.failedReplicas} failed)</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{v.currentNodeID || '-'}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
-                            {v.pvcName ? (
-                              <ResourceYamlLink
-                                target={{
-                                  resourceType: 'pvc',
-                                  namespace: v.pvcNamespace || 'default',
-                                  name: v.pvcName,
-                                }}
-                                onOpen={onViewResourceYaml}
-                              >
-                                {v.pvcNamespace}/{v.pvcName}
-                              </ResourceYamlLink>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs">
-                            {v.vmName ? (
-                              onOpenVM ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenVM({
-                                      namespace: v.vmNamespace || v.pvcNamespace || 'default',
-                                      vmName: v.vmName!,
-                                    })
-                                  }
-                                  className="text-indigo-700 hover:underline text-left"
-                                >
-                                  {v.vmNamespace}/{v.vmName} →
-                                </button>
-                              ) : (
-                                `${v.vmNamespace}/${v.vmName}`
-                              )
-                            ) : (
-                              <span className="text-gray-400">-</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <StorageVolumesTab
+                  volumes={displayedVolumes}
+                  onOpenVM={onOpenVM}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
-
               {detailTab === 'disks' && (
-                allDisks.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No Longhorn node disks found.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Node</th>
-                        <th className="px-4 py-2.5 text-left">Disk / Path</th>
-                        <th className="px-4 py-2.5 text-left">Status</th>
-                        <th className="px-4 py-2.5 text-left">Available / Max</th>
-                        <th className="px-4 py-2.5 text-right">Used %</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {allDisks.map((d) => (
-                        <tr key={`${d.nodeName}/${d.diskName}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{
-                                resourceType: 'nodes.longhorn.io',
-                                namespace: 'longhorn-system',
-                                name: d.nodeName,
-                                label: `Longhorn Node ${d.nodeName}`,
-                              }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <div className="font-mono text-gray-900">{d.diskName}</div>
-                            <div className="text-gray-500 font-mono text-[11px]">{d.path}</div>
-                          </td>
-                          <td className="px-4 py-2.5 text-xs space-x-1">
-                            <span className={`px-2 py-0.5 rounded font-medium ${d.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                              {d.ready ? 'Ready' : 'NotReady'}
-                            </span>
-                            <span className={`px-2 py-0.5 rounded font-medium ${d.schedulable ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                              {d.schedulable ? 'Schedulable' : 'Unschedulable'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
-                            {formatBytes(d.storageAvailable)} / {formatBytes(d.storageMaximum)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold">
-                            <span className={d.usedPercent >= 95 ? 'text-red-600' : d.usedPercent >= 85 ? 'text-yellow-700' : 'text-gray-800'}>
-                              {d.usedPercent.toFixed(1)}%
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <StorageDisksTab disks={allDisks} onViewResourceYaml={onViewResourceYaml} />
               )}
-
               {detailTab === 'replicas' && (
-                data.failedReplicas.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No failed Longhorn replicas.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Replica</th>
-                        <th className="px-4 py-2.5 text-left">Volume</th>
-                        <th className="px-4 py-2.5 text-left">Node</th>
-                        <th className="px-4 py-2.5 text-left">Desire → Current</th>
-                        <th className="px-4 py-2.5 text-left">Instance Manager</th>
-                        <th className="px-4 py-2.5 text-left">Failed At</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.failedReplicas.map((r) => (
-                        <tr key={r.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{
-                                resourceType: 'replicas.longhorn.io',
-                                namespace: 'longhorn-system',
-                                name: r.name,
-                              }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{r.volumeName}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{r.nodeID || '-'}</td>
-                          <td className="px-4 py-2.5 text-xs text-red-700 font-medium">
-                            {r.desireState ? `${r.desireState} → ` : ''}{r.currentState}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{r.instanceManagerName || '-'}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.failedAt || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <StorageReplicasTab
+                  replicas={data.failedReplicas}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
-
-              {detailTab === 'pvcs' && (
-                data.unboundPVCs.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">All PVCs are Bound.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Namespace</th>
-                        <th className="px-4 py-2.5 text-left">PVC</th>
-                        <th className="px-4 py-2.5 text-left">Phase</th>
-                        <th className="px-4 py-2.5 text-left">StorageClass</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.unboundPVCs.map((p) => (
-                        <tr key={`${p.namespace}/${p.name}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.namespace}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{p.name}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">{p.phase}</span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.storageClass || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
-              )}
+              {detailTab === 'pvcs' && <StoragePVCsTab pvcs={data.unboundPVCs} />}
             </div>
           </div>
         </>

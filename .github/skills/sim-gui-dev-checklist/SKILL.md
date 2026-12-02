@@ -18,7 +18,32 @@ Maintain an acyclic, layered package structure:
 - `pkg/server/diagnostics/*`: Independent domain subpackages (`overview`, `vm`, `storage`, `upgrade`, `network`, `drain`, `logs`) depending **only** on `pkg/server/diagnostics/common`; `pkg/server/diagnostics` is a thin facade + schema package.
 - `pkg/docker`: Pure Docker primitives only — no imports from `pkg/server/*`, no workspace/version business logic.
 
-## 2. Reliability & Correctness Guardrails
+## 2. Frontend Architecture & Refactoring Guidelines (`ui/src`)
+
+Follow the same **layer-by-feature + unidirectional dependency** design in the React/TypeScript frontend:
+
+### Directory Layout & Dependency Direction
+Dependencies must flow strictly downward (never upward or sideways into sibling internals):
+
+```text
+types/ & utils/ & api/  ──▶  components/ & contexts/  ──▶  features/  ──▶  App.tsx
+```
+
+- `ui/src/api/`: Domain-split API client mirroring `pkg/server/api/` (`http.ts`, `workspaces.ts`, `resources.ts`, `codeserver.ts`, `system.ts`, `diagnostics/{types,overview,vm,storage,upgrade,network,drain,logs,index}.ts`) re-exported through `ui/src/api/index.ts`. Do **not** add monolithic `client.ts` files.
+- `ui/src/types/`: Shared domain models (`Workspace`, `Version`, `UpdateStatus`) and cross-feature navigation selection types (`VMSelection`, `LogScanSelection`, `ResourceHistorySelection`, `NodeExplorerSelection`) so `components/` and sibling `features/` stay decoupled.
+- `ui/src/utils/`: Pure, framework-light helpers (`errors.ts`, `format.ts`, `highlight.tsx`, `yamlHighlight.tsx`, `workspace.ts`).
+- `ui/src/components/`: Cross-feature reusable UI primitives (`ContextDrawer`, `ResourceYamlDrawer`, `SearchableDropdown`, `ConfirmDialog`, `Layout`, `Toast`, `UpdateNotification`). Must **never** import from `ui/src/features/`.
+- `ui/src/features/`: Feature-owned folders (`workspaces/`, `resource-history/`, `node-explorer/`, `live-migration/`, `diagnostics/`).
+  - `ui/src/features/diagnostics/`: Shell (`index.tsx`), shared components/hooks (`shared/`), and one folder per diagnostic module (`overview/`, `vm-inspector/`, `storage/`, `upgrade/`, `network/`, `drain/`, `logs/`).
+
+### Component Decomposition Conventions
+- **Orchestrator `index.tsx`**: Each feature folder exposes its main entry via `index.tsx`, keeping it focused on layout/tab orchestration rather than inline table or form markup.
+- **Per-tab / per-section sub-components**: Split large feature views into focused sub-components (e.g., `*SummaryCards.tsx`, `*Tab.tsx`, `*QueryBar.tsx`, `*MatchCard.tsx`, `*Tables.tsx`). For multi-layer views like `vm-inspector/topology/`, nest a subfolder with `index.tsx` as the layer skeleton plus one component per layer (`VMNodeCard`, `RuntimeTopologySection`, `StorageTopologySection`, `NetworkTopologySection`).
+- **Custom hooks & helpers**: Extract complex state/fetch/clipboard workflows into `use<Feature>.ts` (e.g., `useVMInspector.ts`) and deduplicate feature-local formatting/parsing into `helpers.ts` (or `ui/src/utils/` if shared across features).
+- **ESLint / React Compiler rules**: Keep pure utility functions out of component files (`react-refresh/only-export-components`), destructure optional object props into locals before `useCallback` dependencies (`react-hooks/preserve-manual-memoization`), and avoid synchronous `setState` directly inside effects where avoidable (`react-hooks/set-state-in-effect`).
+- **Gitignore caveat**: `ui/.gitignore` must keep `/logs` root-scoped (not bare `logs`) so files under `ui/src/features/diagnostics/logs/` are never accidentally ignored.
+
+## 3. Reliability & Correctness Guardrails
 
 ### Store & Concurrency Safety
 - Persist JSON store updates via same-directory temp file + `Sync()` + atomic `os.Rename`.
@@ -41,7 +66,7 @@ Maintain an acyclic, layered package structure:
 - Always pass request/MCP `ctx` and use `Service.GetExecutorContext(ctx, ...)` or `Service.GetLatestAvailableExecutorContext(ctx, ...)` so `ExecCache` and cancellation are applied consistently.
 - Avoid N+1 `kubectl get` loops when a single list response already contains the needed objects (parse items directly from list JSON/YAML).
 
-## 3. Pre-Commit Verification Script & Commands
+## 4. Pre-Commit Verification Script & Commands
 
 Run the bundled verification script before committing:
 
@@ -50,7 +75,7 @@ Run the bundled verification script before committing:
 ```
 
 Options:
-- `--ui`: force running `npm --prefix ui run lint` (otherwise auto-runs when `ui/` has uncommitted changes)
+- `--ui`: force running frontend checks (otherwise auto-runs when `ui/` has uncommitted changes)
 - `--skip-deadcode`: skip `deadcode` during rapid local iteration (do **not** skip before final commit after refactoring)
 
 The script automates five checks (using `. ./pkg/...`, **not** `./...`, because `ui/node_modules/flatted/golang/...` lives under `ui/node_modules`):
@@ -58,4 +83,4 @@ The script automates five checks (using `. ./pkg/...`, **not** `./...`, because 
 2. **Build & static vet**: `go build . ./pkg/... && go vet . ./pkg/...`
 3. **Tests with race detector**: `go test -race -short -count=1 . ./pkg/...`
 4. **Dead-code check**: `go run golang.org/x/tools/cmd/deadcode@latest -test . ./pkg/...` (also manually review superseded interface methods or wrappers with zero production callers).
-5. **Frontend lint**: `npm --prefix ui run lint` when `ui/` changes or `--ui` is passed.
+5. **Frontend boundary, lint & build**: verifies `ui/src/{components,api,utils,types}` never import `features/`, then runs `npm --prefix ui run lint` and `npm --prefix ui run build` when `ui/` changes or `--ui` is passed.

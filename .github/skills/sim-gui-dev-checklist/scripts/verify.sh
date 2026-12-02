@@ -95,7 +95,7 @@ else
   echo "OK: 0 unreachable functions."
 fi
 
-echo "==> [5/5] Frontend lint check..."
+echo "==> [5/5] Frontend boundary, lint & build check..."
 if [[ "$RUN_UI" == "false" ]]; then
   if git status --porcelain -- ui/ 2>/dev/null | grep -q .; then
     RUN_UI=true
@@ -103,8 +103,15 @@ if [[ "$RUN_UI" == "false" ]]; then
 fi
 
 if [[ "$RUN_UI" == "true" ]]; then
+  UI_BOUNDARY_ERR="$(grep -rnE "from ['\"](\.\./)+features(/|['\"])" ui/src/components ui/src/api ui/src/utils ui/src/types 2>/dev/null || true)"
+  if [[ -n "$UI_BOUNDARY_ERR" ]]; then
+    echo "FAIL: frontend layer boundary violation (shared layers must not import from features/):"
+    echo "$UI_BOUNDARY_ERR"
+    exit 1
+  fi
   npm --prefix ui run lint
-  echo "OK: frontend lint passed."
+  npm --prefix ui run build
+  echo "OK: frontend boundary, lint & build passed."
 else
   echo "SKIP: no ui/ changes detected (pass --ui to force)."
 fi

@@ -1,4 +1,4 @@
-# sim-gui
+# Support Bundle Diagnostic Dashboard
 
 A local-first web UI, diagnostics suite, and MCP server for exploring and troubleshooting Harvester support bundles and live clusters.
 

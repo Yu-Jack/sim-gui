@@ -125,6 +125,7 @@ func processSupportBundleUpload(files []*multipart.FileHeader, versionPath, vers
 	}
 
 	if err := utils.Unzip(bundlePath, extractPath); err != nil {
+		_ = os.RemoveAll(extractPath)
 		return nil, fmt.Errorf("failed to extract: %v", err)
 	}
 

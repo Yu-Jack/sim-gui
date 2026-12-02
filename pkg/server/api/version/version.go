@@ -33,12 +33,16 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/clean-image", h.handleCleanVersionImage)
 }
 
+const maxUploadRequestBytes int64 = 4 << 30 // 4 GiB total request body limit
+
 func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if _, err := h.Store.GetWorkspace(name); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBytes)
 
 	// Parse multipart form before acquiring workspace lock so slow network I/O
 	// does not block other operations on this workspace.

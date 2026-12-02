@@ -190,3 +190,58 @@ func TestImportBundles_MetadataTimestampFallback(t *testing.T) {
 		t.Fatalf("expected a_later.zip as v2, got %+v", res.Versions[1])
 	}
 }
+
+func TestImportBundles_HyphenPartSuffixesAndDashTimestamp(t *testing.T) {
+	srcDir := t.TempDir()
+	dataDir := t.TempDir()
+
+	tmpZip := filepath.Join(srcDir, "tmp.zip")
+	writeMiniBundleZip(t, tmpZip, map[string]string{"metadata.yaml": "bundleName: example\n"})
+	raw, err := os.ReadFile(tmpZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(tmpZip)
+
+	p1 := len(raw) / 3
+	p2 := (2 * len(raw)) / 3
+	prefix := filepath.Join(srcDir, "harvester-supportbundle-harvester-example-test-v1.6.1-2026-01-20-16-00-00")
+	if err := os.WriteFile(prefix+"-partaa", raw[:p1], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prefix+"-partab", raw[p1:p2], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prefix+"-partac", raw[p2:], 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := jsonstore.NewJSONStore(filepath.Join(dataDir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: st, DataDir: dataDir}
+	noStart := false
+
+	res, err := svc.ImportBundles(context.Background(), ImportBundlesRequest{
+		Paths:     []string{prefix + "-partac", prefix + "-partaa", prefix + "-partab"},
+		Workspace: "example-v161",
+		AutoStart: &noStart,
+	})
+	if err != nil {
+		t.Fatalf("ImportBundles failed for -partaa/-partab/-partac: %v", err)
+	}
+	if len(res.Versions) != 1 {
+		t.Fatalf("expected 1 merged version, got %d", len(res.Versions))
+	}
+	v := res.Versions[0]
+	if len(v.SourceFiles) != 3 {
+		t.Fatalf("expected 3 source parts, got %d", len(v.SourceFiles))
+	}
+	if v.BundleName != "harvester-supportbundle-harvester-example-test-v1.6.1-2026-01-20-16-00-00.zip" {
+		t.Fatalf("unexpected bundle name: %q", v.BundleName)
+	}
+	if v.Timestamp != "2026-01-20T16:00:00Z" || v.TimestampSource != "filename" {
+		t.Fatalf("unexpected timestamp: %q (%s)", v.Timestamp, v.TimestampSource)
+	}
+}

@@ -56,8 +56,11 @@ type importBundleGroup struct {
 
 var (
 	// Matches trailing split-part suffixes on zip archives such as:
-	//   foo.zip.001, foo.zip.002, foo.zip.aa, foo.zip.ab, foo.zip.partaa, foo.zip.part1
-	splitZipSuffixRe = regexp.MustCompile(`(?i)^(.+\.zip)\.(?:part[a-z0-9]+|[0-9]{2,4}|[a-z]{2})$`)
+	//   foo.zip.001, foo.zip.aa, foo.zip.partaa, foo.zip-partaa, foo.zip_partaa
+	// as well as split parts without an explicit .zip extension:
+	//   foo-partaa, foo_partaa, foo.partaa, foo-part01
+	splitZipSuffixRe = regexp.MustCompile(`(?i)^(.+\.zip)[._-](?:part[a-z0-9]+|[0-9]{2,4}|[a-z]{2})$`)
+	splitPartNoZipRe = regexp.MustCompile(`(?i)^(.+?)[._-]part[a-z0-9]+$`)
 
 	// Matches Harvester support bundle names:
 	//   supportbundle_<uuid>_<timestamp>[_<suffix>]
@@ -80,6 +83,10 @@ var (
 			re:     regexp.MustCompile(`(\d{4}-\d{2}-\d{2}[T_]\d{2}-\d{2}-\d{2})`),
 			layout: "2006-01-02T15-04-05",
 			norm:   func(s string) string { return strings.Replace(s, "_", "T", 1) },
+		},
+		{
+			re:     regexp.MustCompile(`(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})`),
+			layout: "2006-01-02-15-04-05",
 		},
 		{
 			re:     regexp.MustCompile(`(\d{8}T\d{6}Z)`),
@@ -263,12 +270,29 @@ func isKubeconfigExt(filename string) bool {
 	return ext == ".kubeconfig" || ext == ".yaml" || ext == ".yml"
 }
 
+func splitBundleGroupName(filename string) (string, bool) {
+	if m := splitZipSuffixRe.FindStringSubmatch(filename); len(m) == 2 {
+		return m[1], true
+	}
+	if m := splitPartNoZipRe.FindStringSubmatch(filename); len(m) == 2 {
+		base := m[1]
+		if !strings.HasSuffix(strings.ToLower(base), ".zip") {
+			base += ".zip"
+		}
+		return base, true
+	}
+	return filename, false
+}
+
 func isSupportedImportFile(filename string) bool {
 	lower := strings.ToLower(filename)
 	if strings.HasPrefix(filename, ".") || strings.HasPrefix(filename, "._") {
 		return false
 	}
-	if strings.HasSuffix(lower, ".zip") || splitZipSuffixRe.MatchString(filename) {
+	if strings.HasSuffix(lower, ".zip") {
+		return true
+	}
+	if _, ok := splitBundleGroupName(filename); ok {
 		return true
 	}
 	return isKubeconfigExt(filename)
@@ -328,10 +352,7 @@ func groupImportSources(files []string) []importBundleGroup {
 		dir := filepath.Dir(f)
 		base := filepath.Base(f)
 
-		groupName := base
-		if m := splitZipSuffixRe.FindStringSubmatch(base); len(m) == 2 {
-			groupName = m[1]
-		}
+		groupName, _ := splitBundleGroupName(base)
 		key := filepath.Join(dir, groupName)
 		grp, exists := byKey[key]
 		if !exists {

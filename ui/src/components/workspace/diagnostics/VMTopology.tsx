@@ -14,6 +14,7 @@ import {
   Lock,
 } from 'lucide-react';
 import type { VMInspectorData } from '../../../api/client';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 import type { LogScanSelection } from './LogScanner';
 
 interface VMTopologyProps {
@@ -22,6 +23,7 @@ interface VMTopologyProps {
   onOpenStorage?: (volumeName?: string) => void;
   onOpenLogs?: (selection: LogScanSelection) => void;
   onOpenDrain?: (node?: string) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 const formatBytes = (bytes?: number): string => {
@@ -50,6 +52,7 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
   onOpenStorage,
   onOpenLogs,
   onOpenDrain,
+  onViewResourceYaml,
 }) => {
   const volumes = data.volumes ?? [];
   const pods = data.pods ?? [];
@@ -71,7 +74,18 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                   VirtualMachine
                 </div>
                 <div className="font-mono text-sm font-semibold text-gray-900">
-                  {data.vm.namespace}/{data.vm.name}
+                  <ResourceYamlLink
+                    target={{
+                      resourceType: 'virtualmachine.kubevirt.io',
+                      namespace: data.vm.namespace,
+                      name: data.vm.name,
+                      label: `VM ${data.vm.namespace}/${data.vm.name}`,
+                    }}
+                    onOpen={onViewResourceYaml}
+                    className="text-sm font-semibold text-gray-900"
+                  >
+                    {data.vm.namespace}/{data.vm.name}
+                  </ResourceYamlLink>
                 </div>
               </div>
             </div>
@@ -143,12 +157,31 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
             {data.vmi.exists ? (
               <div className="space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-gray-500">Phase</span>
-                  <span className="font-mono font-medium text-emerald-700">{data.vmi.phase || '-'}</span>
+                  <span className="text-gray-500">VMI</span>
+                  <ResourceYamlLink
+                    target={{
+                      resourceType: 'virtualmachineinstance.kubevirt.io',
+                      namespace: data.vm.namespace,
+                      name: data.vm.name,
+                      label: `VMI ${data.vm.namespace}/${data.vm.name}`,
+                    }}
+                    onOpen={onViewResourceYaml}
+                    className="font-medium text-emerald-700"
+                  >
+                    {data.vmi.phase || 'Running'}
+                  </ResourceYamlLink>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-gray-500">Node</span>
-                  <span className="font-mono font-semibold text-gray-900">{data.vmi.nodeName || '-'}</span>
+                  {data.vmi.nodeName ? (
+                    <ResourceYamlLink
+                      target={{ resourceType: 'node', name: data.vmi.nodeName }}
+                      onOpen={onViewResourceYaml}
+                      className="font-semibold text-gray-900"
+                    />
+                  ) : (
+                    <span className="font-mono font-semibold text-gray-900">-</span>
+                  )}
                 </div>
                 {data.vmi.guestOS && (
                   <div className="flex items-center justify-between gap-2">
@@ -177,8 +210,12 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                 {pods.map((p) => (
                   <div key={p.name} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="font-mono font-medium text-gray-900 truncate" title={p.name}>
-                        {p.name}
+                      <div className="font-mono font-medium text-gray-900 truncate min-w-0" title={p.name}>
+                        <ResourceYamlLink
+                          target={{ resourceType: 'pod', namespace: data.vm.namespace, name: p.name }}
+                          onOpen={onViewResourceYaml}
+                          className="max-w-full truncate font-medium text-gray-900"
+                        />
                       </div>
                       {onOpenLogs && (
                         <button
@@ -192,7 +229,15 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-gray-600 mt-0.5">
                       <span>{p.phase} ({p.readyCount})</span>
-                      <span className="font-mono">{p.nodeName || '-'}</span>
+                      {p.nodeName ? (
+                        <ResourceYamlLink
+                          target={{ resourceType: 'node', name: p.nodeName }}
+                          onOpen={onViewResourceYaml}
+                          className="text-[11px] text-gray-600"
+                        />
+                      ) : (
+                        <span className="font-mono">-</span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -224,7 +269,17 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                 {migrations.slice(0, 3).map((m) => (
                   <div key={m.name} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-[11px] text-gray-800 truncate" title={m.name}>{m.name}</span>
+                      <div className="font-mono text-[11px] text-gray-800 truncate min-w-0" title={m.name}>
+                        <ResourceYamlLink
+                          target={{
+                            resourceType: 'virtualmachineinstancemigration.kubevirt.io',
+                            namespace: data.vm.namespace,
+                            name: m.name,
+                          }}
+                          onOpen={onViewResourceYaml}
+                          className="max-w-full truncate text-[11px] text-gray-800"
+                        />
+                      </div>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
                           m.failed
@@ -294,12 +349,28 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="font-mono font-medium text-gray-900 break-all">{v.pvcName}</div>
+                      <div className="font-mono font-medium text-gray-900 break-all">
+                        <ResourceYamlLink
+                          target={{
+                            resourceType: 'pvc',
+                            namespace: data.vm.namespace,
+                            name: v.pvcName,
+                          }}
+                          onOpen={v.pvcPhase !== 'Missing' ? onViewResourceYaml : undefined}
+                          className="font-medium text-gray-900 break-all"
+                        />
+                      </div>
                       <div className="text-[11px] text-gray-600 flex flex-wrap gap-1.5">
                         {v.capacity && <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded">{v.capacity}</span>}
                         {v.storageClass && (
                           <span className="font-mono bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded">
-                            SC: {v.storageClass}
+                            <ResourceYamlLink
+                              target={{ resourceType: 'storageclass', name: v.storageClass }}
+                              onOpen={onViewResourceYaml}
+                              className="text-indigo-700"
+                            >
+                              SC: {v.storageClass}
+                            </ResourceYamlLink>
                           </span>
                         )}
                         {v.isThirdPartyCSI && (
@@ -316,13 +387,33 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                           </div>
                           {v.vmImage.name ? (
                             <div className="font-mono text-sky-800 break-all">
-                              {v.vmImage.namespace}/{v.vmImage.displayName || v.vmImage.name}
-                              {typeof v.vmImage.progress === 'number' && ` (${v.vmImage.progress}%)`}
+                              <ResourceYamlLink
+                                target={{
+                                  resourceType: 'virtualmachineimages.harvesterhci.io',
+                                  namespace: v.vmImage.namespace || data.vm.namespace,
+                                  name: v.vmImage.name,
+                                }}
+                                onOpen={onViewResourceYaml}
+                                className="text-sky-800 break-all"
+                              >
+                                {v.vmImage.namespace}/{v.vmImage.displayName || v.vmImage.name}
+                                {typeof v.vmImage.progress === 'number' ? ` (${v.vmImage.progress}%)` : ''}
+                              </ResourceYamlLink>
                             </div>
                           ) : null}
                           {v.vmImage.backingImage && (
                             <div className="font-mono text-[10px] text-sky-700 break-all">
-                              backingImage: {v.vmImage.backingImage}
+                              <ResourceYamlLink
+                                target={{
+                                  resourceType: 'backingimages.longhorn.io',
+                                  namespace: 'longhorn-system',
+                                  name: v.vmImage.backingImage,
+                                }}
+                                onOpen={onViewResourceYaml}
+                                className="text-[10px] text-sky-700 break-all"
+                              >
+                                backingImage: {v.vmImage.backingImage}
+                              </ResourceYamlLink>
                             </div>
                           )}
                         </div>
@@ -365,7 +456,17 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                           </span>
                         </div>
                       </div>
-                      <div className="font-mono font-medium text-gray-900 break-all">{v.longhornVolumeName}</div>
+                      <div className="font-mono font-medium text-gray-900 break-all">
+                        <ResourceYamlLink
+                          target={{
+                            resourceType: 'volumes.longhorn.io',
+                            namespace: 'longhorn-system',
+                            name: v.longhornVolumeName,
+                          }}
+                          onOpen={onViewResourceYaml}
+                          className="font-medium text-gray-900 break-all"
+                        />
+                      </div>
                       <div className="flex flex-wrap gap-1 text-[10px]">
                         {v.accessMode && (
                           <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono uppercase">
@@ -424,7 +525,17 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold">{r.nodeID || '?'}</span>
+                                    <ResourceYamlLink
+                                      target={{
+                                        resourceType: 'replicas.longhorn.io',
+                                        namespace: 'longhorn-system',
+                                        name: r.name,
+                                      }}
+                                      onOpen={onViewResourceYaml}
+                                      className="font-semibold"
+                                    >
+                                      {r.nodeID || '?'}
+                                    </ResourceYamlLink>
                                     <span className="text-[10px]">{r.currentState}</span>
                                   </div>
                                   {r.dataPath && (
@@ -471,19 +582,40 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
                     <ArrowRight className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                     <div className="bg-white rounded border border-gray-200 px-2.5 py-1.5">
                       <div className="text-[10px] text-gray-400 uppercase">Multus NAD</div>
-                      <div
-                        className={`font-mono font-medium ${
-                          n.nadStatus === 'not_collected'
-                            ? 'text-blue-700'
-                            : n.nadStatus === 'missing' || n.nadExists === false
-                            ? 'text-red-700'
-                            : 'text-gray-900'
-                        }`}
-                      >
-                        {n.multusNetworkName}
-                        {n.nadStatus === 'not_collected' ? ' (not collected)' : ''}
-                        {n.nadStatus === 'missing' ? ' (missing)' : ''}
-                      </div>
+                      {(() => {
+                        const parts = n.multusNetworkName.split('/');
+                        const nadNs = parts.length === 2 ? parts[0] : data.vm.namespace;
+                        const nadName = parts.length === 2 ? parts[1] : n.multusNetworkName;
+                        const canViewNad =
+                          n.nadStatus !== 'missing' &&
+                          n.nadStatus !== 'not_collected' &&
+                          n.nadExists !== false;
+                        return (
+                          <div
+                            className={`font-mono font-medium ${
+                              n.nadStatus === 'not_collected'
+                                ? 'text-blue-700'
+                                : n.nadStatus === 'missing' || n.nadExists === false
+                                ? 'text-red-700'
+                                : 'text-gray-900'
+                            }`}
+                          >
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
+                                namespace: nadNs,
+                                name: nadName,
+                              }}
+                              onOpen={canViewNad ? onViewResourceYaml : undefined}
+                              className="font-medium"
+                            >
+                              {n.multusNetworkName}
+                            </ResourceYamlLink>
+                            {n.nadStatus === 'not_collected' ? ' (not collected)' : ''}
+                            {n.nadStatus === 'missing' ? ' (missing)' : ''}
+                          </div>
+                        );
+                      })()}
                       {(n.bridge || n.vlanID !== undefined) && (
                         <div className="text-[11px] text-gray-500 font-mono">
                           {n.bridge || '-'}{n.vlanID !== undefined && n.vlanID !== null ? ` · VLAN ${n.vlanID}` : ''}

@@ -444,6 +444,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                   onOpenStorage={onOpenStorage}
                   onOpenLogs={onOpenLogs}
                   onOpenDrain={onOpenDrain}
+                  onViewResourceYaml={onViewResourceYaml}
                 />
               )}
 

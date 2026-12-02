@@ -382,3 +382,60 @@ func TestRunVMInspector_UncollectedNADNamespaceIsNotCritical(t *testing.T) {
 		t.Fatalf("expected nadStatus=not_collected, got %+v", vmData.Networks)
 	}
 }
+
+func TestRunVMInspector_QueryFailuresProduceWarningsNotFalseCritical(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get virtualmachine.kubevirt.io vm-1 -n default -o json": {
+				Stdout: `{
+					"metadata": {"name": "vm-1", "namespace": "default"},
+					"spec": {
+						"runStrategy": "Always",
+						"template": {
+							"spec": {
+								"volumes": [{"name": "disk-0", "persistentVolumeClaim": {"claimName": "pvc-1"}}],
+								"networks": []
+							}
+						}
+					},
+					"status": {"printableStatus": "Running", "ready": true}
+				}`,
+			},
+			// Transient/connection failure (NOT NotFound) for VMI and PVC
+			"kubectl get virtualmachineinstance.kubevirt.io vm-1 -n default -o json": {
+				Stderr: "connection refused",
+				Err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=vm-1 -o json":          {Stdout: `{"items": []}`},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=vm-1 -o json":             {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json": {Stdout: `{"items": []}`},
+			"kubectl get pvc -n default -o json": {
+				Stderr: "apiserver timeout",
+				Err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":           {Stdout: `{"items": []}`},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json":          {Stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json": {Stdout: `{"items": []}`},
+			"kubectl get events -n default -o json":                                {Stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "ws", "default", "vm-1")
+	if err != nil {
+		t.Fatalf("RunVMInspector failed: %v", err)
+	}
+	if report.Counts.Critical != 0 {
+		t.Fatalf("expected 0 critical findings on query errors, got %d: %+v", report.Counts.Critical, report.Findings)
+	}
+	if report.Status != common.HealthStatusUnknown {
+		t.Fatalf("expected unknown status when warnings present, got %q", report.Status)
+	}
+	if len(report.Warnings) < 2 {
+		t.Fatalf("expected warnings for vmi and pvc query errors, got %v", report.Warnings)
+	}
+	vmData := report.Data.(*VMInspectorData)
+	if len(vmData.Volumes) != 1 || vmData.Volumes[0].PVCPhase != "Unknown" {
+		t.Fatalf("expected PVCPhase=Unknown on PVC query failure, got %+v", vmData.Volumes)
+	}
+}
+

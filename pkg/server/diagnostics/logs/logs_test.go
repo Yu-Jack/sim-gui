@@ -225,6 +225,31 @@ func TestRunLogScanner_NamespacePodFilterAndMaxLineLength(t *testing.T) {
 	}
 }
 
+func TestRunLogScanner_RecordsOverlongLineWarning(t *testing.T) {
+	tmpDir := t.TempDir()
+	logDir := filepath.Join(tmpDir, "supportbundle_long", "nodes", "node-1", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Exceeds bufio.Scanner 1 MiB token limit
+	hugeLine := strings.Repeat("A", 1024*1024+128) + "\n"
+	if err := os.WriteFile(filepath.Join(logDir, "kubelet.log"), []byte(hugeLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	version := model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}
+	rep, err := RunLogScanner(version, "ws", LogScanOptions{Query: "needle", Scope: "nodes"})
+	if err != nil {
+		t.Fatalf("RunLogScanner failed: %v", err)
+	}
+	if len(rep.Warnings) == 0 {
+		t.Fatalf("expected warning for overlong log line, got none")
+	}
+	if rep.Status != common.HealthStatusUnknown {
+		t.Fatalf("expected status unknown when log scan has warnings, got %q", rep.Status)
+	}
+}
+
 func TestReadLogContent_PathAndLineRange(t *testing.T) {
 	tmpDir := t.TempDir()
 	podDir := filepath.Join(tmpDir, "supportbundle_r", "logs", "default", "vm-pod")

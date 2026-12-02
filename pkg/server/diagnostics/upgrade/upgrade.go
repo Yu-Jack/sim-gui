@@ -146,14 +146,22 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	// 1b. Upgrade V2 (UpgradePlan, optional CRD)
-	if upgradeV2Res.Err == nil && strings.TrimSpace(upgradeV2Res.Stdout) != "" {
+	if upgradeV2Res.Err != nil && strings.TrimSpace(upgradeV2Res.Stdout) == "" {
+		if !common.IsMissingResourceErr(upgradeV2Res.Stderr, upgradeV2Res.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("upgradeplans: %s", common.FormatKubectlErr(upgradeV2Res.Err, upgradeV2Res.Stderr)))
+		}
+	} else if strings.TrimSpace(upgradeV2Res.Stdout) != "" {
 		if err := analyzeUpgradeV2Plans(upgradeV2Res.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("upgradeplans: %v", err))
 		}
 	}
 
 	// 1c. ManagedCharts in fleet-local (optional CRD)
-	if chartsRes.Err == nil && strings.TrimSpace(chartsRes.Stdout) != "" {
+	if chartsRes.Err != nil && strings.TrimSpace(chartsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(chartsRes.Stderr, chartsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("managedcharts: %s", common.FormatKubectlErr(chartsRes.Err, chartsRes.Stderr)))
+		}
+	} else if strings.TrimSpace(chartsRes.Stdout) != "" {
 		if err := analyzeManagedCharts(chartsRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("managedcharts: %v", err))
 		}
@@ -169,8 +177,16 @@ func RunUpgradeDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	// 3. Upgrade Jobs (cattle-system & harvester-system)
-	analyzeUpgradeJobs(cattleJobsRes.Stdout, "cattle-system", data, report)
-	analyzeUpgradeJobs(harvJobsRes.Stdout, "harvester-system", data, report)
+	if cattleJobsRes.Err != nil && strings.TrimSpace(cattleJobsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("jobs/cattle-system: %s", common.FormatKubectlErr(cattleJobsRes.Err, cattleJobsRes.Stderr)))
+	} else {
+		analyzeUpgradeJobs(cattleJobsRes.Stdout, "cattle-system", data, report)
+	}
+	if harvJobsRes.Err != nil && strings.TrimSpace(harvJobsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("jobs/harvester-system: %s", common.FormatKubectlErr(harvJobsRes.Err, harvJobsRes.Stderr)))
+	} else {
+		analyzeUpgradeJobs(harvJobsRes.Stdout, "harvester-system", data, report)
+	}
 
 	// 4. Local bundle upgrade log files (if extracted)
 	if report.BundleContext != nil && report.BundleContext.HasExtractedFiles {

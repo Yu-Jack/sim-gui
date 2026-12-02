@@ -152,9 +152,14 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	// Build StorageClass -> expected numberOfReplicas and PVC -> StorageClass maps
+	if scsRes.Err != nil && strings.TrimSpace(scsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("storageclasses: %s", common.FormatKubectlErr(scsRes.Err, scsRes.Stderr)))
+	}
 	scReplicas := parseStorageClassReplicas(scsRes.Stdout)
 	pvcSCMap := map[string]string{}
-	if pvcsRes.Err == nil && strings.TrimSpace(pvcsRes.Stdout) != "" {
+	if pvcsRes.Err != nil && strings.TrimSpace(pvcsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %s", common.FormatKubectlErr(pvcsRes.Err, pvcsRes.Stderr)))
+	} else if strings.TrimSpace(pvcsRes.Stdout) != "" {
 		if err := analyzeStoragePVCs(pvcsRes.Stdout, data, report, pvcSCMap); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %v", err))
 		}
@@ -171,7 +176,9 @@ func RunStorageDiagnostics(exec executor.Executor, version model.Version, worksp
 	}
 
 	// 4. PVs
-	if pvsRes.Err == nil && strings.TrimSpace(pvsRes.Stdout) != "" {
+	if pvsRes.Err != nil && strings.TrimSpace(pvsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pvs: %s", common.FormatKubectlErr(pvsRes.Err, pvsRes.Stderr)))
+	} else if strings.TrimSpace(pvsRes.Stdout) != "" {
 		if err := analyzeStoragePVs(pvsRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("pvs: %v", err))
 		}

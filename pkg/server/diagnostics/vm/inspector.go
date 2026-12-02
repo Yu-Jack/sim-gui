@@ -84,8 +84,8 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		if err := parseVMIResource(vmiRes.Stdout, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("vmi: %v", err))
 		}
-	} else {
-		// Check if VM expects to be running while VMI does not exist
+	} else if common.IsNotFoundErr(vmiRes.Stderr, vmiRes.Err) || common.IsMissingResourceErr(vmiRes.Stderr, vmiRes.Err) {
+		// Confirmed absent: check if VM expects to be running while VMI does not exist.
 		expectedRunning := isVMExpectedRunning(data.VM)
 		if expectedRunning && !strings.EqualFold(data.VM.PrintableStatus, "Stopped") && !strings.EqualFold(data.VM.PrintableStatus, "Halted") {
 			report.Findings = append(report.Findings, common.Finding{
@@ -97,11 +97,16 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 				Suggestion: "Check VM conditions and namespace events below for scheduling, volume, or virt-controller errors.",
 			})
 		}
+	} else if vmiRes.Err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("vmi: %s", common.FormatKubectlErr(vmiRes.Err, vmiRes.Stderr)))
 	}
 
 	// 3. Parse virt-launcher Pods (merge harvesterhci.io/vmName and vm.kubevirt.io/name selectors)
 	podNames := map[string]struct{}{}
-	if err := parseVMPods(podsHarvRes.Stdout, podsKVRes.Stdout, data, report, podNames); err != nil {
+	if podsHarvRes.Err != nil && strings.TrimSpace(podsHarvRes.Stdout) == "" &&
+		podsKVRes.Err != nil && strings.TrimSpace(podsKVRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", common.FormatKubectlErr(podsHarvRes.Err, podsHarvRes.Stderr)))
+	} else if err := parseVMPods(podsHarvRes.Stdout, podsKVRes.Stdout, data, report, podNames); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %v", err))
 	}
 
@@ -117,13 +122,15 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 
 	// 5. Link Storage Chain: VM volumes -> PVC -> SC/VMImage -> PV -> Longhorn Volume -> Replicas
 	pvcNames := map[string]struct{}{}
-	linkVMStorage(volSpecs, namespace, pvcsRes.Stdout, scsRes.Stdout, vmImagesRes.Stdout, lhVolsRes.Stdout, lhReplicasRes.Stdout, data, report, pvcNames)
+	linkVMStorage(volSpecs, namespace, pvcsRes, scsRes, vmImagesRes, lhVolsRes, lhReplicasRes, data, report, pvcNames)
 
 	// 6. Link Networks: VM networks -> NAD + VMI interfaces
-	linkVMNetworks(netSpecs, namespace, nadsRes.Stdout, data, report)
+	linkVMNetworks(netSpecs, namespace, nadsRes, data, report)
 
 	// 7. Filter relevant Events
-	if eventsRes.Err == nil && strings.TrimSpace(eventsRes.Stdout) != "" {
+	if eventsRes.Err != nil && strings.TrimSpace(eventsRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %s", common.FormatKubectlErr(eventsRes.Err, eventsRes.Stderr)))
+	} else if strings.TrimSpace(eventsRes.Stdout) != "" {
 		if err := parseVMEvents(eventsRes.Stdout, vmName, podNames, pvcNames, migrationNames, data, report); err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("events: %v", err))
 		}

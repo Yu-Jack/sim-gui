@@ -12,15 +12,27 @@ import (
 func linkVMStorage(
 	volSpecs []common.RawVMVolumeSpec,
 	namespace string,
-	pvcsRaw string,
-	scsRaw string,
-	vmImagesRaw string,
-	lhVolsRaw string,
-	lhReplicasRaw string,
+	pvcsRes common.KubectlResult,
+	scsRes common.KubectlResult,
+	vmImagesRes common.KubectlResult,
+	lhVolsRes common.KubectlResult,
+	lhReplicasRes common.KubectlResult,
 	data *VMInspectorData,
 	report *common.DiagnosticReport,
 	pvcNames map[string]struct{},
 ) {
+	if len(volSpecs) == 0 {
+		return
+	}
+
+	hasPVCVolume := false
+	for _, vs := range volSpecs {
+		if vs.PersistentVolumeClaim != nil || vs.DataVolume != nil {
+			hasPVCVolume = true
+			break
+		}
+	}
+
 	type pvcItem struct {
 		Name         string
 		Phase        string
@@ -29,38 +41,46 @@ func linkVMStorage(
 		Capacity     string
 	}
 	pvcMap := map[string]pvcItem{}
-	if strings.TrimSpace(pvcsRaw) != "" {
-		var list struct {
-			Items []struct {
-				Metadata struct {
-					Name string `json:"name"`
-				} `json:"metadata"`
-				Spec struct {
-					StorageClassName string `json:"storageClassName"`
-					VolumeName       string `json:"volumeName"`
-				} `json:"spec"`
-				Status struct {
-					Phase    string            `json:"phase"`
-					Capacity map[string]string `json:"capacity"`
-				} `json:"status"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal([]byte(pvcsRaw), &list); err == nil {
-			for _, item := range list.Items {
-				pvcMap[item.Metadata.Name] = pvcItem{
-					Name:         item.Metadata.Name,
-					Phase:        item.Status.Phase,
-					StorageClass: item.Spec.StorageClassName,
-					VolumeName:   item.Spec.VolumeName,
-					Capacity:     item.Status.Capacity["storage"],
+	pvcQuerySucceeded := false
+	if hasPVCVolume {
+		if pvcsRes.Err != nil && strings.TrimSpace(pvcsRes.Stdout) == "" {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %s", common.FormatKubectlErr(pvcsRes.Err, pvcsRes.Stderr)))
+		} else if strings.TrimSpace(pvcsRes.Stdout) != "" {
+			var list struct {
+				Items []struct {
+					Metadata struct {
+						Name string `json:"name"`
+					} `json:"metadata"`
+					Spec struct {
+						StorageClassName string `json:"storageClassName"`
+						VolumeName       string `json:"volumeName"`
+					} `json:"spec"`
+					Status struct {
+						Phase    string            `json:"phase"`
+						Capacity map[string]string `json:"capacity"`
+					} `json:"status"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(pvcsRes.Stdout), &list); err != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("pvcs: %v", err))
+			} else {
+				pvcQuerySucceeded = true
+				for _, item := range list.Items {
+					pvcMap[item.Metadata.Name] = pvcItem{
+						Name:         item.Metadata.Name,
+						Phase:        item.Status.Phase,
+						StorageClass: item.Spec.StorageClassName,
+						VolumeName:   item.Spec.VolumeName,
+						Capacity:     item.Status.Capacity["storage"],
+					}
 				}
 			}
 		}
 	}
 
-	// StorageClass -> backingImage parameter map
+	// StorageClass -> backingImage parameter map (best-effort enrichment)
 	scBackingImage := map[string]string{}
-	if strings.TrimSpace(scsRaw) != "" {
+	if hasPVCVolume && strings.TrimSpace(scsRes.Stdout) != "" {
 		var list struct {
 			Items []struct {
 				Metadata struct {
@@ -69,7 +89,7 @@ func linkVMStorage(
 				Parameters map[string]string `json:"parameters"`
 			} `json:"items"`
 		}
-		if err := json.Unmarshal([]byte(scsRaw), &list); err == nil {
+		if err := json.Unmarshal([]byte(scsRes.Stdout), &list); err == nil {
 			for _, item := range list.Items {
 				if bi := item.Parameters["backingImage"]; bi != "" {
 					scBackingImage[item.Metadata.Name] = bi
@@ -78,9 +98,9 @@ func linkVMStorage(
 		}
 	}
 
-	// VirtualMachineImage indexed by status.storageClassName (and fallback "longhorn-<name>")
+	// VirtualMachineImage indexed by status.storageClassName (best-effort enrichment)
 	vmImageBySC := map[string]VMImageInfo{}
-	if strings.TrimSpace(vmImagesRaw) != "" {
+	if hasPVCVolume && strings.TrimSpace(vmImagesRes.Stdout) != "" {
 		var list struct {
 			Items []struct {
 				Metadata struct {
@@ -100,7 +120,7 @@ func linkVMStorage(
 				} `json:"status"`
 			} `json:"items"`
 		}
-		if err := json.Unmarshal([]byte(vmImagesRaw), &list); err == nil {
+		if err := json.Unmarshal([]byte(vmImagesRes.Stdout), &list); err == nil {
 			for _, item := range list.Items {
 				imported := false
 				for _, c := range item.Status.Conditions {
@@ -132,54 +152,62 @@ func linkVMStorage(
 
 	// Longhorn Replicas grouped by volumeName
 	replicasByVol := map[string][]VMVolumeReplicaInfo{}
-	if strings.TrimSpace(lhReplicasRaw) != "" {
-		var list struct {
-			Items []struct {
-				Metadata struct {
-					Name string `json:"name"`
-				} `json:"metadata"`
-				Spec struct {
-					VolumeName        string `json:"volumeName"`
-					NodeID            string `json:"nodeID"`
-					DesireState       string `json:"desireState"`
-					DiskPath          string `json:"diskPath"`
-					DataDirectoryName string `json:"dataDirectoryName"`
-					FailedAt          string `json:"failedAt"`
-				} `json:"spec"`
-				Status struct {
-					CurrentState        string `json:"currentState"`
-					InstanceManagerName string `json:"instanceManagerName"`
-				} `json:"status"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal([]byte(lhReplicasRaw), &list); err == nil {
-			for _, item := range list.Items {
-				if item.Spec.VolumeName == "" {
-					continue
-				}
-				dataPath := ""
-				diskPath := strings.TrimRight(item.Spec.DiskPath, "/")
-				if diskPath != "" && item.Spec.DataDirectoryName != "" {
-					dataPath = fmt.Sprintf("%s/replicas/%s", diskPath, item.Spec.DataDirectoryName)
-				} else if diskPath != "" {
-					dataPath = diskPath
-				}
-				replicasByVol[item.Spec.VolumeName] = append(replicasByVol[item.Spec.VolumeName], VMVolumeReplicaInfo{
-					Name:                item.Metadata.Name,
-					NodeID:              item.Spec.NodeID,
-					DesireState:         item.Spec.DesireState,
-					CurrentState:        item.Status.CurrentState,
-					InstanceManagerName: item.Status.InstanceManagerName,
-					DiskPath:            item.Spec.DiskPath,
-					DataDirectoryName:   item.Spec.DataDirectoryName,
-					DataPath:            dataPath,
-					FailedAt:            item.Spec.FailedAt,
-				})
+	if hasPVCVolume {
+		if lhReplicasRes.Err != nil && strings.TrimSpace(lhReplicasRes.Stdout) == "" {
+			if !common.IsMissingResourceErr(lhReplicasRes.Stderr, lhReplicasRes.Err) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %s", common.FormatKubectlErr(lhReplicasRes.Err, lhReplicasRes.Stderr)))
 			}
-			for volName := range replicasByVol {
-				sort.Slice(replicasByVol[volName], func(i, j int) bool {
-					return replicasByVol[volName][i].NodeID < replicasByVol[volName][j].NodeID
-				})
+		} else if strings.TrimSpace(lhReplicasRes.Stdout) != "" {
+			var list struct {
+				Items []struct {
+					Metadata struct {
+						Name string `json:"name"`
+					} `json:"metadata"`
+					Spec struct {
+						VolumeName        string `json:"volumeName"`
+						NodeID            string `json:"nodeID"`
+						DesireState       string `json:"desireState"`
+						DiskPath          string `json:"diskPath"`
+						DataDirectoryName string `json:"dataDirectoryName"`
+						FailedAt          string `json:"failedAt"`
+					} `json:"spec"`
+					Status struct {
+						CurrentState        string `json:"currentState"`
+						InstanceManagerName string `json:"instanceManagerName"`
+					} `json:"status"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(lhReplicasRes.Stdout), &list); err != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn replicas: %v", err))
+			} else {
+				for _, item := range list.Items {
+					if item.Spec.VolumeName == "" {
+						continue
+					}
+					dataPath := ""
+					diskPath := strings.TrimRight(item.Spec.DiskPath, "/")
+					if diskPath != "" && item.Spec.DataDirectoryName != "" {
+						dataPath = fmt.Sprintf("%s/replicas/%s", diskPath, item.Spec.DataDirectoryName)
+					} else if diskPath != "" {
+						dataPath = diskPath
+					}
+					replicasByVol[item.Spec.VolumeName] = append(replicasByVol[item.Spec.VolumeName], VMVolumeReplicaInfo{
+						Name:                item.Metadata.Name,
+						NodeID:              item.Spec.NodeID,
+						DesireState:         item.Spec.DesireState,
+						CurrentState:        item.Status.CurrentState,
+						InstanceManagerName: item.Status.InstanceManagerName,
+						DiskPath:            item.Spec.DiskPath,
+						DataDirectoryName:   item.Spec.DataDirectoryName,
+						DataPath:            dataPath,
+						FailedAt:            item.Spec.FailedAt,
+					})
+				}
+				for volName := range replicasByVol {
+					sort.Slice(replicasByVol[volName], func(i, j int) bool {
+						return replicasByVol[volName][i].NodeID < replicasByVol[volName][j].NodeID
+					})
+				}
 			}
 		}
 	}
@@ -202,61 +230,69 @@ func linkVMStorage(
 	}
 	lhByName := map[string]lhItem{}
 	lhByPVC := map[string]lhItem{}
-	if strings.TrimSpace(lhVolsRaw) != "" {
-		var list struct {
-			Items []struct {
-				Metadata struct {
-					Name string `json:"name"`
-				} `json:"metadata"`
-				Spec struct {
-					NumberOfReplicas int    `json:"numberOfReplicas"`
-					AccessMode       string `json:"accessMode"`
-					DataEngine       string `json:"dataEngine"`
-					DataLocality     string `json:"dataLocality"`
-					Migratable       *bool  `json:"migratable"`
-					Encrypted        bool   `json:"encrypted"`
-					BackingImage     string `json:"backingImage"`
-					Frontend         string `json:"frontend"`
-					Image            string `json:"image"`
-				} `json:"spec"`
-				Status struct {
-					State            string `json:"state"`
-					Robustness       string `json:"robustness"`
-					CurrentNodeID    string `json:"currentNodeID"`
-					ActualSize       int64  `json:"actualSize"`
-					CurrentImage     string `json:"currentImage"`
-					KubernetesStatus struct {
-						Namespace string `json:"namespace"`
-						PVCName   string `json:"pvcName"`
-					} `json:"kubernetesStatus"`
-				} `json:"status"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal([]byte(lhVolsRaw), &list); err == nil {
-			for _, item := range list.Items {
-				engImg := item.Status.CurrentImage
-				if engImg == "" {
-					engImg = item.Spec.Image
-				}
-				lh := lhItem{
-					Name:             item.Metadata.Name,
-					State:            item.Status.State,
-					Robustness:       item.Status.Robustness,
-					CurrentNodeID:    item.Status.CurrentNodeID,
-					NumberOfReplicas: item.Spec.NumberOfReplicas,
-					AccessMode:       item.Spec.AccessMode,
-					DataEngine:       item.Spec.DataEngine,
-					DataLocality:     item.Spec.DataLocality,
-					Migratable:       item.Spec.Migratable,
-					Encrypted:        item.Spec.Encrypted,
-					ActualSize:       item.Status.ActualSize,
-					BackingImage:     item.Spec.BackingImage,
-					Frontend:         item.Spec.Frontend,
-					EngineImage:      engImg,
-				}
-				lhByName[lh.Name] = lh
-				if item.Status.KubernetesStatus.Namespace == namespace && item.Status.KubernetesStatus.PVCName != "" {
-					lhByPVC[item.Status.KubernetesStatus.PVCName] = lh
+	if hasPVCVolume {
+		if lhVolsRes.Err != nil && strings.TrimSpace(lhVolsRes.Stdout) == "" {
+			if !common.IsMissingResourceErr(lhVolsRes.Stderr, lhVolsRes.Err) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %s", common.FormatKubectlErr(lhVolsRes.Err, lhVolsRes.Stderr)))
+			}
+		} else if strings.TrimSpace(lhVolsRes.Stdout) != "" {
+			var list struct {
+				Items []struct {
+					Metadata struct {
+						Name string `json:"name"`
+					} `json:"metadata"`
+					Spec struct {
+						NumberOfReplicas int    `json:"numberOfReplicas"`
+						AccessMode       string `json:"accessMode"`
+						DataEngine       string `json:"dataEngine"`
+						DataLocality     string `json:"dataLocality"`
+						Migratable       *bool  `json:"migratable"`
+						Encrypted        bool   `json:"encrypted"`
+						BackingImage     string `json:"backingImage"`
+						Frontend         string `json:"frontend"`
+						Image            string `json:"image"`
+					} `json:"spec"`
+					Status struct {
+						State            string `json:"state"`
+						Robustness       string `json:"robustness"`
+						CurrentNodeID    string `json:"currentNodeID"`
+						ActualSize       int64  `json:"actualSize"`
+						CurrentImage     string `json:"currentImage"`
+						KubernetesStatus struct {
+							Namespace string `json:"namespace"`
+							PVCName   string `json:"pvcName"`
+						} `json:"kubernetesStatus"`
+					} `json:"status"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(lhVolsRes.Stdout), &list); err != nil {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("longhorn volumes: %v", err))
+			} else {
+				for _, item := range list.Items {
+					engImg := item.Status.CurrentImage
+					if engImg == "" {
+						engImg = item.Spec.Image
+					}
+					lh := lhItem{
+						Name:             item.Metadata.Name,
+						State:            item.Status.State,
+						Robustness:       item.Status.Robustness,
+						CurrentNodeID:    item.Status.CurrentNodeID,
+						NumberOfReplicas: item.Spec.NumberOfReplicas,
+						AccessMode:       item.Spec.AccessMode,
+						DataEngine:       item.Spec.DataEngine,
+						DataLocality:     item.Spec.DataLocality,
+						Migratable:       item.Spec.Migratable,
+						Encrypted:        item.Spec.Encrypted,
+						ActualSize:       item.Status.ActualSize,
+						BackingImage:     item.Spec.BackingImage,
+						Frontend:         item.Spec.Frontend,
+						EngineImage:      engImg,
+					}
+					lhByName[lh.Name] = lh
+					if item.Status.KubernetesStatus.Namespace == namespace && item.Status.KubernetesStatus.PVCName != "" {
+						lhByPVC[item.Status.KubernetesStatus.PVCName] = lh
+					}
 				}
 			}
 		}
@@ -279,21 +315,25 @@ func linkVMStorage(
 
 		if chain.PVCName != "" {
 			pvcNames[chain.PVCName] = struct{}{}
-			if pvc, ok := pvcMap[chain.PVCName]; ok {
-				chain.PVCPhase = pvc.Phase
-				chain.StorageClass = pvc.StorageClass
-				chain.Capacity = pvc.Capacity
-				chain.PVName = pvc.VolumeName
+			if pvcQuerySucceeded {
+				if pvc, ok := pvcMap[chain.PVCName]; ok {
+					chain.PVCPhase = pvc.Phase
+					chain.StorageClass = pvc.StorageClass
+					chain.Capacity = pvc.Capacity
+					chain.PVName = pvc.VolumeName
+				} else {
+					chain.PVCPhase = "Missing"
+					report.Findings = append(report.Findings, common.Finding{
+						Severity:   common.SeverityCritical,
+						Category:   "storage",
+						Resource:   fmt.Sprintf("pvc/%s/%s", namespace, chain.PVCName),
+						Title:      fmt.Sprintf("Referenced PVC %s not found", chain.PVCName),
+						Message:    fmt.Sprintf("VM disk %q references PVC %s/%s which does not exist.", chain.DiskName, namespace, chain.PVCName),
+						Suggestion: "Verify whether the PVC was deleted or failed to be created from volumeClaimTemplates.",
+					})
+				}
 			} else {
-				chain.PVCPhase = "Missing"
-				report.Findings = append(report.Findings, common.Finding{
-					Severity:   common.SeverityCritical,
-					Category:   "storage",
-					Resource:   fmt.Sprintf("pvc/%s/%s", namespace, chain.PVCName),
-					Title:      fmt.Sprintf("Referenced PVC %s not found", chain.PVCName),
-					Message:    fmt.Sprintf("VM disk %q references PVC %s/%s which does not exist.", chain.DiskName, namespace, chain.PVCName),
-					Suggestion: "Verify whether the PVC was deleted or failed to be created from volumeClaimTemplates.",
-				})
+				chain.PVCPhase = "Unknown"
 			}
 
 			if chain.StorageClass != "" {
@@ -306,7 +346,7 @@ func linkVMStorage(
 				}
 			}
 
-			if chain.PVCPhase != "" && chain.PVCPhase != "Bound" && chain.PVCPhase != "Missing" {
+			if chain.PVCPhase != "" && chain.PVCPhase != "Bound" && chain.PVCPhase != "Missing" && chain.PVCPhase != "Unknown" {
 				report.Findings = append(report.Findings, common.Finding{
 					Severity:   common.SeverityCritical,
 					Category:   "storage",

@@ -138,6 +138,16 @@ func IsMissingResourceErr(stderr string, err error) bool {
 		strings.Contains(combined, "no matches for kind")
 }
 
+// IsNotFoundErr reports whether a kubectl error indicates the specific object
+// does not exist (as opposed to a transport, timeout, or RBAC failure).
+func IsNotFoundErr(stderr string, err error) bool {
+	combined := strings.ToLower(stderr)
+	if err != nil {
+		combined += " " + strings.ToLower(err.Error())
+	}
+	return strings.Contains(combined, "notfound") || strings.Contains(combined, "not found")
+}
+
 func IsCriticalPodReason(reason string) bool {
 	switch reason {
 	case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError", "OOMKilled", "RunContainerError":

@@ -11,7 +11,7 @@ import (
 func linkVMNetworks(
 	netSpecs []rawVMNetworkSpec,
 	namespace string,
-	nadsRaw string,
+	nadsRes common.KubectlResult,
 	data *VMInspectorData,
 	report *common.DiagnosticReport,
 ) {
@@ -20,9 +20,13 @@ func linkVMNetworks(
 		VlanID *int
 	}
 	nadMap := map[string]nadParsed{}
-	nadQuerySucceeded := strings.TrimSpace(nadsRaw) != ""
+	nadQuerySucceeded := false
 
-	if nadQuerySucceeded {
+	if nadsRes.Err != nil && strings.TrimSpace(nadsRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(nadsRes.Stderr, nadsRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %s", common.FormatKubectlErr(nadsRes.Err, nadsRes.Stderr)))
+		}
+	} else if strings.TrimSpace(nadsRes.Stdout) != "" {
 		var list struct {
 			Items []struct {
 				Metadata struct {
@@ -34,7 +38,10 @@ func linkVMNetworks(
 				} `json:"spec"`
 			} `json:"items"`
 		}
-		if err := json.Unmarshal([]byte(nadsRaw), &list); err == nil {
+		if err := json.Unmarshal([]byte(nadsRes.Stdout), &list); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("nads: %v", err))
+		} else {
+			nadQuerySucceeded = true
 			for _, item := range list.Items {
 				var cfg struct {
 					Bridge string `json:"bridge"`

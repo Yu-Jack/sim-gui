@@ -1,10 +1,11 @@
 package storage
 
 import (
-	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
@@ -132,3 +133,32 @@ func TestRunStorageDiagnostics_DiskFullFaultedVolumeAndUnboundPVC(t *testing.T) 
 		}
 	}
 }
+
+func TestRunStorageDiagnostics_PVCQueryErrorMarksUnknown(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get nodes.longhorn.io -n longhorn-system -o json":    {Stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":  {Stdout: `{"items": []}`},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json": {Stdout: `{"items": []}`},
+			"kubectl get pvc -A -o json": {
+				Stderr: "forbidden",
+				Err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get pv -o json":                         {Stdout: `{"items": []}`},
+			"kubectl get storageclass -o json":               {Stdout: `{"items": []}`},
+			"kubectl get virtualmachines.kubevirt.io -A -o json": {Stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunStorageDiagnostics(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "ws")
+	if err != nil {
+		t.Fatalf("RunStorageDiagnostics failed: %v", err)
+	}
+	if report.Status != common.HealthStatusUnknown {
+		t.Fatalf("expected status unknown on PVC query error, got %q", report.Status)
+	}
+	if len(report.Warnings) == 0 {
+		t.Fatalf("expected warning recorded for PVC query error")
+	}
+}
+

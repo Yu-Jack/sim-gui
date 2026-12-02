@@ -144,47 +144,66 @@ func RunLogScanner(version model.Version, workspaceName string, opts LogScanOpti
 	}
 
 	// 2. Collect pod log files
+	const maxScanWarnings = 20
+	addScanWarning := func(msg string) {
+		if len(report.Warnings) < maxScanWarnings {
+			report.Warnings = append(report.Warnings, msg)
+		}
+	}
 	if scope == "pods" || scope == "all" {
 		podLogsRoot := filepath.Join(root, "logs")
 		podFilterLower := strings.ToLower(data.PodFilter)
-		_ = filepath.WalkDir(podLogsRoot, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		if _, statErr := os.Stat(podLogsRoot); statErr == nil {
+			if walkErr := filepath.WalkDir(podLogsRoot, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					addScanWarning(fmt.Sprintf("walk %s: %v", path, err))
+					return nil
+				}
+				if d.IsDir() {
+					return nil
+				}
+				if !strings.HasSuffix(d.Name(), ".log") {
+					return nil
+				}
+				rel, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					return nil
+				}
+				relSlash := filepath.ToSlash(rel)
+				parts := strings.Split(relSlash, "/")
+				ns := ""
+				if len(parts) >= 2 {
+					ns = parts[1]
+				}
+				if data.NamespaceFilter != "" && ns != data.NamespaceFilter {
+					return nil
+				}
+				if podFilterLower != "" && !strings.Contains(strings.ToLower(relSlash), podFilterLower) {
+					return nil
+				}
+				targets = append(targets, targetFile{
+					source:          "pod",
+					nodeOrNamespace: ns,
+					fileName:        d.Name(),
+					absPath:         path,
+					relPath:         relSlash,
+				})
 				return nil
+			}); walkErr != nil {
+				addScanWarning(fmt.Sprintf("walk pod logs: %v", walkErr))
 			}
-			if !strings.HasSuffix(d.Name(), ".log") {
-				return nil
-			}
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return nil
-			}
-			relSlash := filepath.ToSlash(rel)
-			parts := strings.Split(relSlash, "/")
-			ns := ""
-			if len(parts) >= 2 {
-				ns = parts[1]
-			}
-			if data.NamespaceFilter != "" && ns != data.NamespaceFilter {
-				return nil
-			}
-			if podFilterLower != "" && !strings.Contains(strings.ToLower(relSlash), podFilterLower) {
-				return nil
-			}
-			targets = append(targets, targetFile{
-				source:          "pod",
-				nodeOrNamespace: ns,
-				fileName:        d.Name(),
-				absPath:         path,
-				relPath:         relSlash,
-			})
-			return nil
-		})
+		} else if !os.IsNotExist(statErr) {
+			addScanWarning(fmt.Sprintf("stat pod logs: %v", statErr))
+		}
 	}
 
 	queryLower := strings.ToLower(data.Query)
 	for _, tf := range targets {
 		data.Summary.FilesScanned++
-		total, lines := scanLogFile(tf.absPath, queryLower, maxPerFile, maxLineLen)
+		total, lines, scanErr := scanLogFile(tf.absPath, queryLower, maxPerFile, maxLineLen)
+		if scanErr != nil {
+			addScanWarning(fmt.Sprintf("scan %s: %v", tf.relPath, scanErr))
+		}
 		if total > 0 {
 			data.Summary.FilesMatched++
 			data.Summary.TotalMatches += total
@@ -416,6 +435,9 @@ func scanLogsInContainer(exec executor.Executor, containerBaseDir string, data *
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return foundRoot, fmt.Errorf("code-server log scan output truncated: %w", err)
+	}
 	if currentMatch != nil {
 		data.Matches = append(data.Matches, *currentMatch)
 	}
@@ -454,10 +476,10 @@ func isLogFileName(name string) bool {
 }
 
 // scanLogFile scans a single log file and keeps the LAST maxPerFile matching lines (most recent errors).
-func scanLogFile(path, queryLower string, maxPerFile, maxLineLen int) (int, []LogLineMatch) {
+func scanLogFile(path, queryLower string, maxPerFile, maxLineLen int) (int, []LogLineMatch, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, nil
+		return 0, nil, err
 	}
 	defer f.Close()
 
@@ -496,5 +518,5 @@ func scanLogFile(path, queryLower string, maxPerFile, maxLineLen int) (int, []Lo
 		}
 	}
 
-	return total, ring
+	return total, ring, scanner.Err()
 }

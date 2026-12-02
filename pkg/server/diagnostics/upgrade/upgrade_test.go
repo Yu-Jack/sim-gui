@@ -1,12 +1,13 @@
 package upgrade
 
 import (
-	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
 
@@ -114,3 +115,31 @@ func TestRunUpgradeDiagnostics_InProgressAndFailedJob(t *testing.T) {
 		}
 	}
 }
+
+func TestRunUpgradeDiagnostics_JobQueryErrorMarksUnknown(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get upgrades.harvesterhci.io -A -o json":                     {Stdout: `{"items": []}`},
+			"kubectl get upgradeplans.management.harvesterhci.io -A -o json":      {Stderr: "the server doesn't have a resource type", Err: fmt.Errorf("exit status 1")},
+			"kubectl get managedcharts.management.cattle.io -n fleet-local -o json": {Stdout: `{"items": []}`},
+			"kubectl get plans.upgrade.cattle.io -n cattle-system -o json":        {Stdout: `{"items": []}`},
+			"kubectl get jobs -n cattle-system -o json": {
+				Stderr: "apiserver timeout",
+				Err:    fmt.Errorf("exit status 1"),
+			},
+			"kubectl get jobs -n harvester-system -o json": {Stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunUpgradeDiagnostics(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "ws")
+	if err != nil {
+		t.Fatalf("RunUpgradeDiagnostics failed: %v", err)
+	}
+	if report.Status != common.HealthStatusUnknown {
+		t.Fatalf("expected status unknown on job query error, got %q", report.Status)
+	}
+	if len(report.Warnings) == 0 {
+		t.Fatalf("expected warning recorded for cattle-system jobs query error")
+	}
+}
+

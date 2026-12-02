@@ -45,3 +45,16 @@ export interface LogScanSelection {
   node?: string;
 }
 
+export type WorkspaceTab = 'upload' | 'versions' | 'search' | 'explorer' | 'diagnostics';
+
+export type DiagnosticModule =
+  | 'overview'
+  | 'upgrade'
+  | 'drain'
+  | 'vm'
+  | 'migration'
+  | 'storage'
+  | 'network'
+  | 'logs';
+
+

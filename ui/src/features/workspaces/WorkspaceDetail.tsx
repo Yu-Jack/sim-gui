@@ -1,9 +1,16 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Upload, List, Search, Pencil, Folder, Trash2, Loader2, Download, Copy, ChevronDown, Activity } from 'lucide-react';
+import { Pencil, Trash2, Loader2, Download, Copy, ChevronDown } from 'lucide-react';
 import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../../api';
-import type { Workspace, ResourceHistorySelection, NodeExplorerSelection } from '../../types';
+import type {
+  Workspace,
+  WorkspaceTab,
+  DiagnosticModule,
+  ResourceHistorySelection,
+  NodeExplorerSelection,
+} from '../../types';
 import { UploadArea } from './UploadArea';
+import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
 import { VersionList } from './VersionList';
 import { ResourceHistory } from '../resource-history';
@@ -12,9 +19,18 @@ import { Diagnostics } from '../diagnostics';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
-type Tab = 'upload' | 'versions' | 'search' | 'explorer' | 'diagnostics';
+const VALID_TABS = new Set<WorkspaceTab>(['upload', 'versions', 'search', 'explorer', 'diagnostics']);
 
-const VALID_TABS = new Set<Tab>(['upload', 'versions', 'search', 'explorer', 'diagnostics']);
+const VALID_MODULES = new Set<DiagnosticModule>([
+  'overview',
+  'upgrade',
+  'drain',
+  'vm',
+  'migration',
+  'storage',
+  'network',
+  'logs',
+]);
 
 export const WorkspaceDetail: React.FC = () => {
   const { name } = useParams<{ name: string }>();
@@ -22,10 +38,27 @@ export const WorkspaceDetail: React.FC = () => {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [statuses, setStatuses] = useState<Record<string, { running: boolean; ready: boolean }>>({});
 
-  const rawTab = searchParams.get('tab') as Tab | null;
-  const activeTab: Tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'versions';
+  const rawTab = searchParams.get('tab') as WorkspaceTab | null;
+  const activeTab: WorkspaceTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'versions';
 
-  const setActiveTab = (tab: Tab) => {
+  const rawModule = searchParams.get('module') as DiagnosticModule | null;
+  const activeModule: DiagnosticModule = rawModule && VALID_MODULES.has(rawModule) ? rawModule : 'overview';
+
+  const handleNavigate = (tab: WorkspaceTab, module?: DiagnosticModule) => {
+    if (tab === 'diagnostics') {
+      const targetModule: DiagnosticModule = module ?? 'overview';
+      if (activeTab === 'diagnostics' && activeModule === targetModule) return;
+      const next = new URLSearchParams();
+      next.set('tab', 'diagnostics');
+      next.set('module', targetModule);
+      const currentVersion = searchParams.get('version');
+      if (currentVersion) {
+        next.set('version', currentVersion);
+      }
+      setSearchParams(next);
+      return;
+    }
+
     if (tab === activeTab) return;
     const next = new URLSearchParams();
     next.set('tab', tab);
@@ -183,15 +216,9 @@ export const WorkspaceDetail: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  if (!workspace || !name) return <div>Loading...</div>;
+  if (!workspace || !name) return <div className="p-6 text-gray-500">Loading...</div>;
 
-  const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
-    { id: 'upload', label: 'Upload Bundle', icon: Upload },
-    { id: 'versions', label: 'Versions', icon: List },
-    { id: 'search', label: 'Resource Search', icon: Search },
-    { id: 'explorer', label: 'Node Explorer', icon: Folder },
-    { id: 'diagnostics', label: 'Diagnostics', icon: Activity },
-  ];
+  const runningCount = Object.values(statuses).filter((s) => s.running).length;
 
   return (
     <>
@@ -203,77 +230,6 @@ export const WorkspaceDetail: React.FC = () => {
         onCancel={() => setConfirmDialog({ ...confirmDialog, isOpen: false })}
         variant={confirmDialog.variant}
       />
-      <div className="space-y-6 min-h-[calc(100vh-100px)] flex flex-col">
-      <div className="flex justify-between items-center">
-        <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-semibold text-gray-900">
-              Workspace: {getWorkspaceDisplayName(workspace)}
-            </h1>
-            <button 
-                onClick={() => {
-                    setRenameValue(getWorkspaceEditableName(workspace));
-                    setShowRenameModal(true);
-                }}
-                className="p-1 text-gray-400 hover:text-indigo-600 transition-colors"
-            >
-                <Pencil className="h-5 w-5" />
-            </button>
-        </div>
-        <div className="flex gap-3">
-          <div className="relative" ref={copyMenuRef}>
-            <button
-              onClick={() => setShowCopyMenu(!showCopyMenu)}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-green-700 bg-green-100 hover:bg-green-200"
-              title="Export Workspace kubeconfig"
-            >
-              <Download className="h-4 w-4 mr-2" />
-              Export Workspace Kubeconfig
-              <ChevronDown className="h-4 w-4 ml-2" />
-            </button>
-            {showCopyMenu && (
-              <div className="absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
-                <div className="py-1" role="menu">
-                  <button
-                    onClick={handleCopyK9sCommand}
-                    className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
-                    role="menuitem"
-                  >
-                    <Copy className="h-4 w-4 mr-2" />
-                    k9s Command
-                  </button>
-                  <button
-                    onClick={handleCopyExportCommand}
-                    className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
-                    role="menuitem"
-                  >
-                    <Copy className="h-4 w-4 mr-2" />
-                    Export Command
-                  </button>
-                  <a
-                    href={getWorkspaceKubeconfigUrl(name)}
-                    download={`${name}-all.kubeconfig`}
-                    className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
-                    role="menuitem"
-                    onClick={() => setShowCopyMenu(false)}
-                  >
-                    <Download className="h-4 w-4 mr-2" />
-                    Download Kubeconfig
-                  </a>
-                </div>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={handleCleanAll}
-            disabled={isCleaning}
-            className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Stop all simulators and clean all Docker images"
-          >
-            {isCleaning ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Trash2 className="h-4 w-4 mr-2" />}
-            {isCleaning ? 'Cleaning...' : 'Clean All Images'}
-          </button>
-        </div>
-      </div>
 
       {showRenameModal && (
         <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50">
@@ -310,112 +266,165 @@ export const WorkspaceDetail: React.FC = () => {
         </div>
       )}
 
-      <div className="border-b border-gray-200">
-        <nav className="-mb-px flex space-x-8" aria-label="Tabs">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`
-                  group inline-flex items-center py-4 px-1 border-b-2 font-medium text-sm
-                  ${activeTab === tab.id
-                    ? 'border-indigo-500 text-indigo-600'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                  }
-                `}
-              >
-                <Icon
-                  className={`
-                    -ml-0.5 mr-2 h-5 w-5
-                    ${activeTab === tab.id ? 'text-indigo-500' : 'text-gray-400 group-hover:text-gray-500'}
-                  `}
+      <div className="flex flex-col lg:flex-row flex-1 min-w-0">
+        <WorkspaceSidebar
+          activeTab={activeTab}
+          activeModule={activeModule}
+          versionCount={workspace.versions.length}
+          runningCount={runningCount}
+          onSelect={handleNavigate}
+        />
+
+        <div className="flex-1 min-w-0 w-full">
+          <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14 space-y-6">
+            <div className="flex flex-wrap justify-between items-center gap-4">
+              <div className="flex items-center gap-3">
+                <h1 className="text-2xl font-semibold text-gray-900">
+                  Workspace: {getWorkspaceDisplayName(workspace)}
+                </h1>
+                <button
+                  onClick={() => {
+                    setRenameValue(getWorkspaceEditableName(workspace));
+                    setShowRenameModal(true);
+                  }}
+                  className="p-1 text-gray-400 hover:text-indigo-600 transition-colors"
+                >
+                  <Pencil className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="flex gap-3">
+                <div className="relative" ref={copyMenuRef}>
+                  <button
+                    onClick={() => setShowCopyMenu(!showCopyMenu)}
+                    className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-green-700 bg-green-100 hover:bg-green-200"
+                    title="Export Workspace kubeconfig"
+                  >
+                    <Download className="h-4 w-4 mr-2" />
+                    Export Workspace Kubeconfig
+                    <ChevronDown className="h-4 w-4 ml-2" />
+                  </button>
+                  {showCopyMenu && (
+                    <div className="absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
+                      <div className="py-1" role="menu">
+                        <button
+                          onClick={handleCopyK9sCommand}
+                          className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
+                          role="menuitem"
+                        >
+                          <Copy className="h-4 w-4 mr-2" />
+                          k9s Command
+                        </button>
+                        <button
+                          onClick={handleCopyExportCommand}
+                          className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
+                          role="menuitem"
+                        >
+                          <Copy className="h-4 w-4 mr-2" />
+                          Export Command
+                        </button>
+                        <a
+                          href={getWorkspaceKubeconfigUrl(name)}
+                          download={`${name}-all.kubeconfig`}
+                          className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
+                          role="menuitem"
+                          onClick={() => setShowCopyMenu(false)}
+                        >
+                          <Download className="h-4 w-4 mr-2" />
+                          Download Kubeconfig
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <button
+                  onClick={handleCleanAll}
+                  disabled={isCleaning}
+                  className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Stop all simulators and clean all Docker images"
+                >
+                  {isCleaning ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Trash2 className="h-4 w-4 mr-2" />}
+                  {isCleaning ? 'Cleaning...' : 'Clean All Images'}
+                </button>
+              </div>
+            </div>
+
+            {activeTab === 'upload' && (
+              <UploadArea workspaceName={name} onUploadComplete={() => {
+                loadWorkspace();
+                handleNavigate('versions');
+              }} />
+            )}
+
+            {activeTab === 'versions' && (
+              <VersionList
+                workspace={workspace}
+                statuses={statuses}
+                onRefresh={() => {
+                  loadWorkspace();
+                  loadStatuses();
+                }}
+              />
+            )}
+
+            {activeTab === 'search' && (
+              <ResourceHistory
+                workspaceName={name}
+                initialSelection={resourceHistorySelection}
+                onSearchSync={(selection) => {
+                  const next = new URLSearchParams(searchParams);
+                  next.set('tab', 'search');
+                  next.set('ns', selection.namespace);
+                  next.set('type', selection.resourceType);
+                  next.set('name', selection.resourceName);
+                  setSearchParams(next, { replace: true });
+                }}
+                onOpenVM={(selection) => {
+                  const next = new URLSearchParams();
+                  next.set('tab', 'diagnostics');
+                  next.set('module', 'vm');
+                  next.set('ns', selection.namespace);
+                  next.set('vm', selection.vmName);
+                  setSearchParams(next);
+                }}
+              />
+            )}
+
+            {activeTab === 'explorer' && (
+              <div className="h-[calc(100vh-170px)]">
+                <NodeExplorer
+                  workspaceName={name}
+                  versions={workspace.versions}
+                  initialSelection={nodeExplorerSelection}
                 />
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+              </div>
+            )}
 
-      <div className="mt-6">
-        {activeTab === 'upload' && (
-          <UploadArea workspaceName={name} onUploadComplete={() => {
-            loadWorkspace();
-            setActiveTab('versions');
-          }} />
-        )}
-
-        {activeTab === 'versions' && (
-          <VersionList
-            workspace={workspace}
-            statuses={statuses}
-            onRefresh={() => {
-              loadWorkspace();
-              loadStatuses();
-            }}
-          />
-        )}
-
-        {activeTab === 'search' && (
-          <ResourceHistory
-            workspaceName={name}
-            initialSelection={resourceHistorySelection}
-            onSearchSync={(selection) => {
-              const next = new URLSearchParams(searchParams);
-              next.set('tab', 'search');
-              next.set('ns', selection.namespace);
-              next.set('type', selection.resourceType);
-              next.set('name', selection.resourceName);
-              setSearchParams(next, { replace: true });
-            }}
-            onOpenVM={(selection) => {
-              const next = new URLSearchParams();
-              next.set('tab', 'diagnostics');
-              next.set('module', 'vm');
-              next.set('ns', selection.namespace);
-              next.set('vm', selection.vmName);
-              setSearchParams(next);
-            }}
-          />
-        )}
-
-        {activeTab === 'explorer' && (
-          <div className="h-[calc(100vh-200px)]">
-            <NodeExplorer
-              workspaceName={name}
-              versions={workspace.versions}
-              initialSelection={nodeExplorerSelection}
-            />
+            {activeTab === 'diagnostics' && (
+              <Diagnostics
+                workspaceName={name}
+                versions={workspace.versions}
+                onOpenResourceHistory={(selection) => {
+                  const next = new URLSearchParams();
+                  next.set('tab', 'search');
+                  next.set('ns', selection.namespace);
+                  next.set('type', selection.resourceType);
+                  next.set('name', selection.resourceName);
+                  setSearchParams(next);
+                }}
+                onOpenInNodeExplorer={(selection) => {
+                  const next = new URLSearchParams();
+                  next.set('tab', 'explorer');
+                  if (selection.version) next.set('version', selection.version);
+                  if (selection.file) next.set('file', selection.file);
+                  if (selection.line) next.set('line', String(selection.line));
+                  if (selection.query) next.set('q', selection.query);
+                  setSearchParams(next);
+                }}
+              />
+            )}
           </div>
-      )}
-
-        {activeTab === 'diagnostics' && (
-          <Diagnostics
-            workspaceName={name}
-            versions={workspace.versions}
-            onOpenResourceHistory={(selection) => {
-              const next = new URLSearchParams();
-              next.set('tab', 'search');
-              next.set('ns', selection.namespace);
-              next.set('type', selection.resourceType);
-              next.set('name', selection.resourceName);
-              setSearchParams(next);
-            }}
-            onOpenInNodeExplorer={(selection) => {
-              const next = new URLSearchParams();
-              next.set('tab', 'explorer');
-              if (selection.version) next.set('version', selection.version);
-              if (selection.file) next.set('file', selection.file);
-              if (selection.line) next.set('line', String(selection.line));
-              if (selection.query) next.set('q', selection.query);
-              setSearchParams(next);
-            }}
-          />
-        )}
+        </div>
       </div>
-    </div>
     </>
   );
 };

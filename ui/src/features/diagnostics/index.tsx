@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert, FileSearch } from 'lucide-react';
 import type {
   Version,
+  DiagnosticModule,
   VMSelection,
   LogScanSelection,
   ResourceHistorySelection,
@@ -17,8 +17,6 @@ import { DrainDiagnostics } from './drain';
 import { LogScanner } from './logs';
 import { LiveMigrationCheck } from '../live-migration';
 import { ResourceYamlDrawer, type ResourceYamlTarget } from '../../components/ResourceYamlDrawer';
-
-type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
 const VALID_MODULES = new Set<DiagnosticModule>([
   'overview',
@@ -94,11 +92,6 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
     setSearchParams(buildBaseParams(activeModule, version));
   };
 
-  const selectModule = (module: DiagnosticModule) => {
-    if (module === activeModule) return;
-    setSearchParams(buildBaseParams(module));
-  };
-
   const openVM = (module: 'vm' | 'migration', selection: VMSelection) => {
     const next = buildBaseParams(module);
     next.set('ns', selection.namespace);
@@ -153,54 +146,8 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
     setSearchParams(next, { replace: true });
   };
 
-  const modules: {
-    id: DiagnosticModule;
-    label: string;
-    icon: React.ElementType;
-    planned?: boolean;
-  }[] = [
-    { id: 'overview', label: 'Cluster Overview', icon: Activity },
-    { id: 'upgrade', label: 'Upgrade', icon: ArrowUpCircle },
-    { id: 'drain', label: 'Drain Blockers', icon: ShieldAlert },
-    { id: 'vm', label: 'VM Inspector', icon: Monitor },
-    { id: 'migration', label: 'Live Migration', icon: GitBranch },
-    { id: 'storage', label: 'Storage / Longhorn', icon: HardDrive },
-    { id: 'network', label: 'Network / VLAN', icon: Network },
-    { id: 'logs', label: 'Log Scanner', icon: FileSearch },
-  ];
-
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3">
-        {modules.map((m) => {
-          const Icon = m.icon;
-          const active = activeModule === m.id;
-          return (
-            <button
-              key={m.id}
-              onClick={() => selectModule(m.id)}
-              className={`inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                active
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
-            >
-              <Icon className="h-4 w-4 mr-1.5" />
-              {m.label}
-              {m.planned && (
-                <span
-                  className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded uppercase ${
-                    active ? 'bg-indigo-500 text-indigo-100' : 'bg-gray-200 text-gray-500'
-                  }`}
-                >
-                  Soon
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
       {activeModule === 'overview' && (
         <ClusterOverview
           workspaceName={workspaceName}

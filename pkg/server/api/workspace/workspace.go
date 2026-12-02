@@ -24,6 +24,7 @@ func NewHandler(svc *service.Service) *Handler {
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces", h.handleListWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", h.handleCreateWorkspace)
+	mux.HandleFunc("POST /api/workspaces/import", h.handleImportBundles)
 	mux.HandleFunc("GET /api/workspaces/{name}", h.handleGetWorkspace)
 	mux.HandleFunc("DELETE /api/workspaces/{name}", h.handleDeleteWorkspace)
 	mux.HandleFunc("PUT /api/workspaces/{name}", h.handleRenameWorkspace)
@@ -78,6 +79,28 @@ func (h *Handler) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(ws)
+}
+
+func (h *Handler) handleImportBundles(w http.ResponseWriter, r *http.Request) {
+	var req service.ImportBundlesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	result, err := h.ImportBundles(r.Context(), req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if result.CreatedWorkspace {
+		w.WriteHeader(http.StatusCreated)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	json.NewEncoder(w).Encode(result)
 }
 
 func (h *Handler) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) {

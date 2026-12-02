@@ -10,11 +10,25 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type emptyInput struct{}
+
+type importBundlesInput struct {
+	Paths     []string `json:"paths" jsonschema:"One or more local file or directory paths (.zip support bundles, split .zip.001/.zip.aa parts, or .kubeconfig/.yaml files). Split parts are grouped automatically and bundles are ordered chronologically into v1, v2, v3."`
+	Workspace string   `json:"workspace,omitempty" jsonschema:"Optional workspace name. If omitted, derived automatically from support bundle filenames. If the workspace already exists, new versions are appended."`
+	AutoStart *bool    `json:"autoStart,omitempty" jsonschema:"Automatically start simulator containers after importing (default: true)."`
+	WaitReady bool     `json:"waitReady,omitempty" jsonschema:"If true and autoStart is enabled, block until each simulator finishes loading resources."`
+}
+
+type startVersionInput struct {
+	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
+	WaitReady bool   `json:"waitReady,omitempty" jsonschema:"If true, wait until the simulator finishes loading all resources before returning."`
+}
 
 type kubeconfigInput struct {
 	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
@@ -100,6 +114,67 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 			}
 		}
 		return textToolResult(b.String()), nil, nil
+	})
+
+	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+		Name:        "sim_import_bundles",
+		Description: "Import one or more local Harvester support bundle files (including split .zip.001/.zip.aa parts), directories, or kubeconfigs into a sim-gui workspace. Automatically groups split parts, sorts bundles chronologically into v1/v2/v3, derives a workspace name when omitted, appends to existing workspaces, and starts simulators by default.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in importBundlesInput) (*sdkmcp.CallToolResult, any, error) {
+		res, err := h.backend.ImportBundles(ctx, service.ImportBundlesRequest{
+			Paths:     in.Paths,
+			Workspace: in.Workspace,
+			AutoStart: in.AutoStart,
+			WaitReady: in.WaitReady,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+
+		var b strings.Builder
+		action := "Appended to existing"
+		if res.CreatedWorkspace {
+			action = "Created"
+		}
+		fmt.Fprintf(&b, "# Import Complete\n\n- **Workspace**: `%s` (%s)\n- **Imported Versions**: %d\n\n", res.Workspace, action, len(res.Versions))
+		b.WriteString("| Version | Type | Bundle | Timestamp | Parts | Simulator |\n")
+		b.WriteString("|---|---|---|---|---|---|\n")
+		for _, v := range res.Versions {
+			ts := v.Timestamp
+			if ts == "" {
+				ts = "-"
+			} else if v.TimestampSource != "" {
+				ts = fmt.Sprintf("%s (%s)", ts, v.TimestampSource)
+			}
+			simStatus := "not started"
+			if v.StartError != "" {
+				simStatus = "start error: " + v.StartError
+			} else if v.Ready {
+				simStatus = "ready"
+			} else if v.Started {
+				simStatus = "starting"
+			}
+			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s | %d | %s |\n", v.VersionID, v.Type, v.BundleName, ts, len(v.SourceFiles), simStatus)
+		}
+		return textToolResult(b.String()), nil, nil
+	})
+
+	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+		Name:        "sim_start_version",
+		Description: "Start the simulator container for a specific workspace version (optionally waiting until resources finish loading).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in startVersionInput) (*sdkmcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		verID := strings.TrimSpace(in.VersionID)
+		if wsName == "" || verID == "" {
+			return nil, nil, fmt.Errorf("workspace and versionID are required")
+		}
+		if err := h.backend.StartVersionSimulator(ctx, wsName, verID, in.WaitReady); err != nil {
+			return nil, nil, err
+		}
+		state := "starting (loading resources in background)"
+		if in.WaitReady {
+			state = "ready"
+		}
+		return textToolResult(fmt.Sprintf("Simulator for `%s/%s` is %s.", wsName, verID, state)), nil, nil
 	})
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{

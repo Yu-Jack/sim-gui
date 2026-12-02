@@ -49,6 +49,12 @@ func (b *stubBackend) CollectResourceHistory(_ context.Context, _, _ string) ([]
 func (b *stubBackend) CheckLiveMigration(_ context.Context, _, _, _, _ string) service.LiveMigrationCheckResult {
 	return service.LiveMigrationCheckResult{Error: "not implemented"}
 }
+func (b *stubBackend) ImportBundles(_ context.Context, _ service.ImportBundlesRequest) (*service.ImportBundlesResult, error) {
+	return nil, fmt.Errorf("not implemented")
+}
+func (b *stubBackend) StartVersionSimulator(_ context.Context, _, _ string, _ bool) error {
+	return fmt.Errorf("not implemented")
+}
 
 // Compile-time check that *api.Server satisfies Backend.
 var _ Backend = (*service.Service)(nil)
@@ -81,6 +87,8 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 	body := rec.Body.String()
 	expectedTools := []string{
 		"sim_list_workspaces",
+		"sim_import_bundles",
+		"sim_start_version",
 		"sim_list_vms",
 		"sim_diagnostics_overview",
 		"sim_diagnostics_vm",

@@ -3,7 +3,8 @@ import { Loader2, Copy, Check, FileCode2, History } from 'lucide-react';
 import { getResourceYaml } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
 import { ContextDrawer } from '../ContextDrawer';
-import { escapeRegExp, renderHighlightedText } from '../../utils/highlight';
+import { escapeRegExp } from '../../utils/highlight';
+import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
 import { extractApiError } from './diagnostics/utils';
 import type { ResourceHistorySelection } from './ResourceHistory';
 
@@ -140,6 +141,8 @@ export const ResourceYamlDrawer: React.FC<ResourceYamlDrawerProps> = ({
     [displayedYaml]
   );
 
+  const tokenizedLines = useMemo(() => tokenizeYamlLines(lines), [lines]);
+
   const matchCount = useMemo(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed || !displayedYaml) return 0;
@@ -244,9 +247,9 @@ export const ResourceYamlDrawer: React.FC<ResourceYamlDrawerProps> = ({
         </div>
       )}
 
-      {!loading && !error && lines.length > 0 && (
+      {!loading && !error && tokenizedLines.length > 0 && (
         <div className="py-2">
-          {lines.map((lineText, idx) => (
+          {tokenizedLines.map((tokens, idx) => (
             <div
               key={idx}
               className="px-4 py-0.5 flex items-start gap-3 whitespace-pre-wrap break-all hover:bg-gray-900/80"
@@ -255,7 +258,7 @@ export const ResourceYamlDrawer: React.FC<ResourceYamlDrawerProps> = ({
                 {idx + 1}
               </span>
               <span className="flex-1">
-                {renderHighlightedText(lineText, searchQuery)}
+                {renderYamlTokens(tokens, searchQuery)}
               </span>
             </div>
           ))}

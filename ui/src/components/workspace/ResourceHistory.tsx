@@ -3,6 +3,7 @@ import { Loader2, FileText, Monitor } from 'lucide-react';
 import { diffLines } from 'diff';
 import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api/client';
 import { useToast } from '../../contexts/ToastContext';
+import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
 import type { VMSelection } from './Diagnostics';
 
 export interface ResourceHistorySelection {
@@ -148,8 +149,16 @@ const ResourceDetailView: React.FC<{
                 viewMode === 'diff' && compareResult ? (
                     <DiffView oldText={compareResult.content || ''} newText={result.content} />
                 ) : (
-                    <pre className="p-4 bg-gray-900 text-gray-100 text-xs overflow-x-auto font-mono">
-                        {result.content}
+                    <pre className="p-4 bg-gray-950 text-gray-100 text-xs overflow-x-auto font-mono leading-relaxed">
+                        {(() => {
+                            const tokenized = tokenizeYamlLines(result.content.split('\n'));
+                            return tokenized.map((tokens, idx) => (
+                                <React.Fragment key={idx}>
+                                    {renderYamlTokens(tokens)}
+                                    {idx < tokenized.length - 1 ? '\n' : ''}
+                                </React.Fragment>
+                            ));
+                        })()}
                     </pre>
                 )
             ) : (

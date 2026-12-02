@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Loader2,
   Copy,
@@ -12,6 +12,7 @@ import { getDiagnosticsLogContent, type LogContentResult } from '../../../api/cl
 import { useToast } from '../../../contexts/ToastContext';
 import { ContextDrawer } from '../../ContextDrawer';
 import { renderHighlightedText } from '../../../utils/highlight';
+import { isYamlPath, tokenizeYamlLines, renderYamlTokens } from '../../../utils/yamlHighlight';
 import { extractApiError } from './utils';
 
 interface LogContextDrawerProps {
@@ -132,7 +133,15 @@ export const LogContextDrawer: React.FC<LogContextDrawerProps> = ({
     }
   };
 
-  const lines = result && result.content !== '' ? result.content.split('\n') : [];
+  const lines = useMemo(
+    () => (result && result.content !== '' ? result.content.split('\n') : []),
+    [result]
+  );
+  const yamlFile = isYamlPath(relativePath);
+  const tokenizedYamlLines = useMemo(
+    () => (yamlFile ? tokenizeYamlLines(lines) : null),
+    [yamlFile, lines]
+  );
   const canLoadEarlier = Boolean(result && result.startLine > 1);
   const canLoadLater = Boolean(
     result && (result.totalLines === 0 || result.endLine < result.totalLines)
@@ -253,7 +262,9 @@ export const LogContextDrawer: React.FC<LogContextDrawerProps> = ({
                     {lineNo}
                   </span>
                   <span className="flex-1">
-                    {renderHighlightedText(lineText, highlightQuery)}
+                    {tokenizedYamlLines
+                      ? renderYamlTokens(tokenizedYamlLines[idx], highlightQuery)
+                      : renderHighlightedText(lineText, highlightQuery)}
                   </span>
                 </div>
               );

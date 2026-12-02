@@ -2,6 +2,7 @@ import React from 'react';
 import type { VMVolumeChain } from '../../../api';
 import type { LogScanSelection } from '../../../types';
 import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { getRobustnessBadgeClass } from './helpers';
 
 interface VMStorageTabProps {
   vmNamespace: string;
@@ -94,7 +95,17 @@ export const VMStorageTab: React.FC<VMStorageTabProps> = ({
                       VMImage: {v.vmImage.namespace}/{v.vmImage.displayName || v.vmImage.name}
                     </ResourceYamlLink>
                   ) : v.vmImage.backingImage ? (
-                    `backingImage: ${v.vmImage.backingImage}`
+                    <ResourceYamlLink
+                      target={{
+                        resourceType: 'backingimages.longhorn.io',
+                        namespace: 'longhorn-system',
+                        name: v.vmImage.backingImage,
+                      }}
+                      onOpen={onViewResourceYaml}
+                      className="text-sky-700"
+                    >
+                      backingImage: {v.vmImage.backingImage}
+                    </ResourceYamlLink>
                   ) : (
                     ''
                   )}
@@ -148,13 +159,7 @@ export const VMStorageTab: React.FC<VMStorageTabProps> = ({
               <div>
                 {v.longhornRobustness ? (
                   <span
-                    className={`px-2 py-0.5 rounded font-medium ${
-                      v.longhornRobustness.toLowerCase() === 'healthy'
-                        ? 'bg-green-100 text-green-800'
-                        : v.longhornRobustness.toLowerCase() === 'faulted'
-                        ? 'bg-red-100 text-red-800'
-                        : 'bg-yellow-100 text-yellow-800'
-                    }`}
+                    className={`px-2 py-0.5 rounded font-medium ${getRobustnessBadgeClass(v.longhornRobustness)}`}
                   >
                     {v.longhornState} / {v.longhornRobustness}
                   </span>

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { VMNetworkInfo } from '../../../api';
 import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { parseMultusNad } from './helpers';
 
 interface VMNetworksTabProps {
   vmNamespace: string;
@@ -35,47 +36,38 @@ export const VMNetworksTab: React.FC<VMNetworksTabProps> = ({
             <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{n.name}</td>
             <td className="px-4 py-2.5 text-xs text-gray-600">{n.type}</td>
             <td className="px-4 py-2.5 font-mono text-xs">
-              {n.multusNetworkName ? (
-                (() => {
-                  const nadParts = n.multusNetworkName.includes('/')
-                    ? n.multusNetworkName.split('/', 2)
-                    : [vmNamespace, n.multusNetworkName];
-                  const canViewNad =
-                    n.nadStatus !== 'not_collected' &&
-                    n.nadStatus !== 'missing' &&
-                    n.nadExists !== false;
-                  return (
-                    <span
-                      className={
-                        n.nadStatus === 'not_collected'
-                          ? 'text-blue-700'
-                          : n.nadStatus === 'missing' || n.nadExists === false
-                          ? 'text-red-700 font-semibold'
-                          : 'text-gray-800'
-                      }
-                    >
-                      <ResourceYamlLink
-                        target={{
-                          resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
-                          namespace: nadParts[0],
-                          name: nadParts[1],
-                          label: `NAD ${nadParts[0]}/${nadParts[1]}`,
-                        }}
-                        onOpen={canViewNad ? onViewResourceYaml : undefined}
-                      >
-                        {n.multusNetworkName}
-                      </ResourceYamlLink>
-                      {n.nadStatus === 'not_collected'
-                        ? ' (Namespace not collected in bundle)'
+              {(() => {
+                const nad = parseMultusNad(n, vmNamespace);
+                if (!nad) return '-';
+                return (
+                  <span
+                    className={
+                      n.nadStatus === 'not_collected'
+                        ? 'text-blue-700'
                         : n.nadStatus === 'missing' || n.nadExists === false
-                        ? ' (Missing!)'
-                        : ''}
-                    </span>
-                  );
-                })()
-              ) : (
-                '-'
-              )}
+                        ? 'text-red-700 font-semibold'
+                        : 'text-gray-800'
+                    }
+                  >
+                    <ResourceYamlLink
+                      target={{
+                        resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
+                        namespace: nad.namespace,
+                        name: nad.name,
+                        label: `NAD ${nad.namespace}/${nad.name}`,
+                      }}
+                      onOpen={nad.canViewYaml ? onViewResourceYaml : undefined}
+                    >
+                      {n.multusNetworkName}
+                    </ResourceYamlLink>
+                    {n.nadStatus === 'not_collected'
+                      ? ' (Namespace not collected in bundle)'
+                      : n.nadStatus === 'missing' || n.nadExists === false
+                      ? ' (Missing!)'
+                      : ''}
+                  </span>
+                );
+              })()}
             </td>
             <td className="px-4 py-2.5 text-xs text-gray-600">
               {n.bridge || '-'}

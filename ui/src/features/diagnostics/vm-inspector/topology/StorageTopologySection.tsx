@@ -4,6 +4,7 @@ import type { VMVolumeChain } from '../../../../api';
 import type { LogScanSelection } from '../../../../types';
 import { ResourceYamlLink, type ResourceYamlTarget } from '../../../../components/ResourceYamlDrawer';
 import { formatBytes } from '../../../../utils/format';
+import { getRobustnessBadgeClass } from '../helpers';
 
 interface StorageTopologySectionProps {
   vmNamespace: string;
@@ -12,14 +13,6 @@ interface StorageTopologySectionProps {
   onOpenLogs?: (selection: LogScanSelection) => void;
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
-
-const robustnessClass = (rob?: string) => {
-  const v = (rob || '').toLowerCase();
-  if (v === 'healthy') return 'bg-green-100 text-green-800 border-green-200';
-  if (v === 'faulted') return 'bg-red-100 text-red-800 border-red-200';
-  if (v === 'degraded') return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-  return 'bg-gray-100 text-gray-700 border-gray-200';
-};
 
 export const StorageTopologySection: React.FC<StorageTopologySectionProps> = ({
   vmNamespace,
@@ -173,7 +166,7 @@ export const StorageTopologySection: React.FC<StorageTopologySectionProps> = ({
                           Logs →
                         </button>
                       )}
-                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${robustnessClass(v.longhornRobustness)}`}>
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${getRobustnessBadgeClass(v.longhornRobustness, true)}`}>
                         {v.longhornState} / {v.longhornRobustness || 'unknown'}
                       </span>
                     </div>

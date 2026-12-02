@@ -2,6 +2,7 @@ import React from 'react';
 import { Network, ArrowRight } from 'lucide-react';
 import type { VMNetworkInfo } from '../../../../api';
 import { ResourceYamlLink, type ResourceYamlTarget } from '../../../../components/ResourceYamlDrawer';
+import { parseMultusNad } from '../helpers';
 
 interface NetworkTopologySectionProps {
   vmNamespace: string;
@@ -38,13 +39,8 @@ export const NetworkTopologySection: React.FC<NetworkTopologySectionProps> = ({
                 <div className="bg-white rounded border border-gray-200 px-2.5 py-1.5">
                   <div className="text-[10px] text-gray-400 uppercase">Multus NAD</div>
                   {(() => {
-                    const parts = n.multusNetworkName.split('/');
-                    const nadNs = parts.length === 2 ? parts[0] : vmNamespace;
-                    const nadName = parts.length === 2 ? parts[1] : n.multusNetworkName;
-                    const canViewNad =
-                      n.nadStatus !== 'missing' &&
-                      n.nadStatus !== 'not_collected' &&
-                      n.nadExists !== false;
+                    const nad = parseMultusNad(n, vmNamespace);
+                    if (!nad) return null;
                     return (
                       <div
                         className={`font-mono font-medium ${
@@ -58,10 +54,11 @@ export const NetworkTopologySection: React.FC<NetworkTopologySectionProps> = ({
                         <ResourceYamlLink
                           target={{
                             resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
-                            namespace: nadNs,
-                            name: nadName,
+                            namespace: nad.namespace,
+                            name: nad.name,
+                            label: `NAD ${nad.namespace}/${nad.name}`,
                           }}
-                          onOpen={canViewNad ? onViewResourceYaml : undefined}
+                          onOpen={nad.canViewYaml ? onViewResourceYaml : undefined}
                           className="font-medium"
                         >
                           {n.multusNetworkName}

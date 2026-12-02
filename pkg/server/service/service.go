@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Yu-Jack/sim-gui/pkg/docker"
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -25,6 +26,27 @@ type Service struct {
 	Cleaner   *docker.Cleaner
 	Updater   *updater.Updater
 	ExecCache *executor.ExecCache
+
+	wsLockMu sync.Mutex
+	wsLocks  map[string]*sync.Mutex
+}
+
+// LockWorkspace serializes multi-step workspace operations (such as version ID
+// allocation + file extraction or version deletion) for a single workspace.
+func (s *Service) LockWorkspace(name string) func() {
+	s.wsLockMu.Lock()
+	if s.wsLocks == nil {
+		s.wsLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := s.wsLocks[name]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.wsLocks[name] = mu
+	}
+	s.wsLockMu.Unlock()
+
+	mu.Lock()
+	return mu.Unlock
 }
 
 func New(st store.Storage, dataDir string, upd *updater.Updater) (*Service, error) {

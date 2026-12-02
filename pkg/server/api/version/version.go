@@ -35,21 +35,33 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
+	if _, err := h.Store.GetWorkspace(name); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
-	// Parse multipart form
+	// Parse multipart form before acquiring workspace lock so slow network I/O
+	// does not block other operations on this workspace.
 	if err := r.ParseMultipartForm(100 << 20); err != nil { // 100 MB max memory
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 {
 		http.Error(w, "No file uploaded", http.StatusBadRequest)
+		return
+	}
+
+	unlock := h.LockWorkspace(name)
+	defer unlock()
+
+	ws, err := h.Store.GetWorkspace(name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
@@ -60,6 +72,13 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+
+	cleanupVersionDir := true
+	defer func() {
+		if cleanupVersionDir {
+			_ = os.RemoveAll(versionPath)
+		}
+	}()
 
 	var version *model.Version
 
@@ -74,11 +93,14 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws.Versions = append(ws.Versions, *version)
-	if err := h.Store.UpdateWorkspace(*ws); err != nil {
+	if err := h.Store.MutateWorkspace(name, func(latest *model.Workspace) error {
+		latest.Versions = append(latest.Versions, *version)
+		return nil
+	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	cleanupVersionDir = false
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -377,21 +399,25 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
+	unlock := h.LockWorkspace(name)
+	defer unlock()
+
 	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
-	var versionIndex = -1
-	for i, v := range ws.Versions {
-		if v.ID == versionID {
-			versionIndex = i
+	var targetVersion *model.Version
+	for i := range ws.Versions {
+		if ws.Versions[i].ID == versionID {
+			v := ws.Versions[i]
+			targetVersion = &v
 			break
 		}
 	}
 
-	if versionIndex == -1 {
+	if targetVersion == nil {
 		http.Error(w, "Version not found", http.StatusNotFound)
 		return
 	}
@@ -411,7 +437,7 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 		fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
 	}
 
-	if ws.Versions[versionIndex].Type != model.VersionTypeRuntime {
+	if targetVersion.Type != model.VersionTypeRuntime {
 		// Remove container and image if exists
 		instanceName := fmt.Sprintf("%s-%s", name, versionID)
 
@@ -425,10 +451,16 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 		_ = h.Docker.RemoveImages(instanceName)
 	}
 
-	// Update workspace
-	ws.Versions = append(ws.Versions[:versionIndex], ws.Versions[versionIndex+1:]...)
-
-	if err := h.Store.UpdateWorkspace(*ws); err != nil {
+	// Atomically remove version by ID from latest workspace state
+	if err := h.Store.MutateWorkspace(name, func(latest *model.Workspace) error {
+		for i, v := range latest.Versions {
+			if v.ID == versionID {
+				latest.Versions = append(latest.Versions[:i], latest.Versions[i+1:]...)
+				break
+			}
+		}
+		return nil
+	}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

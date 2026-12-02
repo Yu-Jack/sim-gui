@@ -50,13 +50,44 @@ func (s *JSONStore) load() error {
 	return json.Unmarshal(file, &s.data)
 }
 
-func (s *JSONStore) save() error {
-	data, err := json.MarshalIndent(s.data, "", "  ")
+func (s *JSONStore) saveMap(snapshot map[string]model.Workspace) error {
+	data, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	return os.WriteFile(s.filePath, data, 0644)
+	dir := filepath.Dir(s.filePath)
+	tmpFile, err := os.CreateTemp(dir, ".data-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, s.filePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func cloneWorkspace(ws model.Workspace) model.Workspace {
@@ -68,14 +99,27 @@ func cloneWorkspace(ws model.Workspace) model.Workspace {
 	return cloned
 }
 
+func cloneDataMap(src map[string]model.Workspace) map[string]model.Workspace {
+	dst := make(map[string]model.Workspace, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
 func (s *JSONStore) CreateWorkspace(ws model.Workspace) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.data[ws.Name]; exists {
 		return os.ErrExist
 	}
-	s.data[ws.Name] = cloneWorkspace(ws)
-	return s.save()
+	next := cloneDataMap(s.data)
+	next[ws.Name] = cloneWorkspace(ws)
+	if err := s.saveMap(next); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
 }
 
 func (s *JSONStore) ListWorkspaces() ([]model.Workspace, error) {
@@ -107,8 +151,34 @@ func (s *JSONStore) UpdateWorkspace(ws model.Workspace) error {
 	if _, exists := s.data[ws.Name]; !exists {
 		return os.ErrNotExist
 	}
-	s.data[ws.Name] = cloneWorkspace(ws)
-	return s.save()
+	next := cloneDataMap(s.data)
+	next[ws.Name] = cloneWorkspace(ws)
+	if err := s.saveMap(next); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
+}
+
+func (s *JSONStore) MutateWorkspace(name string, fn func(*model.Workspace) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ws, exists := s.data[name]
+	if !exists {
+		return os.ErrNotExist
+	}
+	candidate := cloneWorkspace(ws)
+	if err := fn(&candidate); err != nil {
+		return err
+	}
+	candidate.Name = name
+	next := cloneDataMap(s.data)
+	next[name] = cloneWorkspace(candidate)
+	if err := s.saveMap(next); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
 }
 
 func (s *JSONStore) DeleteWorkspace(name string) error {
@@ -117,6 +187,11 @@ func (s *JSONStore) DeleteWorkspace(name string) error {
 	if _, exists := s.data[name]; !exists {
 		return os.ErrNotExist
 	}
-	delete(s.data, name)
-	return s.save()
+	next := cloneDataMap(s.data)
+	delete(next, name)
+	if err := s.saveMap(next); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
 }

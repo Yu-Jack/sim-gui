@@ -58,51 +58,27 @@ func (s *Service) ClearExecCache() {
 }
 
 func (s *Service) ResetVersionReadyState(workspaceName, versionID string) error {
-	ws, err := s.Store.GetWorkspace(workspaceName)
-	if err != nil {
-		return err
-	}
-
-	updated := false
-	for i, v := range ws.Versions {
-		if v.ID == versionID && v.Ready {
-			ws.Versions[i].Ready = false
-			updated = true
-			break
+	return s.Store.MutateWorkspace(workspaceName, func(ws *model.Workspace) error {
+		for i, v := range ws.Versions {
+			if v.ID == versionID && v.Ready {
+				ws.Versions[i].Ready = false
+				break
+			}
 		}
-	}
-
-	if updated {
-		if err := s.Store.UpdateWorkspace(*ws); err != nil {
-			return err
-		}
-	}
-
-	return nil
+		return nil
+	})
 }
 
 func (s *Service) MarkVersionReady(workspaceName, versionID string) error {
-	ws, err := s.Store.GetWorkspace(workspaceName)
-	if err != nil {
-		return err
-	}
-
-	updated := false
-	for i, v := range ws.Versions {
-		if v.ID == versionID && !v.Ready {
-			ws.Versions[i].Ready = true
-			updated = true
-			break
+	return s.Store.MutateWorkspace(workspaceName, func(ws *model.Workspace) error {
+		for i, v := range ws.Versions {
+			if v.ID == versionID && !v.Ready {
+				ws.Versions[i].Ready = true
+				break
+			}
 		}
-	}
-
-	if updated {
-		if err := s.Store.UpdateWorkspace(*ws); err != nil {
-			return err
-		}
-	}
-
-	return nil
+		return nil
+	})
 }
 
 func (s *Service) GetVersion(workspaceName, versionID string) (*model.Version, error) {

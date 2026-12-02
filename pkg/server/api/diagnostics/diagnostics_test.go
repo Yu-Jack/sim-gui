@@ -18,9 +18,10 @@ type stubStore struct {
 
 func (s *stubStore) ListWorkspaces() ([]model.Workspace, error)      { return s.workspaces, nil }
 func (s *stubStore) GetWorkspace(_ string) (*model.Workspace, error) { return &s.workspaces[0], nil }
-func (s *stubStore) CreateWorkspace(_ model.Workspace) error         { return nil }
-func (s *stubStore) UpdateWorkspace(_ model.Workspace) error         { return nil }
-func (s *stubStore) DeleteWorkspace(_ string) error                  { return nil }
+func (s *stubStore) CreateWorkspace(_ model.Workspace) error                        { return nil }
+func (s *stubStore) UpdateWorkspace(_ model.Workspace) error                        { return nil }
+func (s *stubStore) MutateWorkspace(_ string, _ func(*model.Workspace) error) error { return nil }
+func (s *stubStore) DeleteWorkspace(_ string) error                                 { return nil }
 
 func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 	tmpDir := t.TempDir()

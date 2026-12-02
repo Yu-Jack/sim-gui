@@ -96,14 +96,14 @@ func (h *Handler) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-
-	ws.DisplayName = newDisplayName
-	if err := h.Store.UpdateWorkspace(*ws); err != nil {
+	if err := h.Store.MutateWorkspace(name, func(ws *model.Workspace) error {
+		ws.DisplayName = newDisplayName
+		return nil
+	}); err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

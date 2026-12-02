@@ -92,3 +92,10 @@ func (s *Service) ListWorkspaces() ([]model.Workspace, error) {
 func (s *Service) GetDataDir() string {
 	return s.DataDir
 }
+
+// Close releases underlying client resources owned by the service.
+func (s *Service) Close() {
+	if s.Docker != nil {
+		s.Docker.Close()
+	}
+}

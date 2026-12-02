@@ -1,13 +1,17 @@
 package server
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
@@ -30,12 +34,15 @@ func Run(addr string, dataDir string, dev bool) error {
 	// Initialize update checker with 1 hour interval
 	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)
 	upd.Start()
+	defer upd.Stop()
 	log.Println("Update checker started (checks every 1 hour)")
 
 	svc, err := service.New(store, dataDir, upd)
 	if err != nil {
 		return err
 	}
+	defer svc.Close()
+
 	srv := api.NewServer(svc)
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
@@ -47,12 +54,40 @@ func Run(addr string, dataDir string, dev bool) error {
 		}
 	}
 
-	displayAddr := addr
-	if strings.HasPrefix(displayAddr, ":") {
-		displayAddr = "localhost" + displayAddr
+	httpServer := &http.Server{
+		Addr:    addr,
+		Handler: enableCors(mux, dev),
 	}
-	log.Printf("Server listening on http://%s", displayAddr)
-	return http.ListenAndServe(addr, enableCors(mux, dev))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		displayAddr := addr
+		if strings.HasPrefix(displayAddr, ":") {
+			displayAddr = "localhost" + displayAddr
+		}
+		log.Printf("Server listening on http://%s", displayAddr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		log.Println("Shutting down server...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			return err
+		}
+		return <-errCh
+	}
 }
 
 func registerUIHandler(mux *http.ServeMux) error {

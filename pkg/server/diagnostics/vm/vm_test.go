@@ -439,3 +439,268 @@ func TestRunVMInspector_QueryFailuresProduceWarningsNotFalseCritical(t *testing.
 	}
 }
 
+func TestRunVMInspector_HostDevicesSRIOVvGPUAndNetwork(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get virtualmachine.kubevirt.io gpu-vm -n default -o json": {
+				Stdout: `{
+					"metadata": {
+						"name": "gpu-vm",
+						"namespace": "default",
+						"annotations": {
+							"harvesterhci.io/deviceAllocationDetails": "{\"hostdevices\":{\"nvidia.com/NVIDIA_A2-2A\":[\"node1-000008005\"],\"intel.com/E810_VF\":[\"node1-000004010\"]}}"
+						}
+					},
+					"spec": {
+						"runStrategy": "Always",
+						"template": {
+							"spec": {
+								"domain": {
+									"devices": {
+										"hostDevices": [
+											{"name": "node1-000008004", "deviceName": "nvidia.com/NVIDIA_A2-2A"},
+											{"name": "node1-000004010", "deviceName": "intel.com/E810_VF"}
+										]
+									}
+								},
+								"volumes": [],
+								"networks": []
+							}
+						}
+					},
+					"status": {"printableStatus": "Running", "ready": true}
+				}`,
+			},
+			"kubectl get virtualmachineinstance.kubevirt.io gpu-vm -n default -o json": {
+				Stdout: `{"status": {"phase": "Running", "nodeName": "node1"}}`,
+			},
+			"kubectl get kubevirt.kubevirt.io kubevirt -n harvester-system -o json": {
+				Stdout: `{
+					"spec": {
+						"configuration": {
+							"permittedHostDevices": {
+								"pciHostDevices": [
+									{"resourceName": "nvidia.com/NVIDIA_A2-2A", "pciVendorSelector": "10de:25b6", "externalResourceProvider": true},
+									{"resourceName": "intel.com/E810_VF", "pciVendorSelector": "8086:1593", "externalResourceProvider": true}
+								]
+							}
+						}
+					}
+				}`,
+			},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=gpu-vm -o json":          {Stdout: `{"items": []}`},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=gpu-vm -o json":             {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json":   {Stdout: `{"items": []}`},
+			"kubectl get pvc -n default -o json":                                            {Stdout: `{"items": []}`},
+			"kubectl get storageclass -o json":                                              {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineimages.harvesterhci.io -A -o json":                   {Stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                    {Stdout: `{"items": []}`},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json":                   {Stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":         {Stdout: `{"items": []}`},
+			"kubectl get events -n default -o json":                                         {Stdout: `{"items": []}`},
+			"kubectl get sriovgpudevices.devices.harvesterhci.io -o json": {
+				Stdout: `{
+					"items": [{
+						"metadata": {"name": "node1-000008000"},
+						"spec": {"address": "0000:08:00.0", "nodeName": "node1", "enabled": true},
+						"status": {"vfAddresses": ["0000:08:00.4", "0000:08:00.5"], "vGPUDevices": ["node1-000008004", "node1-000008005"]}
+					}]
+				}`,
+			},
+			"kubectl get vgpudevices.devices.harvesterhci.io -o json": {
+				Stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "node1-000008004", "labels": {"harvesterhci.io/parentSRIOVGPUDevice": "node1-000008000"}},
+							"spec": {"address": "0000:08:00.4", "nodeName": "node1", "enabled": true, "parentGPUDeviceAddress": "0000:08:00.0", "vGPUTypeName": "NVIDIA A2-2A"},
+							"status": {"vGPUStatus": "vGPUConfigured", "uuid": "750", "configureVGPUTypeName": "NVIDIA A2-2A"}
+						},
+						{
+							"metadata": {"name": "node1-000008005", "labels": {"harvesterhci.io/parentSRIOVGPUDevice": "node1-000008000"}},
+							"spec": {"address": "0000:08:00.5", "nodeName": "node1", "enabled": true, "parentGPUDeviceAddress": "0000:08:00.0", "vGPUTypeName": "NVIDIA A2-2A"},
+							"status": {"vGPUStatus": "vGPUConfigured", "uuid": "751", "configureVGPUTypeName": "NVIDIA A2-2A"}
+						}
+					]
+				}`,
+			},
+			"kubectl get sriovnetworkdevices.devices.harvesterhci.io -o json": {
+				Stdout: `{
+					"items": [{
+						"metadata": {"name": "node1-eno50", "annotations": {"sriov.devices.harvesterhi.io/interface-name": "eno50"}},
+						"spec": {"address": "0000:04:00.1", "nodeName": "node1", "numVFs": 4},
+						"status": {"status": "sriovNetworkDeviceEnabled", "vfPCIDevices": ["node1-000004010"]}
+					}]
+				}`,
+			},
+			"kubectl get pcidevices.devices.harvesterhci.io -o json": {
+				Stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "node1-000008004", "labels": {"harvesterhci.io/parentSRIOVGPUDevice": "node1-000008000"}, "annotations": {"pcidevice.harvesterhci.io/override-resource-name": "nvidia.com/NVIDIA_A2-2A"}},
+							"status": {"address": "0000:08:00.4", "vendorId": "10de", "deviceId": "25b6", "iommuGroup": "90", "nodeName": "node1", "resourceName": "nvidia.com/NVIDIA_A2-2A", "kernelDriverInUse": "nvidia"}
+						},
+						{
+							"metadata": {"name": "node1-000008005", "labels": {"harvesterhci.io/parentSRIOVGPUDevice": "node1-000008000"}, "annotations": {"pcidevice.harvesterhci.io/override-resource-name": "nvidia.com/NVIDIA_A2-2A"}},
+							"status": {"address": "0000:08:00.5", "vendorId": "10de", "deviceId": "25b6", "iommuGroup": "91", "nodeName": "node1", "resourceName": "nvidia.com/NVIDIA_A2-2A", "kernelDriverInUse": "nvidia"}
+						},
+						{
+							"metadata": {"name": "node1-000004010", "labels": {"harvesterhci.io/parent-sriov-network-device": "node1-eno50"}},
+							"status": {"address": "0000:04:01.0", "vendorId": "8086", "deviceId": "1593", "iommuGroup": "42", "nodeName": "node1", "resourceName": "intel.com/E810_VF", "kernelDriverInUse": "vfio-pci"}
+						}
+					]
+				}`,
+			},
+			"kubectl get pcideviceclaims.devices.harvesterhci.io -o json": {
+				Stdout: `{
+					"items": [
+						{
+							"metadata": {"name": "node1-000008004", "annotations": {"pcidevices.harvesterhci.io/skip-vfio-binding": "true"}, "ownerReferences": [{"kind": "PCIDevice", "name": "node1-000008004"}, {"kind": "VGPUDevice", "name": "node1-000008004"}]},
+							"spec": {"address": "0000:08:00.4", "nodeName": "node1", "userName": "admin"},
+							"status": {"passthroughEnabled": true}
+						},
+						{
+							"metadata": {"name": "node1-000008005", "annotations": {"pcidevices.harvesterhci.io/skip-vfio-binding": "true"}, "ownerReferences": [{"kind": "PCIDevice", "name": "node1-000008005"}, {"kind": "VGPUDevice", "name": "node1-000008005"}]},
+							"spec": {"address": "0000:08:00.5", "nodeName": "node1", "userName": "admin"},
+							"status": {"passthroughEnabled": true}
+						},
+						{
+							"metadata": {"name": "node1-000004010", "ownerReferences": [{"kind": "PCIDevice", "name": "node1-000004010"}]},
+							"spec": {"address": "0000:04:01.0", "nodeName": "node1", "userName": "admin"},
+							"status": {"passthroughEnabled": true}
+						}
+					]
+				}`,
+			},
+			"kubectl get usbdevices.devices.harvesterhci.io -o json":      {Stdout: `{"items": []}`},
+			"kubectl get usbdeviceclaims.devices.harvesterhci.io -o json": {Stdout: `{"items": []}`},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{ID: "v1", Type: model.VersionTypeSupportBundle}, "ws", "default", "gpu-vm")
+	if err != nil {
+		t.Fatalf("RunVMInspector failed: %v", err)
+	}
+	if report.Status != common.HealthStatusHealthy {
+		t.Fatalf("expected healthy status, got %q (findings=%+v)", report.Status, report.Findings)
+	}
+
+	vmData := report.Data.(*VMInspectorData)
+	if len(vmData.HostDevices) != 2 {
+		t.Fatalf("expected 2 host devices, got %d", len(vmData.HostDevices))
+	}
+
+	// Device 0: SR-IOV vGPU with spec != allocated
+	gpu := vmData.HostDevices[0]
+	if gpu.PermittedInKubeVirt == nil || !*gpu.PermittedInKubeVirt {
+		t.Errorf("expected gpu permitted in KubeVirt, got %+v", gpu.PermittedInKubeVirt)
+	}
+	if gpu.AllocationMatchesSpec == nil || *gpu.AllocationMatchesSpec {
+		t.Errorf("expected AllocationMatchesSpec=false when spec=000008004 and alloc=000008005")
+	}
+	if gpu.SpecChain == nil || gpu.SpecChain.Kind != "sriov-vgpu" || gpu.SpecChain.SRIOVGPU == nil || gpu.SpecChain.SRIOVGPU.Name != "node1-000008000" {
+		t.Errorf("unexpected gpu specChain: %+v", gpu.SpecChain)
+	}
+	if len(gpu.AllocatedChains) != 1 || gpu.AllocatedChains[0].Name != "node1-000008005" || gpu.AllocatedChains[0].VGPU == nil || gpu.AllocatedChains[0].VGPU.UUID != "751" {
+		t.Errorf("unexpected gpu allocatedChains: %+v", gpu.AllocatedChains)
+	}
+
+	// Device 1: SR-IOV Network with spec == allocated
+	netDev := vmData.HostDevices[1]
+	if netDev.AllocationMatchesSpec == nil || !*netDev.AllocationMatchesSpec {
+		t.Errorf("expected AllocationMatchesSpec=true for SR-IOV network device")
+	}
+	if netDev.SpecChain == nil || netDev.SpecChain.Kind != "sriov-network" || netDev.SpecChain.SRIOVNetwork == nil || netDev.SpecChain.SRIOVNetwork.InterfaceName != "eno50" {
+		t.Errorf("unexpected sriov-network specChain: %+v", netDev.SpecChain)
+	}
+
+	md := common.FormatMarkdown(report)
+	for _, needle := range []string{"### Host Devices & Passthrough Chains", "node1-000008000", "node1-000008004", "node1-000008005", "node1-eno50"} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q", needle)
+		}
+	}
+}
+
+func TestRunVMInspector_HostDevicesBrokenChainsAndUSBOrphaned(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get virtualmachine.kubevirt.io broken-dev-vm -n default -o json": {
+				Stdout: `{
+					"metadata": {"name": "broken-dev-vm", "namespace": "default"},
+					"spec": {
+						"runStrategy": "Always",
+						"template": {
+							"spec": {
+								"domain": {
+									"devices": {
+										"hostDevices": [
+											{"name": "node1-pci-1", "deviceName": "vendor.com/UNPERMITTED"},
+											{"name": "node1-usb-1", "deviceName": "usb.com/cam"}
+										]
+									}
+								},
+								"volumes": [],
+								"networks": []
+							}
+						}
+					},
+					"status": {"printableStatus": "Starting", "ready": false}
+				}`,
+			},
+			"kubectl get virtualmachineinstance.kubevirt.io broken-dev-vm -n default -o json": {
+				Stdout: `{"status": {"phase": "Scheduling"}}`,
+			},
+			"kubectl get kubevirt.kubevirt.io kubevirt -n harvester-system -o json": {
+				Stdout: `{"spec": {"configuration": {"permittedHostDevices": {"pciHostDevices": [], "usb": [{"resourceName": "usb.com/cam"}]}}}}`,
+			},
+			"kubectl get pods -n default -l harvesterhci.io/vmName=broken-dev-vm -o json":        {Stdout: `{"items": []}`},
+			"kubectl get pods -n default -l vm.kubevirt.io/name=broken-dev-vm -o json":           {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineinstancemigrations.kubevirt.io -n default -o json":        {Stdout: `{"items": []}`},
+			"kubectl get pvc -n default -o json":                                                 {Stdout: `{"items": []}`},
+			"kubectl get storageclass -o json":                                                   {Stdout: `{"items": []}`},
+			"kubectl get virtualmachineimages.harvesterhci.io -A -o json":                        {Stdout: `{"items": []}`},
+			"kubectl get volumes.longhorn.io -n longhorn-system -o json":                         {Stdout: `{"items": []}`},
+			"kubectl get replicas.longhorn.io -n longhorn-system -o json":                        {Stdout: `{"items": []}`},
+			"kubectl get network-attachment-definitions.k8s.cni.cncf.io -A -o json":              {Stdout: `{"items": []}`},
+			"kubectl get events -n default -o json":                                              {Stdout: `{"items": []}`},
+			"kubectl get sriovgpudevices.devices.harvesterhci.io -o json":                        {Stdout: `{"items": []}`},
+			"kubectl get vgpudevices.devices.harvesterhci.io -o json":                            {Stdout: `{"items": []}`},
+			"kubectl get sriovnetworkdevices.devices.harvesterhci.io -o json":                    {Stdout: `{"items": []}`},
+			"kubectl get pcidevices.devices.harvesterhci.io -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node1-pci-1"}, "status": {"address": "0000:01:00.0", "nodeName": "node1"}}]}`,
+			},
+			"kubectl get pcideviceclaims.devices.harvesterhci.io -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node1-pci-1"}, "spec": {"nodeName": "node1"}, "status": {"passthroughEnabled": false}}]}`,
+			},
+			"kubectl get usbdevices.devices.harvesterhci.io -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node1-usb-1"}, "status": {"vendorID": "046d", "productID": "0825", "nodeName": "node1", "enabled": false, "status": "orphaned"}}]}`,
+			},
+			"kubectl get usbdeviceclaims.devices.harvesterhci.io -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node1-usb-1"}, "spec": {"userName": "admin"}}]}`,
+			},
+		},
+	}
+
+	report, err := RunVMInspector(exec, model.Version{ID: "v1", Type: model.VersionTypeSupportBundle}, "ws", "default", "broken-dev-vm")
+	if err != nil {
+		t.Fatalf("RunVMInspector failed: %v", err)
+	}
+	if report.Status != common.HealthStatusCritical {
+		t.Fatalf("expected critical status, got %q", report.Status)
+	}
+
+	var titles []string
+	for _, f := range report.Findings {
+		if f.Category == "device" {
+			titles = append(titles, f.Title)
+		}
+	}
+	joined := strings.Join(titles, " | ")
+	for _, want := range []string{"not permitted in KubeVirt", "passthrough is not enabled", "USBDevice node1-usb-1 is orphaned"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected device finding containing %q, got: %s", want, joined)
+		}
+	}
+}
+
+

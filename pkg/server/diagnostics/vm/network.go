@@ -9,7 +9,7 @@ import (
 )
 
 func linkVMNetworks(
-	netSpecs []rawVMNetworkSpec,
+	netSpecs []common.RawVMNetworkSpec,
 	namespace string,
 	nadsRes common.KubectlResult,
 	data *VMInspectorData,

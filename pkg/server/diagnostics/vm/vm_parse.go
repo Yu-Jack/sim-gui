@@ -8,59 +8,16 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 )
 
-type rawVMNetworkSpec struct {
-	Name   string `json:"name"`
-	Pod    any    `json:"pod"`
-	Multus *struct {
-		NetworkName string `json:"networkName"`
-	} `json:"multus"`
+type rawVMDeviceSpecs struct {
+	HostDevices         []common.RawVMDeviceSpec
+	GPUs                []common.RawVMDeviceSpec
+	DeviceAllocationRaw string
 }
 
-func parseVMResource(raw string, data *VMInspectorData, report *common.DiagnosticReport) ([]common.RawVMVolumeSpec, []rawVMNetworkSpec, error) {
-	var vm struct {
-		Metadata struct {
-			Name      string `json:"name"`
-			Namespace string `json:"namespace"`
-		} `json:"metadata"`
-		Spec struct {
-			RunStrategy string `json:"runStrategy"`
-			Running     *bool  `json:"running"`
-			Template    struct {
-				Spec struct {
-					EvictionStrategy string            `json:"evictionStrategy"`
-					NodeSelector     map[string]string `json:"nodeSelector"`
-					Domain           struct {
-						CPU struct {
-							Cores   int `json:"cores"`
-							Sockets int `json:"sockets"`
-							Threads int `json:"threads"`
-						} `json:"cpu"`
-						Memory struct {
-							Guest string `json:"guest"`
-						} `json:"memory"`
-						Resources struct {
-							Limits struct {
-								Memory string `json:"memory"`
-							} `json:"limits"`
-							Requests struct {
-								Memory string `json:"memory"`
-							} `json:"requests"`
-						} `json:"resources"`
-					} `json:"domain"`
-					Volumes  []common.RawVMVolumeSpec `json:"volumes"`
-					Networks []rawVMNetworkSpec       `json:"networks"`
-				} `json:"spec"`
-			} `json:"template"`
-		} `json:"spec"`
-		Status struct {
-			PrintableStatus string        `json:"printableStatus"`
-			Ready           bool          `json:"ready"`
-			Conditions      []VMCondition `json:"conditions"`
-		} `json:"status"`
-	}
-
+func parseVMResource(raw string, data *VMInspectorData, report *common.DiagnosticReport) ([]common.RawVMVolumeSpec, []common.RawVMNetworkSpec, rawVMDeviceSpecs, error) {
+	var vm common.VirtualMachineResource
 	if err := json.Unmarshal([]byte(raw), &vm); err != nil {
-		return nil, nil, err
+		return nil, nil, rawVMDeviceSpecs{}, err
 	}
 
 	cores := vm.Spec.Template.Spec.Domain.CPU.Cores
@@ -117,7 +74,13 @@ func parseVMResource(raw string, data *VMInspectorData, report *common.Diagnosti
 		})
 	}
 
-	return vm.Spec.Template.Spec.Volumes, vm.Spec.Template.Spec.Networks, nil
+	devSpecs := rawVMDeviceSpecs{
+		HostDevices:         vm.Spec.Template.Spec.Domain.Devices.HostDevices,
+		GPUs:                vm.Spec.Template.Spec.Domain.Devices.GPUs,
+		DeviceAllocationRaw: vm.Metadata.Annotations[common.DeviceAllocationAnnotationKey],
+	}
+
+	return vm.Spec.Template.Spec.Volumes, vm.Spec.Template.Spec.Networks, devSpecs, nil
 }
 
 func isVMExpectedRunning(vm VMSummaryInfo) bool {
@@ -142,20 +105,7 @@ func findVMConditionMessage(conds []VMCondition) string {
 }
 
 func parseVMIResource(raw string, data *VMInspectorData, report *common.DiagnosticReport) error {
-	var vmi struct {
-		Status struct {
-			Phase       string `json:"phase"`
-			NodeName    string `json:"nodeName"`
-			GuestOSInfo struct {
-				PrettyName string `json:"prettyName"`
-				Name       string `json:"name"`
-			} `json:"guestOSInfo"`
-			Interfaces     []VMIInterfaceInfo     `json:"interfaces"`
-			MigrationState *VMIMigrationStateInfo `json:"migrationState"`
-			Conditions     []VMCondition          `json:"conditions"`
-		} `json:"status"`
-	}
-
+	var vmi common.VirtualMachineInstanceResource
 	if err := json.Unmarshal([]byte(raw), &vmi); err != nil {
 		return err
 	}
@@ -165,13 +115,34 @@ func parseVMIResource(raw string, data *VMInspectorData, report *common.Diagnost
 		guestOS = vmi.Status.GuestOSInfo.Name
 	}
 
+	ifaces := make([]VMIInterfaceInfo, 0, len(vmi.Status.Interfaces))
+	for _, iface := range vmi.Status.Interfaces {
+		ifaces = append(ifaces, VMIInterfaceInfo{
+			Name:          iface.Name,
+			InterfaceName: iface.InterfaceName,
+			IPAddress:     iface.IPAddress,
+			MAC:           iface.MAC,
+		})
+	}
+
+	var migState *VMIMigrationStateInfo
+	if vmi.Status.MigrationState != nil {
+		migState = &VMIMigrationStateInfo{
+			SourceNode:   vmi.Status.MigrationState.SourceNode,
+			TargetNode:   vmi.Status.MigrationState.TargetNode,
+			Completed:    vmi.Status.MigrationState.Completed,
+			Failed:       vmi.Status.MigrationState.Failed,
+			EndTimestamp: vmi.Status.MigrationState.EndTimestamp,
+		}
+	}
+
 	data.VMI = VMISummaryInfo{
 		Exists:         true,
 		Phase:          vmi.Status.Phase,
 		NodeName:       vmi.Status.NodeName,
 		GuestOS:        guestOS,
-		Interfaces:     vmi.Status.Interfaces,
-		MigrationState: vmi.Status.MigrationState,
+		Interfaces:     ifaces,
+		MigrationState: migState,
 		Conditions:     vmi.Status.Conditions,
 	}
 	if data.VMI.Interfaces == nil {

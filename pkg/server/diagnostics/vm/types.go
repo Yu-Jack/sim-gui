@@ -132,6 +132,119 @@ type VMNetworkInfo struct {
 	IPAddress         string `json:"ipAddress,omitempty"`
 }
 
+type VMDeviceSRIOVGPUInfo struct {
+	Name      string `json:"name"`
+	NodeName  string `json:"nodeName,omitempty"`
+	Address   string `json:"address,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	VFCount   int    `json:"vfCount,omitempty"`
+	VGPUCount int    `json:"vgpuCount,omitempty"`
+	Missing   bool   `json:"missing,omitempty"`
+}
+
+type VMDeviceSRIOVNetworkInfo struct {
+	Name          string `json:"name"`
+	NodeName      string `json:"nodeName,omitempty"`
+	Address       string `json:"address,omitempty"`
+	InterfaceName string `json:"interfaceName,omitempty"`
+	NumVFs        int    `json:"numVFs"`
+	VFCount       int    `json:"vfCount,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Missing       bool   `json:"missing,omitempty"`
+}
+
+type VMDeviceVGPUInfo struct {
+	Name                   string `json:"name"`
+	NodeName               string `json:"nodeName,omitempty"`
+	Address                string `json:"address,omitempty"`
+	ParentGPUDeviceAddress string `json:"parentGPUDeviceAddress,omitempty"`
+	VGPUTypeName           string `json:"vgpuTypeName,omitempty"`
+	ConfiguredVGPUTypeName string `json:"configuredVGPUTypeName,omitempty"`
+	Enabled                bool   `json:"enabled"`
+	VGPUStatus             string `json:"vgpuStatus,omitempty"`
+	UUID                   string `json:"uuid,omitempty"`
+	Missing                bool   `json:"missing,omitempty"`
+}
+
+type VMDevicePCIInfo struct {
+	Name                 string `json:"name"`
+	NodeName             string `json:"nodeName,omitempty"`
+	Address              string `json:"address,omitempty"`
+	VendorID             string `json:"vendorID,omitempty"`
+	DeviceID             string `json:"deviceID,omitempty"`
+	ClassID              string `json:"classID,omitempty"`
+	IOMMUGroup           string `json:"iommuGroup,omitempty"`
+	ResourceName         string `json:"resourceName,omitempty"`
+	OverrideResourceName string `json:"overrideResourceName,omitempty"`
+	KernelDriverInUse    string `json:"kernelDriverInUse,omitempty"`
+	Description          string `json:"description,omitempty"`
+	Missing              bool   `json:"missing,omitempty"`
+}
+
+type VMDevicePCIClaimInfo struct {
+	Name                   string   `json:"name"`
+	NodeName               string   `json:"nodeName,omitempty"`
+	Address                string   `json:"address,omitempty"`
+	UserName               string   `json:"userName,omitempty"`
+	DisableResourcePooling bool     `json:"disableResourcePooling,omitempty"`
+	SkipVFIOBinding        bool     `json:"skipVFIOBinding,omitempty"`
+	OverrideResourceName   string   `json:"overrideResourceName,omitempty"`
+	KernelDriverToUnbind   string   `json:"kernelDriverToUnbind,omitempty"`
+	PassthroughEnabled     bool     `json:"passthroughEnabled"`
+	OwnerKinds             []string `json:"ownerKinds,omitempty"`
+	Missing                bool     `json:"missing,omitempty"`
+}
+
+type VMDeviceUSBInfo struct {
+	Name         string `json:"name"`
+	NodeName     string `json:"nodeName,omitempty"`
+	VendorID     string `json:"vendorID,omitempty"`
+	ProductID    string `json:"productID,omitempty"`
+	DevicePath   string `json:"devicePath,omitempty"`
+	PCIAddress   string `json:"pciAddress,omitempty"`
+	ResourceName string `json:"resourceName,omitempty"`
+	Description  string `json:"description,omitempty"`
+	ClassType    string `json:"classType,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	Status       string `json:"status,omitempty"`
+	Message      string `json:"message,omitempty"`
+	Missing      bool   `json:"missing,omitempty"`
+}
+
+type VMDeviceUSBClaimInfo struct {
+	Name       string `json:"name"`
+	UserName   string `json:"userName,omitempty"`
+	NodeName   string `json:"nodeName,omitempty"`
+	PCIAddress string `json:"pciAddress,omitempty"`
+	Missing    bool   `json:"missing,omitempty"`
+}
+
+// VMDeviceChainNode represents the resolved hardware -> CRD -> Claim chain for a single device name.
+type VMDeviceChainNode struct {
+	Name           string                    `json:"name"`
+	Kind           string                    `json:"kind"` // sriov-vgpu | sriov-network | pci | usb | legacy-vgpu | unknown
+	SRIOVGPU       *VMDeviceSRIOVGPUInfo     `json:"sriovGPU,omitempty"`
+	SRIOVNetwork   *VMDeviceSRIOVNetworkInfo `json:"sriovNetwork,omitempty"`
+	VGPU           *VMDeviceVGPUInfo         `json:"vgpu,omitempty"`
+	PCIDevice      *VMDevicePCIInfo          `json:"pciDevice,omitempty"`
+	PCIDeviceClaim *VMDevicePCIClaimInfo     `json:"pciDeviceClaim,omitempty"`
+	USBDevice      *VMDeviceUSBInfo          `json:"usbDevice,omitempty"`
+	USBDeviceClaim *VMDeviceUSBClaimInfo     `json:"usbDeviceClaim,omitempty"`
+}
+
+type VMHostDeviceChain struct {
+	SpecType                 string              `json:"specType"` // hostDevice | gpu
+	SpecName                 string              `json:"specName"`
+	DeviceName               string              `json:"deviceName"`
+	PermittedInKubeVirt      *bool               `json:"permittedInKubeVirt,omitempty"`
+	PermittedVendorSelector  string              `json:"permittedVendorSelector,omitempty"`
+	ExternalResourceProvider bool                `json:"externalResourceProvider,omitempty"`
+	SpecChain                *VMDeviceChainNode  `json:"specChain,omitempty"`
+	AllocatedDevices         []string            `json:"allocatedDevices,omitempty"`
+	AllocatedChains          []VMDeviceChainNode `json:"allocatedChains,omitempty"`
+	AllocationMatchesSpec    *bool               `json:"allocationMatchesSpec,omitempty"`
+}
+
 type VMEventInfo struct {
 	Type          string `json:"type"`
 	Reason        string `json:"reason"`
@@ -150,6 +263,7 @@ type VMInspectorData struct {
 	Migrations     []VMMigrationInfo          `json:"migrations"`
 	Volumes        []VMVolumeChain            `json:"volumes"`
 	Networks       []VMNetworkInfo            `json:"networks"`
+	HostDevices    []VMHostDeviceChain        `json:"hostDevices,omitempty"`
 	Events         []VMEventInfo              `json:"events"`
 }
 

@@ -119,6 +119,42 @@ func (vmData *VMInspectorData) WriteMarkdown(b *strings.Builder) {
 		}
 	}
 
+	if len(vmData.HostDevices) > 0 {
+		b.WriteString("\n### Host Devices & Passthrough Chains\n\n")
+		for _, d := range vmData.HostDevices {
+			permittedStr := "unknown"
+			if d.PermittedInKubeVirt != nil {
+				if *d.PermittedInKubeVirt {
+					permittedStr = "permitted"
+					if d.PermittedVendorSelector != "" {
+						permittedStr += " (" + d.PermittedVendorSelector + ")"
+					}
+				} else {
+					permittedStr = "NOT permitted"
+				}
+			}
+			fmt.Fprintf(b, "- **%s** `%s` (resource: `%s`, KubeVirt: %s)", d.SpecType, d.SpecName, d.DeviceName, permittedStr)
+			if len(d.AllocatedDevices) > 0 {
+				matchLabel := "differs from spec (pooled)"
+				if d.AllocationMatchesSpec != nil && *d.AllocationMatchesSpec {
+					matchLabel = "matches spec"
+				}
+				fmt.Fprintf(b, " | **Allocated**: `%s` (%s)", strings.Join(d.AllocatedDevices, "`, `"), matchLabel)
+			}
+			b.WriteString("\n")
+			if d.SpecChain != nil {
+				fmt.Fprintf(b, "  - **Spec Requested** (`%s`): %s\n", d.SpecChain.Kind, formatDeviceChainMarkdown(d.SpecChain))
+			}
+			for i := range d.AllocatedChains {
+				ac := &d.AllocatedChains[i]
+				if d.SpecChain != nil && ac.Name == d.SpecChain.Name {
+					continue
+				}
+				fmt.Fprintf(b, "  - **Actual Allocated** (`%s`): %s\n", ac.Kind, formatDeviceChainMarkdown(ac))
+			}
+		}
+	}
+
 	if len(vmData.Events) > 0 {
 		b.WriteString("\n### Associated Events (Top 15)\n\n")
 		limit := len(vmData.Events)
@@ -130,4 +166,65 @@ func (vmData *VMInspectorData) WriteMarkdown(b *strings.Builder) {
 				e.LastTimestamp, e.Type, e.Reason, e.InvolvedKind, e.InvolvedName, e.Count, e.Message)
 		}
 	}
+}
+
+func formatDeviceChainMarkdown(node *VMDeviceChainNode) string {
+	var parts []string
+	if node.SRIOVGPU != nil {
+		if node.SRIOVGPU.Missing {
+			parts = append(parts, fmt.Sprintf("SRIOVGPUDevice `%s` (MISSING)", node.SRIOVGPU.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("SRIOVGPUDevice `%s` (%s, enabled=%v, VFs=%d)", node.SRIOVGPU.Name, node.SRIOVGPU.Address, node.SRIOVGPU.Enabled, node.SRIOVGPU.VFCount))
+		}
+	}
+	if node.SRIOVNetwork != nil {
+		if node.SRIOVNetwork.Missing {
+			parts = append(parts, fmt.Sprintf("SRIOVNetworkDevice `%s` (MISSING)", node.SRIOVNetwork.Name))
+		} else {
+			iface := node.SRIOVNetwork.InterfaceName
+			if iface != "" {
+				iface += ", "
+			}
+			parts = append(parts, fmt.Sprintf("SRIOVNetworkDevice `%s` (%s%s, numVFs=%d, status=%s)", node.SRIOVNetwork.Name, iface, node.SRIOVNetwork.Address, node.SRIOVNetwork.NumVFs, common.DefaultString(node.SRIOVNetwork.Status, "-")))
+		}
+	}
+	if node.VGPU != nil {
+		if node.VGPU.Missing {
+			parts = append(parts, fmt.Sprintf("VGPUDevice `%s` (MISSING)", node.VGPU.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("VGPUDevice `%s` (type=%s, status=%s, uuid=%s)", node.VGPU.Name, common.DefaultString(node.VGPU.ConfiguredVGPUTypeName, node.VGPU.VGPUTypeName), common.DefaultString(node.VGPU.VGPUStatus, "-"), common.DefaultString(node.VGPU.UUID, "-")))
+		}
+	}
+	if node.PCIDevice != nil {
+		if node.PCIDevice.Missing {
+			parts = append(parts, fmt.Sprintf("PCIDevice `%s` (MISSING)", node.PCIDevice.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("PCIDevice `%s` (%s, iommu=%s, driver=%s)", node.PCIDevice.Name, node.PCIDevice.Address, common.DefaultString(node.PCIDevice.IOMMUGroup, "-"), common.DefaultString(node.PCIDevice.KernelDriverInUse, "-")))
+		}
+	}
+	if node.PCIDeviceClaim != nil {
+		if node.PCIDeviceClaim.Missing {
+			parts = append(parts, fmt.Sprintf("PCIDeviceClaim `%s` (MISSING)", node.PCIDeviceClaim.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("PCIDeviceClaim `%s` (passthrough=%v)", node.PCIDeviceClaim.Name, node.PCIDeviceClaim.PassthroughEnabled))
+		}
+	}
+	if node.USBDevice != nil {
+		if node.USBDevice.Missing {
+			parts = append(parts, fmt.Sprintf("USBDevice `%s` (MISSING)", node.USBDevice.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("USBDevice `%s` (%s:%s, enabled=%v, status=%s)", node.USBDevice.Name, node.USBDevice.VendorID, node.USBDevice.ProductID, node.USBDevice.Enabled, common.DefaultString(node.USBDevice.Status, "ok")))
+		}
+	}
+	if node.USBDeviceClaim != nil {
+		if node.USBDeviceClaim.Missing {
+			parts = append(parts, fmt.Sprintf("USBDeviceClaim `%s` (MISSING)", node.USBDeviceClaim.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("USBDeviceClaim `%s` (user=%s)", node.USBDeviceClaim.Name, common.DefaultString(node.USBDeviceClaim.UserName, "-")))
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("`%s` (no device CRDs found)", node.Name)
+	}
+	return strings.Join(parts, " → ")
 }

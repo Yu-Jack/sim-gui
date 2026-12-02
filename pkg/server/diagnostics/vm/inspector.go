@@ -66,8 +66,8 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 		return nil, fmt.Errorf("VirtualMachine %s/%s not found: %s", namespace, vmName, common.FormatKubectlErr(vmRes.Err, vmRes.Stderr))
 	}
 
-	// 1. Parse VM spec & status (also extracts volume specs & network specs)
-	volSpecs, netSpecs, err := parseVMResource(vmRes.Stdout, data, report)
+	// 1. Parse VM spec & status (also extracts volume specs, network specs & host device specs)
+	volSpecs, netSpecs, devSpecs, err := parseVMResource(vmRes.Stdout, data, report)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse VirtualMachine %s/%s: %w", namespace, vmName, err)
 	}
@@ -125,6 +125,13 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 	// 6. Link Networks: VM networks -> NAD + VMI interfaces
 	linkVMNetworks(netSpecs, namespace, nadsRes, data, report)
 
+	// 6b. Link Host Devices / GPUs (conditional — zero extra kubectl calls for VMs without passthrough devices)
+	kvRaw := ""
+	if kvConfigRes.Err == nil {
+		kvRaw = kvConfigRes.Stdout
+	}
+	linkVMHostDevices(exec, devSpecs, kvRaw, data, report)
+
 	// 7. Filter relevant Events
 	if eventsRes.Err != nil && strings.TrimSpace(eventsRes.Stdout) == "" {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %s", common.FormatKubectlErr(eventsRes.Err, eventsRes.Stderr)))
@@ -143,10 +150,14 @@ func buildVMSummaryText(data *VMInspectorData, counts common.FindingCounts) stri
 	if data.VMI.Exists && data.VMI.NodeName != "" {
 		node = data.VMI.NodeName
 	}
+	devicePart := ""
+	if len(data.HostDevices) > 0 {
+		devicePart = fmt.Sprintf(", %d host devices", len(data.HostDevices))
+	}
 	return fmt.Sprintf(
-		"VM %s/%s is %s (ready=%v, node=%s): %d pods, %d migrations, %d volumes, %d networks, %d events (%d critical, %d warning findings).",
+		"VM %s/%s is %s (ready=%v, node=%s): %d pods, %d migrations, %d volumes, %d networks%s, %d events (%d critical, %d warning findings).",
 		data.VM.Namespace, data.VM.Name, data.VM.PrintableStatus, data.VM.Ready, node,
-		len(data.Pods), len(data.Migrations), len(data.Volumes), len(data.Networks), len(data.Events),
+		len(data.Pods), len(data.Migrations), len(data.Volumes), len(data.Networks), devicePart, len(data.Events),
 		counts.Critical, counts.Warning,
 	)
 }

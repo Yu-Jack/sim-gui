@@ -1,7 +1,6 @@
 package common
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 )
@@ -121,12 +120,20 @@ type KubeCondition struct {
 	Message string `json:"message,omitempty"`
 }
 
+type KubeOwnerReference struct {
+	APIVersion string `json:"apiVersion,omitempty"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	UID        string `json:"uid,omitempty"`
+}
+
 type KubeObjectMeta struct {
-	Name              string            `json:"name"`
-	Namespace         string            `json:"namespace,omitempty"`
-	CreationTimestamp string            `json:"creationTimestamp,omitempty"`
-	Labels            map[string]string `json:"labels,omitempty"`
-	Annotations       map[string]string `json:"annotations,omitempty"`
+	Name              string               `json:"name"`
+	Namespace         string               `json:"namespace,omitempty"`
+	CreationTimestamp string               `json:"creationTimestamp,omitempty"`
+	Labels            map[string]string    `json:"labels,omitempty"`
+	Annotations       map[string]string    `json:"annotations,omitempty"`
+	OwnerReferences   []KubeOwnerReference `json:"ownerReferences,omitempty"`
 }
 
 type KubeList[T any] struct {
@@ -137,41 +144,4 @@ type KubeVirtConfigInfo struct {
 	CPUModel          string `json:"cpuModel,omitempty"`
 	AllowAutoConverge *bool  `json:"allowAutoConverge,omitempty"`
 	AllowPostCopy     *bool  `json:"allowPostCopy,omitempty"`
-}
-
-// RawVMVolumeSpec is the shared KubeVirt VirtualMachine volume spec shape used by vm, storage, and drain modules.
-type RawVMVolumeSpec struct {
-	Name                  string
-	PersistentVolumeClaim *struct {
-		ClaimName string `json:"claimName"`
-	} `json:"persistentVolumeClaim"`
-	DataVolume *struct {
-		Name string `json:"name"`
-	} `json:"dataVolume"`
-	ContainerDisk        any `json:"containerDisk"`
-	CloudInitNoCloud     any `json:"cloudInitNoCloud"`
-	CloudInitConfigDrive any `json:"cloudInitConfigDrive"`
-}
-
-// ParseKubeVirtConfig parses KubeVirt CR JSON into KubeVirtConfigInfo.
-func ParseKubeVirtConfig(raw string) *KubeVirtConfigInfo {
-	var kv struct {
-		Spec struct {
-			Configuration struct {
-				CPUModel   string `json:"cpuModel"`
-				Migrations struct {
-					AllowAutoConverge *bool `json:"allowAutoConverge"`
-					AllowPostCopy     *bool `json:"allowPostCopy"`
-				} `json:"migrations"`
-			} `json:"configuration"`
-		} `json:"spec"`
-	}
-	if err := json.Unmarshal([]byte(raw), &kv); err != nil {
-		return nil
-	}
-	return &KubeVirtConfigInfo{
-		CPUModel:          kv.Spec.Configuration.CPUModel,
-		AllowAutoConverge: kv.Spec.Configuration.Migrations.AllowAutoConverge,
-		AllowPostCopy:     kv.Spec.Configuration.Migrations.AllowPostCopy,
-	}
 }

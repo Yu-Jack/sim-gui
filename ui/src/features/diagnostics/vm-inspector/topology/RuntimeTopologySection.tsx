@@ -75,13 +75,13 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
               {vmi.phase || 'Running'}
             </ResourceYamlLink>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="text-gray-500">Node</span>
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-gray-500 shrink-0">Node</span>
             {vmi.nodeName ? (
               <ResourceYamlLink
                 target={{ resourceType: 'node', name: vmi.nodeName }}
                 onOpen={onViewResourceYaml}
-                className="font-semibold text-gray-900"
+                className="font-semibold text-gray-900 break-all"
               />
             ) : (
               <span className="font-mono font-semibold text-gray-900">-</span>
@@ -113,12 +113,12 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
         <div className="space-y-1.5">
           {pods.map((p) => (
             <div key={p.name} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-mono font-medium text-gray-900 truncate min-w-0" title={p.name}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-mono font-medium text-gray-900 min-w-0 flex-1">
                   <ResourceYamlLink
                     target={{ resourceType: 'pod', namespace: vmNamespace, name: p.name }}
                     onOpen={onViewResourceYaml}
-                    className="max-w-full truncate font-medium text-gray-900"
+                    className="font-medium text-gray-900 break-all"
                   />
                 </div>
                 {onOpenLogs && (
@@ -131,15 +131,15 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
                   </button>
                 )}
               </div>
-              <div className="flex items-center justify-between text-[11px] text-gray-600 mt-0.5">
-                <span>
+              <div className="flex items-start justify-between gap-2 text-[11px] text-gray-600 mt-0.5">
+                <span className="shrink-0">
                   {p.phase} ({p.readyCount})
                 </span>
                 {p.nodeName ? (
                   <ResourceYamlLink
                     target={{ resourceType: 'node', name: p.nodeName }}
                     onOpen={onViewResourceYaml}
-                    className="text-[11px] text-gray-600"
+                    className="text-[11px] text-gray-600 break-all"
                   />
                 ) : (
                   <span className="font-mono">-</span>
@@ -174,8 +174,8 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
         <div className="space-y-1.5">
           {migrations.slice(0, 3).map((m) => (
             <div key={m.name} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-              <div className="flex items-center justify-between gap-1">
-                <div className="font-mono text-[11px] text-gray-800 truncate min-w-0" title={m.name}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-mono text-[11px] text-gray-800 min-w-0 flex-1">
                   <ResourceYamlLink
                     target={{
                       resourceType: 'virtualmachineinstancemigration.kubevirt.io',
@@ -183,7 +183,7 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
                       name: m.name,
                     }}
                     onOpen={onViewResourceYaml}
-                    className="max-w-full truncate text-[11px] text-gray-800"
+                    className="text-[11px] text-gray-800 break-all"
                   />
                 </div>
                 <span
@@ -199,7 +199,7 @@ export const RuntimeTopologySection: React.FC<RuntimeTopologySectionProps> = ({
                 </span>
               </div>
               {(m.sourceNode || m.targetNode) && (
-                <div className="font-mono text-[11px] text-gray-500 mt-0.5">
+                <div className="font-mono text-[11px] text-gray-500 mt-0.5 break-all">
                   {m.sourceNode || '?'} → {m.targetNode || '?'}
                 </div>
               )}

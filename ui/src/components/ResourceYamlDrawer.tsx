@@ -19,11 +19,12 @@ export const ResourceYamlLink: React.FC<{
   target: ResourceYamlTarget;
   onOpen?: (target: ResourceYamlTarget) => void;
   className?: string;
+  truncate?: boolean;
   children?: React.ReactNode;
-}> = ({ target, onOpen, className = '', children }) => {
+}> = ({ target, onOpen, className = '', truncate = false, children }) => {
   const display = children ?? target.name;
   if (!onOpen) {
-    return <span className={className}>{display}</span>;
+    return <span className={`${truncate ? 'truncate ' : ''}${className}`}>{display}</span>;
   }
   return (
     <button
@@ -32,10 +33,10 @@ export const ResourceYamlLink: React.FC<{
         e.stopPropagation();
         onOpen(target);
       }}
-      className={`inline-flex items-center gap-1 text-left font-mono hover:text-indigo-700 hover:underline group ${className}`}
+      className={`inline-flex items-center gap-1 max-w-full min-w-0 text-left font-mono hover:text-indigo-700 hover:underline group ${className}`}
       title={`View YAML (${target.resourceType}${target.namespace ? ` -n ${target.namespace}` : ''} ${target.name})`}
     >
-      <span>{display}</span>
+      <span className={`min-w-0 ${truncate ? 'truncate' : ''}`}>{display}</span>
       <FileCode2 className="h-3 w-3 text-gray-400 group-hover:text-indigo-600 shrink-0" />
     </button>
   );

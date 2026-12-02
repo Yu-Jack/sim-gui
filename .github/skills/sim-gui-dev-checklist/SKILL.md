@@ -18,6 +18,19 @@ Maintain an acyclic, layered package structure:
 - `pkg/server/diagnostics/*`: Independent domain subpackages (`overview`, `vm`, `storage`, `upgrade`, `network`, `drain`, `logs`) depending **only** on `pkg/server/diagnostics/common`; `pkg/server/diagnostics` is a thin facade + schema package.
 - `pkg/docker`: Pure Docker primitives only — no imports from `pkg/server/*`, no workspace/version business logic.
 
+### Go Backend File-Splitting & Naming Conventions
+When a Go package grows beyond a single cohesive concern (especially under `pkg/server/diagnostics/<module>/` or `pkg/server/service/`):
+
+- **Separate DTOs, orchestration, analysis, and formatting**:
+  - `types.go`: exported DTOs and report payload structs.
+  - `<module>.go` (or `inspector.go`): thin entrypoint orchestrator (`KubectlBatch` queries, error/warning handling, `common.FinalizeReport`).
+  - Responsibility-focused analyzer/parser files (~100–300 lines each, e.g., `upgrade_analyze.go`, `charts.go`, `workloads.go`, `nodes.go`, `volumes.go`, `claims.go`, `vlan.go`, `nad.go`, `vm_parse.go`) instead of monolithic `<module>.go` or catch-all `analyzers.go` files.
+  - `markdown.go`: Markdown report rendering.
+  - `<module>_test.go`: package unit tests.
+- **Avoid ambiguous near-duplicate filenames**: never create a plural sibling that looks identical to the entrypoint (e.g., prefer `upgrade_analyze.go` over `upgrades.go` next to `upgrade.go`).
+- **Extract shared helpers to the right layer**: put cross-diagnostic helpers in `pkg/server/diagnostics/common`, shared archive/validation utilities in `pkg/server/utils`, and transport-neutral business logic in `pkg/server/service`. Never cross-import sibling `api/*` or `diagnostics/*` packages.
+- **Consistent error-to-warning handling**: every analyzer/parser should return `error` (never silently swallow JSON unmarshal or query failures) and let the orchestrator record non-missing errors into `report.Warnings`.
+
 ## 2. Frontend Architecture & Refactoring Guidelines (`ui/src`)
 
 Follow the same **layer-by-feature + unidirectional dependency** design in the React/TypeScript frontend:

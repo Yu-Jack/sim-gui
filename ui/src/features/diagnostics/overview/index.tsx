@@ -1,15 +1,5 @@
 import React, { useState } from 'react';
-import {
-  XCircle,
-  Server,
-  Box,
-  HardDrive,
-  Monitor,
-  Bell,
-  ArrowUpCircle,
-  FolderOpen,
-  Loader2,
-} from 'lucide-react';
+import { XCircle, FolderOpen, Loader2 } from 'lucide-react';
 import {
   getDiagnosticsOverview,
   getDiagnosticsOverviewMarkdown,
@@ -21,7 +11,14 @@ import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
 import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from '../shared/utils';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import type { ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { OverviewSummaryCards, type OverviewDetailTab } from './OverviewSummaryCards';
+import { OverviewNodesTab } from './OverviewNodesTab';
+import { OverviewPodsTab } from './OverviewPodsTab';
+import { OverviewVolumesTab } from './OverviewVolumesTab';
+import { OverviewVMsTab } from './OverviewVMsTab';
+import { OverviewUpgradesTab } from './OverviewUpgradesTab';
+import { OverviewEventsTab } from './OverviewEventsTab';
 
 interface ClusterOverviewProps {
   workspaceName: string;
@@ -31,8 +28,6 @@ interface ClusterOverviewProps {
   onOpenVM?: (selection: VMSelection) => void;
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
-
-type DetailTab = 'nodes' | 'pods' | 'volumes' | 'vms' | 'upgrades' | 'events';
 
 export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
   workspaceName,
@@ -48,7 +43,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
     getDiagnosticsOverview,
     'Failed to run cluster overview diagnostic'
   );
-  const [detailTab, setDetailTab] = useState<DetailTab>('nodes');
+  const [detailTab, setDetailTab] = useState<OverviewDetailTab>('nodes');
 
   const data = report?.data;
 
@@ -145,109 +140,11 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
 
           <BundleNamespaceCoverage bundleContext={report.bundleContext} />
 
-          {/* KPI Summary Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <button
-              onClick={() => setDetailTab('nodes')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 transition-colors ${
-                detailTab === 'nodes' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Nodes</span>
-                <Server className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-gray-900">
-                  {data.summary.nodesReady}/{data.summary.nodesTotal}
-                </span>
-                <span className="text-xs text-gray-500">Ready</span>
-              </div>
-              {data.summary.nodesNotReady > 0 && (
-                <p className="text-xs text-red-600 mt-1">{data.summary.nodesNotReady} NotReady</p>
-              )}
-              {data.summary.nodesUnschedulable > 0 && (
-                <p className="text-xs text-yellow-700 mt-0.5">{data.summary.nodesUnschedulable} Cordoned</p>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDetailTab('pods')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 transition-colors ${
-                detailTab === 'pods' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Unhealthy Pods</span>
-                <Box className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className={`text-2xl font-bold ${data.summary.podsUnhealthy > 0 ? 'text-red-600' : 'text-gray-900'}`}>
-                  {data.summary.podsUnhealthy}
-                </span>
-                <span className="text-xs text-gray-500">/ {data.summary.podsTotal} total</span>
-              </div>
-            </button>
-
-            <button
-              onClick={() => setDetailTab('volumes')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 transition-colors ${
-                detailTab === 'volumes' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Longhorn Volumes</span>
-                <HardDrive className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-gray-900">{data.summary.volumesTotal}</span>
-                <span className="text-xs text-green-700">{data.summary.volumesHealthy} healthy</span>
-              </div>
-              {(data.summary.volumesFaulted > 0 || data.summary.volumesDegraded > 0) && (
-                <p className="text-xs text-red-600 mt-1">
-                  {data.summary.volumesFaulted > 0 ? `${data.summary.volumesFaulted} faulted ` : ''}
-                  {data.summary.volumesDegraded > 0 ? `${data.summary.volumesDegraded} degraded` : ''}
-                </p>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDetailTab('vms')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 transition-colors ${
-                detailTab === 'vms' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>VirtualMachines</span>
-                <Monitor className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-gray-900">{data.summary.vmsTotal}</span>
-                <span className="text-xs text-gray-500">{data.summary.vmsRunning} running</span>
-              </div>
-              {data.summary.vmsAbnormal > 0 && (
-                <p className="text-xs text-yellow-700 mt-1">{data.summary.vmsAbnormal} abnormal</p>
-              )}
-            </button>
-
-            <button
-              onClick={() => setDetailTab('events')}
-              className={`text-left p-4 rounded-lg border bg-white hover:border-indigo-400 transition-colors ${
-                detailTab === 'events' ? 'ring-2 ring-indigo-500 border-indigo-500' : 'border-gray-200'
-              }`}
-            >
-              <div className="flex items-center justify-between text-gray-500 text-xs font-medium">
-                <span>Warning Events</span>
-                <Bell className="h-4 w-4" />
-              </div>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className={`text-2xl font-bold ${data.summary.warningEventsTotal > 0 ? 'text-yellow-700' : 'text-gray-900'}`}>
-                  {data.summary.warningEventsTotal}
-                </span>
-                <span className="text-xs text-gray-500">warnings</span>
-              </div>
-            </button>
-          </div>
+          <OverviewSummaryCards
+            summary={data.summary}
+            activeTab={detailTab}
+            onSelectTab={setDetailTab}
+          />
 
           <DiagnosticFindingsPanel
             findings={report.findings}
@@ -282,7 +179,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                   { id: 'vms', label: `Abnormal VMs (${data.abnormalVMs.length})` },
                   { id: 'upgrades', label: `Upgrades (${data.upgrades.length})` },
                   { id: 'events', label: `Warning Events (${data.recentWarningEvents.length})` },
-                ] as { id: DetailTab; label: string }[]
+                ] as { id: OverviewDetailTab; label: string }[]
               ).map((t) => (
                 <button
                   key={t.id}
@@ -300,266 +197,26 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
 
             <div className="overflow-x-auto">
               {detailTab === 'nodes' && (
-                <table className="min-w-full divide-y divide-gray-200 text-sm">
-                  <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                    <tr>
-                      <th className="px-4 py-2.5 text-left">Node</th>
-                      <th className="px-4 py-2.5 text-left">Status</th>
-                      <th className="px-4 py-2.5 text-left">Roles</th>
-                      <th className="px-4 py-2.5 text-left">Kubelet</th>
-                      <th className="px-4 py-2.5 text-left">Pressures / Taints</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {data.nodes.map((n) => (
-                      <tr key={n.name}>
-                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                          <ResourceYamlLink
-                            target={{ resourceType: 'node', name: n.name }}
-                            onOpen={onViewResourceYaml}
-                          />
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                              n.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                            }`}
-                          >
-                            {n.ready ? 'Ready' : 'NotReady'}
-                          </span>
-                          {n.unschedulable && (
-                            <span className="ml-1.5 text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-800">
-                              Cordoned
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-xs text-gray-600">{n.roles.join(', ') || '-'}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{n.kubeletVersion}</td>
-                        <td className="px-4 py-2.5 text-xs text-gray-600">
-                          {n.pressures.length > 0 && (
-                            <span className="text-red-700 font-medium mr-2">{n.pressures.join(', ')}</span>
-                          )}
-                          {n.taints.length > 0 ? n.taints.join(', ') : n.pressures.length === 0 ? 'None' : ''}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <OverviewNodesTab nodes={data.nodes} onViewResourceYaml={onViewResourceYaml} />
               )}
-
               {detailTab === 'pods' && (
-                data.unhealthyPods.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">All pods are healthy.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Namespace</th>
-                        <th className="px-4 py-2.5 text-left">Pod</th>
-                        <th className="px-4 py-2.5 text-left">Ready</th>
-                        <th className="px-4 py-2.5 text-left">Reason / Phase</th>
-                        <th className="px-4 py-2.5 text-right">Restarts</th>
-                        <th className="px-4 py-2.5 text-left">Node</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.unhealthyPods.map((p) => (
-                        <tr key={`${p.namespace}/${p.name}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.namespace}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{ resourceType: 'pod', namespace: p.namespace, name: p.name }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.readyCount}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 font-medium">{p.reason}</span>
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs text-gray-900">{p.restarts}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.nodeName || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <OverviewPodsTab pods={data.unhealthyPods} onViewResourceYaml={onViewResourceYaml} />
               )}
-
               {detailTab === 'volumes' && (
-                data.unhealthyVolumes.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No degraded or faulted Longhorn volumes.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Volume</th>
-                        <th className="px-4 py-2.5 text-left">State</th>
-                        <th className="px-4 py-2.5 text-left">Robustness</th>
-                        <th className="px-4 py-2.5 text-left">Node</th>
-                        <th className="px-4 py-2.5 text-left">PVC</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.unhealthyVolumes.map((v) => (
-                        <tr key={v.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{
-                                resourceType: 'volumes.longhorn.io',
-                                namespace: 'longhorn-system',
-                                name: v.name,
-                              }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700">{v.state}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span
-                              className={`px-2 py-0.5 rounded font-medium ${
-                                v.robustness.toLowerCase() === 'faulted'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-yellow-100 text-yellow-800'
-                              }`}
-                            >
-                              {v.robustness}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{v.nodeID || '-'}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
-                            {v.pvcName ? `${v.pvcNamespace}/${v.pvcName}` : '-'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <OverviewVolumesTab
+                  volumes={data.unhealthyVolumes}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
-
               {detailTab === 'vms' && (
-                data.abnormalVMs.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">All VirtualMachines are Running or Stopped normally.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Namespace</th>
-                        <th className="px-4 py-2.5 text-left">VM</th>
-                        <th className="px-4 py-2.5 text-left">Status</th>
-                        <th className="px-4 py-2.5 text-left">Reason</th>
-                        {onOpenVM && <th className="px-4 py-2.5 text-left">Actions</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.abnormalVMs.map((vm) => (
-                        <tr key={`${vm.namespace}/${vm.name}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{vm.namespace}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
-                            <ResourceYamlLink
-                              target={{
-                                resourceType: 'virtualmachine.kubevirt.io',
-                                namespace: vm.namespace,
-                                name: vm.name,
-                                label: `VM ${vm.namespace}/${vm.name}`,
-                              }}
-                              onOpen={onViewResourceYaml}
-                            />
-                          </td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">
-                              {vm.printableStatus}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700">{vm.reason || '-'}</td>
-                          {onOpenVM && (
-                            <td className="px-4 py-2.5">
-                              <button
-                                type="button"
-                                onClick={() => onOpenVM({ namespace: vm.namespace, vmName: vm.name })}
-                                className="text-xs font-medium text-indigo-700 hover:underline"
-                              >
-                                Inspect VM →
-                              </button>
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <OverviewVMsTab
+                  vms={data.abnormalVMs}
+                  onOpenVM={onOpenVM}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
-
-              {detailTab === 'upgrades' && (
-                data.upgrades.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No Harvester Upgrade resources found.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Upgrade</th>
-                        <th className="px-4 py-2.5 text-left">Target Version</th>
-                        <th className="px-4 py-2.5 text-left">State</th>
-                        <th className="px-4 py-2.5 text-left">Message</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.upgrades.map((u) => (
-                        <tr key={`${u.namespace}/${u.name}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900 flex items-center gap-1.5">
-                            <ArrowUpCircle className="h-4 w-4 text-indigo-500" />
-                            {u.name}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{u.version}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            <span
-                              className={`px-2 py-0.5 rounded font-medium ${
-                                u.failed
-                                  ? 'bg-red-100 text-red-800'
-                                  : u.completed
-                                  ? 'bg-green-100 text-green-800'
-                                  : 'bg-blue-100 text-blue-800'
-                              }`}
-                            >
-                              {u.state}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700">{u.message || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
-              )}
-
-              {detailTab === 'events' && (
-                data.recentWarningEvents.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No Warning events found.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Last Seen</th>
-                        <th className="px-4 py-2.5 text-left">Reason</th>
-                        <th className="px-4 py-2.5 text-left">Object</th>
-                        <th className="px-4 py-2.5 text-right">Count</th>
-                        <th className="px-4 py-2.5 text-left">Message</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {data.recentWarningEvents.map((e, idx) => (
-                        <tr key={idx}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-500 whitespace-nowrap">{e.lastTimestamp}</td>
-                          <td className="px-4 py-2.5 text-xs font-medium text-yellow-800 whitespace-nowrap">{e.reason}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700 whitespace-nowrap">
-                            {e.involvedKind}/{e.involvedName}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs text-gray-700">{e.count}</td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700 break-words max-w-xl">{e.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
-              )}
+              {detailTab === 'upgrades' && <OverviewUpgradesTab upgrades={data.upgrades} />}
+              {detailTab === 'events' && <OverviewEventsTab events={data.recentWarningEvents} />}
             </div>
           </div>
 

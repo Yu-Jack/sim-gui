@@ -154,3 +154,78 @@ func (s *Service) IsVersionRunning(workspaceName string, v model.Version) bool {
 	containers, err := s.Docker.FindRunningContainer(instanceName)
 	return err == nil && len(containers) > 0
 }
+
+// MonitorReadyState watches simulator logs asynchronously and marks the version ready once loaded.
+func (s *Service) MonitorReadyState(workspaceName, versionID, instanceName string) {
+	go func() {
+		if err := s.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err == nil {
+			if markErr := s.MarkVersionReady(workspaceName, versionID); markErr != nil {
+				fmt.Printf("Failed to mark version ready: %v\n", markErr)
+			}
+		} else {
+			fmt.Printf("Monitor ready state failed: %v\n", err)
+		}
+	}()
+}
+
+// StartVersionSimulator starts (or builds and runs) the simulator container for a support bundle version.
+// When waitReady is true, it blocks until resources finish loading and marks the version ready.
+func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, versionID string, waitReady bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	version, err := s.GetVersion(workspaceName, versionID)
+	if err != nil {
+		return err
+	}
+	if version.Type == model.VersionTypeRuntime {
+		return nil
+	}
+	if s.Docker == nil {
+		return fmt.Errorf("docker client is not initialized")
+	}
+
+	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
+
+	containers, err := s.Docker.FindContainer(instanceName)
+	if err != nil {
+		return err
+	}
+
+	finishStart := func() error {
+		if version.Ready {
+			return nil
+		}
+		if waitReady {
+			if err := s.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err != nil {
+				return fmt.Errorf("waiting for simulator ready: %w", err)
+			}
+			return s.MarkVersionReady(workspaceName, versionID)
+		}
+		s.MonitorReadyState(workspaceName, versionID, instanceName)
+		return nil
+	}
+
+	if len(containers) > 0 {
+		container := containers[0]
+		if container.State == "running" {
+			return finishStart()
+		}
+		s.InvalidateVersionCache(workspaceName, versionID)
+		if err := s.Docker.StartContainer(container.ID); err != nil {
+			return fmt.Errorf("failed to start existing container: %w", err)
+		}
+		return finishStart()
+	}
+
+	s.InvalidateVersionCache(workspaceName, versionID)
+	baseImage := "rancher/support-bundle-kit:master-head"
+	if err := s.Docker.CreateImage(instanceName, version.BundlePath, baseImage); err != nil {
+		return fmt.Errorf("failed to create image: %w", err)
+	}
+	if err := s.Docker.RunContainer(instanceName, version.BundlePath); err != nil {
+		return fmt.Errorf("failed to run container: %w", err)
+	}
+
+	return finishStart()
+}

@@ -113,79 +113,14 @@ func (h *Handler) handleStartSimulator(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
+	if _, err := h.GetVersion(name, versionID); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
-	var version *model.Version
-	for _, v := range ws.Versions {
-		if v.ID == versionID {
-			version = &v
-			break
-		}
-	}
-
-	if version == nil {
-		http.Error(w, "Version not found", http.StatusNotFound)
-		return
-	}
-
-	if version.Type == model.VersionTypeRuntime {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	instanceName := fmt.Sprintf("%s-%s", name, versionID)
-
-	// Check if exists (running or stopped)
-	containers, err := h.Docker.FindContainer(instanceName)
-	if err != nil {
+	if err := h.StartVersionSimulator(r.Context(), name, versionID, false); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-
-	if len(containers) > 0 {
-		container := containers[0]
-		if container.State == "running" {
-			// Already running
-			if !version.Ready {
-				h.monitorReadyState(name, versionID, instanceName)
-			}
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		// Stopped, try to start
-		h.InvalidateVersionCache(name, versionID)
-		if err := h.Docker.StartContainer(container.ID); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to start existing container: %v", err), http.StatusInternalServerError)
-			return
-		}
-		if !version.Ready {
-			h.monitorReadyState(name, versionID, instanceName)
-		}
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	// Create Image
-	h.InvalidateVersionCache(name, versionID)
-	baseImage := "rancher/support-bundle-kit:master-head"
-	if err := h.Docker.CreateImage(instanceName, version.BundlePath, baseImage); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create image: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// Run Container
-	if err := h.Docker.RunContainer(instanceName, version.BundlePath); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to run container: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// Monitor ready state
-	if !version.Ready {
-		h.monitorReadyState(name, versionID, instanceName)
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -470,16 +405,6 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-}
-
-func (h *Handler) monitorReadyState(workspaceName, versionID, instanceName string) {
-	go func() {
-		if err := h.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err == nil {
-			h.MarkVersionReady(workspaceName, versionID)
-		} else {
-			fmt.Printf("Monitor ready state failed: %v\n", err)
-		}
-	}()
 }
 
 func (h *Handler) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http.Request) {

@@ -146,28 +146,6 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
             onSelectTab={setDetailTab}
           />
 
-          <DiagnosticFindingsPanel
-            findings={report.findings}
-            counts={report.counts}
-            showCategory
-            renderActions={(finding) => {
-              if (!onOpenVM || !finding.resource?.startsWith('vm/')) return null;
-              const parts = finding.resource.split('/');
-              if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
-              return (
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenVM({ namespace: parts[1], vmName: parts[2] })}
-                    className="text-xs font-medium text-indigo-700 hover:underline"
-                  >
-                    Inspect VM →
-                  </button>
-                </div>
-              );
-            }}
-          />
-
           {/* Detail Tables */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
             <div className="px-4 border-b border-gray-200 bg-gray-50 flex overflow-x-auto gap-6">
@@ -225,6 +203,28 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
               <span className="font-medium">Collection warnings:</span> {report.warnings.join(' | ')}
             </div>
           )}
+
+          <DiagnosticFindingsPanel
+            findings={report.findings}
+            counts={report.counts}
+            showCategory
+            renderActions={(finding) => {
+              if (!onOpenVM || !finding.resource?.startsWith('vm/')) return null;
+              const parts = finding.resource.split('/');
+              if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+              return (
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenVM({ namespace: parts[1], vmName: parts[2] })}
+                    className="text-xs font-medium text-indigo-700 hover:underline"
+                  >
+                    Inspect VM →
+                  </button>
+                </div>
+              );
+            }}
+          />
         </>
       )}
     </div>

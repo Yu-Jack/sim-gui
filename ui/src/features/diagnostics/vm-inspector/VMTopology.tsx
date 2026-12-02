@@ -13,9 +13,10 @@ import {
   GitBranch,
   Lock,
 } from 'lucide-react';
-import type { VMInspectorData } from '../../../api/client';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
-import type { LogScanSelection } from './LogScanner';
+import type { VMInspectorData } from '../../../api';
+import type { LogScanSelection } from '../../../types';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { formatBytes } from '../../../utils/format';
 
 interface VMTopologyProps {
   data: VMInspectorData;
@@ -25,18 +26,6 @@ interface VMTopologyProps {
   onOpenDrain?: (node?: string) => void;
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
-
-const formatBytes = (bytes?: number): string => {
-  if (!bytes || bytes <= 0) return '-';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val.toFixed(1)} ${units[idx]}`;
-};
 
 const robustnessClass = (rob?: string) => {
   const v = (rob || '').toLowerCase();

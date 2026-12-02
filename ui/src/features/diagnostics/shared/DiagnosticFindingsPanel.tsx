@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, XCircle, Info } from 'lucide-react';
-import type { DiagnosticFinding, DiagnosticSeverity, FindingCounts } from '../../../api/client';
+import type { DiagnosticFinding, DiagnosticSeverity, FindingCounts } from '../../../api';
 
 interface DiagnosticFindingsPanelProps {
   findings: DiagnosticFinding[];

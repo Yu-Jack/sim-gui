@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileArchive, Play, Square, Download, Trash2, Circle, Loader2, Eraser, ChevronDown, Copy } from 'lucide-react';
-import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api/client';
+import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api';
 import type { Workspace } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
-import { ConfirmDialog } from '../ConfirmDialog';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 interface VersionListProps {
   workspace: Workspace;

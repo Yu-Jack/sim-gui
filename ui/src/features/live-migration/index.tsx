@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, CheckCircle2, XCircle, AlertCircle, Monitor } from 'lucide-react';
-import { checkLiveMigration, getDiagnosticsMigrationVMInventory, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api/client';
+import { checkLiveMigration, getDiagnosticsMigrationVMInventory, getDiagnosticsVMInventory, getVirtualMachinePods, type LiveMigrationCheckResult, type PodInfo, type MigrationInfo } from '../../api';
 import { useToast } from '../../contexts/ToastContext';
-import type { Version } from '../../types';
-import { SearchableDropdown } from './SearchableDropdown';
-import type { VMSelection } from './Diagnostics';
+import type { Version, VMSelection } from '../../types';
+import { SearchableDropdown } from '../../components/SearchableDropdown';
 
 interface Props {
   workspaceName: string;

@@ -4,13 +4,13 @@ import {
   getDiagnosticsUpgrade,
   getDiagnosticsUpgradeMarkdown,
   getDiagnosticsUpgradeApiUrl,
-} from '../../../api/client';
+} from '../../../api';
 import type { Version } from '../../../types';
-import { DiagnosticToolbar } from './DiagnosticToolbar';
-import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
-import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
-import { useAutoDiagnostic } from './utils';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
+import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
+import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
+import { useAutoDiagnostic } from '../shared/utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
 
 interface UpgradeDiagnosticsProps {
   workspaceName: string;

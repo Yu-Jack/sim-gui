@@ -2,11 +2,11 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { Plus, Folder, Pencil, Trash, Loader2, Trash2, Search, ArrowUpDown, Circle } from 'lucide-react';
-import { getWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace, cleanAllImages, getSimulatorStatus } from '../api/client';
-import type { Workspace } from '../types';
-import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/workspace';
-import { useToast } from '../contexts/ToastContext';
-import { ConfirmDialog } from '../components/ConfirmDialog';
+import { getWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace, cleanAllImages, getSimulatorStatus } from '../../api';
+import type { Workspace } from '../../types';
+import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
+import { useToast } from '../../contexts/ToastContext';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export const WorkspaceList: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);

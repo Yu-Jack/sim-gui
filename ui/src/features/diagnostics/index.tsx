@@ -1,18 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert, FileSearch } from 'lucide-react';
-import type { Version } from '../../types';
-import { ClusterOverview } from './diagnostics/ClusterOverview';
-import { VMInspector } from './diagnostics/VMInspector';
-import { StorageDiagnostics } from './diagnostics/StorageDiagnostics';
-import { UpgradeDiagnostics } from './diagnostics/UpgradeDiagnostics';
-import { NetworkDiagnostics } from './diagnostics/NetworkDiagnostics';
-import { DrainDiagnostics } from './diagnostics/DrainDiagnostics';
-import { LogScanner, type LogScanSelection } from './diagnostics/LogScanner';
-import { LiveMigrationCheck } from './LiveMigrationCheck';
-import type { ResourceHistorySelection } from './ResourceHistory';
-import type { NodeExplorerSelection } from './NodeExplorer';
-import { ResourceYamlDrawer, type ResourceYamlTarget } from './ResourceYamlDrawer';
+import type {
+  Version,
+  VMSelection,
+  LogScanSelection,
+  ResourceHistorySelection,
+  NodeExplorerSelection,
+} from '../../types';
+import { ClusterOverview } from './overview';
+import { VMInspector } from './vm-inspector';
+import { StorageDiagnostics } from './storage';
+import { UpgradeDiagnostics } from './upgrade';
+import { NetworkDiagnostics } from './network';
+import { DrainDiagnostics } from './drain';
+import { LogScanner } from './logs';
+import { LiveMigrationCheck } from '../live-migration';
+import { ResourceYamlDrawer, type ResourceYamlTarget } from '../../components/ResourceYamlDrawer';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
@@ -26,11 +30,6 @@ const VALID_MODULES = new Set<DiagnosticModule>([
   'network',
   'logs',
 ]);
-
-export interface VMSelection {
-  namespace: string;
-  vmName: string;
-}
 
 interface DiagnosticsProps {
   workspaceName: string;

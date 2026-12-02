@@ -14,15 +14,14 @@ import {
   getDiagnosticsOverview,
   getDiagnosticsOverviewMarkdown,
   getDiagnosticsOverviewApiUrl,
-} from '../../../api/client';
-import type { Version } from '../../../types';
-import { BundleNamespaceCoverage } from './BundleNamespaceCoverage';
-import { DiagnosticToolbar } from './DiagnosticToolbar';
-import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
-import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
-import { useAutoDiagnostic } from './utils';
-import type { VMSelection } from '../Diagnostics';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
+} from '../../../api';
+import type { Version, VMSelection } from '../../../types';
+import { BundleNamespaceCoverage } from '../shared/BundleNamespaceCoverage';
+import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
+import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
+import { useAutoDiagnostic } from '../shared/utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
 
 interface ClusterOverviewProps {
   workspaceName: string;

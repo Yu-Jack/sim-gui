@@ -8,12 +8,12 @@ import {
   ChevronDown,
   FileText,
 } from 'lucide-react';
-import { getDiagnosticsLogContent, type LogContentResult } from '../../../api/client';
+import { getDiagnosticsLogContent, type LogContentResult } from '../../../api';
 import { useToast } from '../../../contexts/ToastContext';
-import { ContextDrawer } from '../../ContextDrawer';
+import { ContextDrawer } from '../../../components/ContextDrawer';
 import { renderHighlightedText } from '../../../utils/highlight';
 import { isYamlPath, tokenizeYamlLines, renderYamlTokens } from '../../../utils/yamlHighlight';
-import { extractApiError } from './utils';
+import { extractApiError } from '../shared/utils';
 
 interface LogContextDrawerProps {
   workspaceName: string;

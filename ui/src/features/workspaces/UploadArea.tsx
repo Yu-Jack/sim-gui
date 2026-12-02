@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Upload, Loader2 } from 'lucide-react';
-import { uploadVersion } from '../../api/client';
+import { uploadVersion } from '../../api';
 
 interface UploadAreaProps {
   workspaceName: string;

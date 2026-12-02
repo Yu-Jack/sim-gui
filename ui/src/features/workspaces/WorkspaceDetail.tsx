@@ -1,16 +1,16 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Upload, List, Search, Pencil, Folder, Trash2, Loader2, Download, Copy, ChevronDown, Activity } from 'lucide-react';
-import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../api/client';
-import type { Workspace } from '../types';
-import { UploadArea } from '../components/workspace/UploadArea';
-import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/workspace';
-import { VersionList } from '../components/workspace/VersionList';
-import { ResourceHistory, type ResourceHistorySelection } from '../components/workspace/ResourceHistory';
-import NodeExplorer, { type NodeExplorerSelection } from '../components/workspace/NodeExplorer.tsx';
-import { Diagnostics } from '../components/workspace/Diagnostics';
-import { useToast } from '../contexts/ToastContext';
-import { ConfirmDialog } from '../components/ConfirmDialog';
+import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../../api';
+import type { Workspace, ResourceHistorySelection, NodeExplorerSelection } from '../../types';
+import { UploadArea } from './UploadArea';
+import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
+import { VersionList } from './VersionList';
+import { ResourceHistory } from '../resource-history';
+import NodeExplorer from '../node-explorer';
+import { Diagnostics } from '../diagnostics';
+import { useToast } from '../../contexts/ToastContext';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 type Tab = 'upload' | 'versions' | 'search' | 'explorer' | 'diagnostics';
 

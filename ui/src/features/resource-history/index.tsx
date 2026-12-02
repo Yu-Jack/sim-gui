@@ -1,16 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, FileText, Monitor } from 'lucide-react';
 import { diffLines } from 'diff';
-import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api/client';
+import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api';
 import { useToast } from '../../contexts/ToastContext';
 import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
-import type { VMSelection } from './Diagnostics';
-
-export interface ResourceHistorySelection {
-  namespace: string;
-  resourceType: string;
-  resourceName: string;
-}
+import type { ResourceHistorySelection, VMSelection } from '../../types';
 
 const VM_RESOURCE_TYPES = new Set([
   'vm',

@@ -24,18 +24,15 @@ import {
   getDiagnosticsVMApiUrl,
   type DiagnosticReport,
   type VMInspectorData,
-} from '../../../api/client';
-import type { Version } from '../../../types';
+} from '../../../api';
+import type { Version, VMSelection, LogScanSelection, ResourceHistorySelection } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
-import { SearchableDropdown } from '../SearchableDropdown';
-import type { VMSelection } from '../Diagnostics';
-import type { LogScanSelection } from './LogScanner';
-import type { ResourceHistorySelection } from '../ResourceHistory';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
-import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
-import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
+import { SearchableDropdown } from '../../../components/SearchableDropdown';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
 import { VMTopology } from './VMTopology';
-import { extractApiError } from './utils';
+import { extractApiError } from '../shared/utils';
 
 interface VMInspectorProps {
   workspaceName: string;

@@ -13,14 +13,14 @@ import {
   getDiagnosticsStorage,
   getDiagnosticsStorageMarkdown,
   getDiagnosticsStorageApiUrl,
-} from '../../../api/client';
-import type { Version } from '../../../types';
-import { DiagnosticToolbar } from './DiagnosticToolbar';
-import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
-import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
-import { useAutoDiagnostic } from './utils';
-import type { VMSelection } from '../Diagnostics';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
+} from '../../../api';
+import type { Version, VMSelection } from '../../../types';
+import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
+import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
+import { useAutoDiagnostic } from '../shared/utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { formatBytes } from '../../../utils/format';
 
 interface StorageDiagnosticsProps {
   workspaceName: string;
@@ -33,18 +33,6 @@ interface StorageDiagnosticsProps {
 }
 
 type StorageDetailTab = 'volumes' | 'disks' | 'replicas' | 'pvcs';
-
-const formatBytes = (bytes: number): string => {
-  if (!bytes || bytes <= 0) return '-';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val.toFixed(1)} ${units[idx]}`;
-};
 
 export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
   workspaceName,

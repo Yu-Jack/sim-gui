@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, FolderCheck, FolderX } from 'lucide-react';
-import type { BundleContext } from '../../../api/client';
+import type { BundleContext } from '../../../api';
 
 interface BundleNamespaceCoverageProps {
   bundleContext?: BundleContext;

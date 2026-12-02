@@ -1,14 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ExternalLink, Copy, Check, FileText, Loader2 } from 'lucide-react';
-import { startCodeServer, openCodeServerFile } from '../../api/client';
+import { startCodeServer, openCodeServerFile } from '../../api';
 import { useToast } from '../../contexts/ToastContext';
-
-export interface NodeExplorerSelection {
-  version?: string;
-  file?: string;
-  line?: number;
-  query?: string;
-}
+import type { NodeExplorerSelection } from '../../types';
 
 interface NodeExplorerProps {
   workspaceName: string;

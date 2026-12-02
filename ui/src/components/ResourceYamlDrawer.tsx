@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Loader2, Copy, Check, FileCode2, History } from 'lucide-react';
-import { getResourceYaml } from '../../api/client';
-import { useToast } from '../../contexts/ToastContext';
-import { ContextDrawer } from '../ContextDrawer';
-import { escapeRegExp } from '../../utils/highlight';
-import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
-import { extractApiError } from './diagnostics/utils';
-import type { ResourceHistorySelection } from './ResourceHistory';
+import { getResourceYaml } from '../api';
+import { useToast } from '../contexts/ToastContext';
+import { ContextDrawer } from './ContextDrawer';
+import { escapeRegExp } from '../utils/highlight';
+import { tokenizeYamlLines, renderYamlTokens } from '../utils/yamlHighlight';
+import { extractApiError } from '../utils/errors';
+import type { ResourceHistorySelection } from '../types';
 
 export interface ResourceYamlTarget {
   resourceType: string;

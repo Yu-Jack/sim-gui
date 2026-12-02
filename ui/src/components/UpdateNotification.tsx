@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { getUpdateStatus } from '../api/client';
+import { getUpdateStatus } from '../api';
 import type { UpdateStatus } from '../types';
 
 export const UpdateNotification: React.FC = () => {

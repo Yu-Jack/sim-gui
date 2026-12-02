@@ -4,14 +4,14 @@ import {
   getDiagnosticsNetwork,
   getDiagnosticsNetworkMarkdown,
   getDiagnosticsNetworkApiUrl,
-} from '../../../api/client';
+} from '../../../api';
 import type { Version } from '../../../types';
-import { BundleNamespaceCoverage } from './BundleNamespaceCoverage';
-import { DiagnosticToolbar } from './DiagnosticToolbar';
-import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
-import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
-import { useAutoDiagnostic } from './utils';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
+import { BundleNamespaceCoverage } from '../shared/BundleNamespaceCoverage';
+import { DiagnosticToolbar } from '../shared/DiagnosticToolbar';
+import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
+import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
+import { useAutoDiagnostic } from '../shared/utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
 
 interface NetworkDiagnosticsProps {
   workspaceName: string;

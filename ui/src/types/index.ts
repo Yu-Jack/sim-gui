@@ -20,3 +20,28 @@ export interface UpdateStatus {
   lastChecked: string;
   message: string;
 }
+
+export interface ResourceHistorySelection {
+  namespace: string;
+  resourceType: string;
+  resourceName: string;
+}
+
+export interface NodeExplorerSelection {
+  version?: string;
+  file?: string;
+  line?: number;
+  query?: string;
+}
+
+export interface VMSelection {
+  namespace: string;
+  vmName: string;
+}
+
+export interface LogScanSelection {
+  query: string;
+  scope?: 'nodes' | 'pods' | 'all';
+  node?: string;
+}
+

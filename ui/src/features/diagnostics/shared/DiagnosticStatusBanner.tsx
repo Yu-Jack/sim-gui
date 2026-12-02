@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
-import type { HealthStatus } from '../../../api/client';
+import type { HealthStatus } from '../../../api';
 
 interface DiagnosticStatusBannerProps {
   status: HealthStatus;

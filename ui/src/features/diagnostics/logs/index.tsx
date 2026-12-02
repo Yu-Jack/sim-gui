@@ -21,18 +21,11 @@ import {
   type DiagnosticReport,
   type LogScannerData,
   type LogScanParams,
-} from '../../../api/client';
-import type { Version } from '../../../types';
+} from '../../../api';
+import type { Version, LogScanSelection, NodeExplorerSelection } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
-import { extractApiError } from './utils';
+import { extractApiError } from '../shared/utils';
 import { LogContextDrawer } from './LogContextDrawer';
-import type { NodeExplorerSelection } from '../NodeExplorer';
-
-export interface LogScanSelection {
-  query: string;
-  scope?: 'nodes' | 'pods' | 'all';
-  node?: string;
-}
 
 interface LogScannerProps {
   workspaceName: string;

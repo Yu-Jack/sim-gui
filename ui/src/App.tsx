@@ -1,7 +1,7 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { WorkspaceList } from './pages/WorkspaceList';
-import { WorkspaceDetail } from './pages/WorkspaceDetail';
+import { WorkspaceList } from './features/workspaces/WorkspaceList';
+import { WorkspaceDetail } from './features/workspaces/WorkspaceDetail';
 
 function App() {
   return (

@@ -41,24 +41,21 @@ Maintain an acyclic, layered package structure:
 - Always pass request/MCP `ctx` and use `Service.GetExecutorContext(ctx, ...)` or `Service.GetLatestAvailableExecutorContext(ctx, ...)` so `ExecCache` and cancellation are applied consistently.
 - Avoid N+1 `kubectl get` loops when a single list response already contains the needed objects (parse items directly from list JSON/YAML).
 
-## 3. Pre-Commit Verification Commands
+## 3. Pre-Commit Verification Script & Commands
 
-Run all of the following before committing Go changes (use `. ./pkg/...`, **not** `./...`, because `ui/node_modules/flatted/golang/...` lives under `ui/node_modules`):
+Run the bundled verification script before committing:
 
-1. **Tests with race detector**:
-   ```bash
-   go test -race -short -count=1 . ./pkg/...
-   ```
-2. **Build & static vet**:
-   ```bash
-   go build . ./pkg/... && go vet . ./pkg/...
-   ```
-3. **Dead-code & unreachable-function check** (mandatory after refactoring):
-   ```bash
-   go run golang.org/x/tools/cmd/deadcode@latest -test . ./pkg/...
-   ```
-   Also check for orphaned interface methods or superseded wrappers (e.g., old non-`Context` or `Update*` methods) that still appear only in declarations/mocks with zero production callers, and remove them.
-4. **Frontend lint** (when `ui/` files are modified):
-   ```bash
-   npm --prefix ui run lint
-   ```
+```bash
+.github/skills/sim-gui-dev-checklist/scripts/verify.sh
+```
+
+Options:
+- `--ui`: force running `npm --prefix ui run lint` (otherwise auto-runs when `ui/` has uncommitted changes)
+- `--skip-deadcode`: skip `deadcode` during rapid local iteration (do **not** skip before final commit after refactoring)
+
+The script automates five checks (using `. ./pkg/...`, **not** `./...`, because `ui/node_modules/flatted/golang/...` lives under `ui/node_modules`):
+1. **Package dependency boundary guard** (`go list`): enforces that `pkg/docker` never imports `pkg/server/*`, `pkg/server/mcp` never imports `pkg/server/api/*`, `pkg/server/service` never imports `api`/`mcp`, and sibling `api/*` or `diagnostics/*` subpackages never cross-import.
+2. **Build & static vet**: `go build . ./pkg/... && go vet . ./pkg/...`
+3. **Tests with race detector**: `go test -race -short -count=1 . ./pkg/...`
+4. **Dead-code check**: `go run golang.org/x/tools/cmd/deadcode@latest -test . ./pkg/...` (also manually review superseded interface methods or wrappers with zero production callers).
+5. **Frontend lint**: `npm --prefix ui run lint` when `ui/` changes or `--ui` is passed.

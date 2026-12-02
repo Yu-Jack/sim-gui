@@ -11,6 +11,7 @@ import { DrainDiagnostics } from './diagnostics/DrainDiagnostics';
 import { LogScanner, type LogScanSelection } from './diagnostics/LogScanner';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
 import type { ResourceHistorySelection } from './ResourceHistory';
+import type { NodeExplorerSelection } from './NodeExplorer';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
@@ -34,12 +35,14 @@ interface DiagnosticsProps {
   workspaceName: string;
   versions: Version[];
   onOpenResourceHistory?: (selection: ResourceHistorySelection) => void;
+  onOpenInNodeExplorer?: (selection: NodeExplorerSelection) => void;
 }
 
 export const Diagnostics: React.FC<DiagnosticsProps> = ({
   workspaceName,
   versions,
   onOpenResourceHistory,
+  onOpenInNodeExplorer,
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -279,6 +282,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           onVersionChange={changeVersion}
           initialSelection={logSelection}
           onSearchSync={syncLogParams}
+          onOpenInNodeExplorer={onOpenInNodeExplorer}
         />
       )}
 

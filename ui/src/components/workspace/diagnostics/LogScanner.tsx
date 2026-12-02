@@ -11,6 +11,8 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  ExternalLink,
+  Eye,
 } from 'lucide-react';
 import {
   getDiagnosticsLogs,
@@ -23,6 +25,8 @@ import {
 import type { Version } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { extractApiError } from './utils';
+import { LogContextDrawer } from './LogContextDrawer';
+import type { NodeExplorerSelection } from '../NodeExplorer';
 
 export interface LogScanSelection {
   query: string;
@@ -37,6 +41,7 @@ interface LogScannerProps {
   onVersionChange: (versionID: string) => void;
   initialSelection?: LogScanSelection;
   onSearchSync?: (selection: LogScanSelection) => void;
+  onOpenInNodeExplorer?: (selection: NodeExplorerSelection) => void;
 }
 
 const DEFAULT_ERROR_HIGHLIGHT_PATTERN =
@@ -71,6 +76,7 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   onVersionChange,
   initialSelection,
   onSearchSync,
+  onOpenInNodeExplorer,
 }) => {
   const [query, setQuery] = useState(initialSelection?.query || '');
   const [scope, setScope] = useState<'nodes' | 'pods' | 'all'>(initialSelection?.scope || 'all');
@@ -81,6 +87,11 @@ export const LogScanner: React.FC<LogScannerProps> = ({
   const [copyingMd, setCopyingMd] = useState(false);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
+  const [contextTarget, setContextTarget] = useState<{
+    relativePath: string;
+    lineNumber: number;
+    query?: string;
+  } | null>(null);
   const manualSkipKeyRef = useRef<string>('');
   const { showSuccess, showError } = useToast();
 
@@ -406,6 +417,41 @@ export const LogScanner: React.FC<LogScannerProps> = ({
                           <Copy className="h-3.5 w-3.5" />
                         )}
                       </button>
+                      {m.lines.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setContextTarget({
+                              relativePath: m.relativePath,
+                              lineNumber: m.lines[m.lines.length - 1].lineNumber,
+                              query: data.query,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 shrink-0"
+                          title={`View surrounding lines around L${m.lines[m.lines.length - 1].lineNumber}`}
+                        >
+                          <Eye className="h-3 w-3" />
+                          Context
+                        </button>
+                      )}
+                      {onOpenInNodeExplorer && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenInNodeExplorer({
+                              version: selectedVersion,
+                              file: m.relativePath,
+                              line: m.lines.length > 0 ? m.lines[m.lines.length - 1].lineNumber : undefined,
+                              query: data.query,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 shrink-0"
+                          title="Open this file in Node Explorer (VS Code)"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Node Explorer
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -422,9 +468,39 @@ export const LogScanner: React.FC<LogScannerProps> = ({
                   {isExpanded && (
                     <div className="bg-gray-950 text-gray-100 font-mono text-xs p-3 overflow-x-auto space-y-1">
                       {m.lines.map((line, i) => (
-                        <div key={i} className="whitespace-pre-wrap break-all">
-                          <span className="text-gray-500 select-none mr-2">L{line.lineNumber}</span>
-                          <span>{renderHighlightedText(line.text, data.query)}</span>
+                        <div key={i} className="group flex items-start gap-2 whitespace-pre-wrap break-all">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setContextTarget({
+                                relativePath: m.relativePath,
+                                lineNumber: line.lineNumber,
+                                query: data.query,
+                              })
+                            }
+                            className="text-indigo-400 hover:text-indigo-200 hover:underline select-none shrink-0"
+                            title={`View surrounding context around line ${line.lineNumber}`}
+                          >
+                            L{line.lineNumber}
+                          </button>
+                          <span className="flex-1">{renderHighlightedText(line.text, data.query)}</span>
+                          {onOpenInNodeExplorer && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenInNodeExplorer({
+                                  version: selectedVersion,
+                                  file: m.relativePath,
+                                  line: line.lineNumber,
+                                  query: data.query,
+                                })
+                              }
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-gray-400 hover:text-indigo-300 shrink-0 transition-opacity"
+                              title={`Open line ${line.lineNumber} in Node Explorer`}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -434,6 +510,30 @@ export const LogScanner: React.FC<LogScannerProps> = ({
             })
           )}
         </div>
+      )}
+
+      {contextTarget && (
+        <LogContextDrawer
+          workspaceName={workspaceName}
+          versionID={selectedVersion}
+          relativePath={contextTarget.relativePath}
+          targetLine={contextTarget.lineNumber}
+          initialQuery={contextTarget.query}
+          onClose={() => setContextTarget(null)}
+          onOpenInNodeExplorer={
+            onOpenInNodeExplorer
+              ? (path, line, q) => {
+                  setContextTarget(null);
+                  onOpenInNodeExplorer({
+                    version: selectedVersion,
+                    file: path,
+                    line,
+                    query: q,
+                  });
+                }
+              : undefined
+          }
+        />
       )}
     </div>
   );

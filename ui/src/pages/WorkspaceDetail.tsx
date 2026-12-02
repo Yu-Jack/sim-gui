@@ -7,7 +7,7 @@ import { UploadArea } from '../components/workspace/UploadArea';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../utils/workspace';
 import { VersionList } from '../components/workspace/VersionList';
 import { ResourceHistory, type ResourceHistorySelection } from '../components/workspace/ResourceHistory';
-import NodeExplorer from '../components/workspace/NodeExplorer.tsx';
+import NodeExplorer, { type NodeExplorerSelection } from '../components/workspace/NodeExplorer.tsx';
 import { Diagnostics } from '../components/workspace/Diagnostics';
 import { useToast } from '../contexts/ToastContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -38,6 +38,17 @@ export const WorkspaceDetail: React.FC = () => {
           namespace: searchParams.get('ns') || 'default',
           resourceType: searchParams.get('type') || '',
           resourceName: searchParams.get('name') || '',
+        }
+      : undefined;
+
+  const nodeExplorerLineParam = Number(searchParams.get('line') || '0');
+  const nodeExplorerSelection: NodeExplorerSelection | undefined =
+    activeTab === 'explorer' && (searchParams.get('version') || searchParams.get('file'))
+      ? {
+          version: searchParams.get('version') || undefined,
+          file: searchParams.get('file') || undefined,
+          line: Number.isFinite(nodeExplorerLineParam) && nodeExplorerLineParam > 0 ? nodeExplorerLineParam : undefined,
+          query: searchParams.get('q') || undefined,
         }
       : undefined;
 
@@ -372,7 +383,11 @@ export const WorkspaceDetail: React.FC = () => {
 
         {activeTab === 'explorer' && (
           <div className="h-[calc(100vh-200px)]">
-            <NodeExplorer workspaceName={name} versions={workspace.versions} />
+            <NodeExplorer
+              workspaceName={name}
+              versions={workspace.versions}
+              initialSelection={nodeExplorerSelection}
+            />
           </div>
       )}
 
@@ -386,6 +401,15 @@ export const WorkspaceDetail: React.FC = () => {
               next.set('ns', selection.namespace);
               next.set('type', selection.resourceType);
               next.set('name', selection.resourceName);
+              setSearchParams(next);
+            }}
+            onOpenInNodeExplorer={(selection) => {
+              const next = new URLSearchParams();
+              next.set('tab', 'explorer');
+              if (selection.version) next.set('version', selection.version);
+              if (selection.file) next.set('file', selection.file);
+              if (selection.line) next.set('line', String(selection.line));
+              if (selection.query) next.set('q', selection.query);
               setSearchParams(next);
             }}
           />

@@ -985,6 +985,60 @@ export const getDiagnosticsLogsMarkdown = (
   params?: LogScanParams
 ) => fetchDiagnosticMarkdown(workspaceName, versionID, 'logs', params as Record<string, string | number | undefined>);
 
+export interface LogContentResult {
+  path: string;
+  mode: string;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  content: string;
+}
+
+export interface LogContentParams {
+  path?: string;
+  namespace?: string;
+  pod?: string;
+  container?: string;
+  node?: string;
+  logFile?: string;
+  aroundLine?: number;
+  contextLines?: number;
+  startLine?: number;
+  endLine?: number;
+  tailLines?: number;
+}
+
+export const getDiagnosticsLogContent = async (
+  workspaceName: string,
+  versionID: string,
+  params: LogContentParams
+) => {
+  const response = await client.get<LogContentResult>(
+    `/workspaces/${workspaceName}/versions/${versionID}/diagnostics/logs/content`,
+    { params }
+  );
+  return response.data;
+};
+
+export interface OpenCodeServerFileResponse {
+  opened: boolean;
+  containerPath: string;
+  line?: number;
+}
+
+export const openCodeServerFile = async (
+  workspaceName: string,
+  versionID: string,
+  path: string,
+  line?: number
+) => {
+  const response = await client.post<OpenCodeServerFileResponse>(
+    `/workspaces/${workspaceName}/versions/${versionID}/code-server/open`,
+    { path, line: line || 0 }
+  );
+  return response.data;
+};
+
 export const getDiagnosticsLogsApiUrl = (
   workspaceName: string,
   versionID: string,

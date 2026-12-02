@@ -46,6 +46,32 @@ for d in "$BASE"/*; do
 done
 exit 1
 `
+	openViaRemoteCLIScript = `
+TARGET="$1"
+LINE="$2"
+REMOTE_CLI="/usr/lib/code-server/lib/vscode/bin/remote-cli/code-server"
+if [ ! -x "$REMOTE_CLI" ]; then
+  echo "remote-cli not found at $REMOTE_CLI" >&2
+  exit 1
+fi
+ARG="$TARGET"
+if [ "$LINE" -gt 0 ] 2>/dev/null; then
+  ARG="${TARGET}:${LINE}"
+fi
+for sock in $(ls -t /tmp/vscode-ipc-*.sock 2>/dev/null); do
+  if [ "$LINE" -gt 0 ] 2>/dev/null; then
+    if VSCODE_IPC_HOOK_CLI="$sock" "$REMOTE_CLI" -r -g "$ARG" 2>/dev/null; then
+      exit 0
+    fi
+  else
+    if VSCODE_IPC_HOOK_CLI="$sock" "$REMOTE_CLI" -r "$ARG" 2>/dev/null; then
+      exit 0
+    fi
+  fi
+done
+echo "no active VS Code Web IPC socket found (wait for editor to finish loading and retry)" >&2
+exit 1
+`
 )
 
 func buildCodeServerFolderURL(baseURL, folder string) string {
@@ -230,14 +256,14 @@ func (h *Handler) handleOpenCodeServerFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var openArgs []string
+	lineArg := "0"
 	if req.Line > 0 {
-		openArgs = []string{"code-server", "-r", "-g", fmt.Sprintf("%s:%d", resolvedPath, req.Line)}
-	} else {
-		openArgs = []string{"code-server", "-r", resolvedPath}
+		lineArg = fmt.Sprintf("%d", req.Line)
 	}
 
-	_, stderr, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, openArgs, nil)
+	_, stderr, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, []string{
+		"sh", "-c", openViaRemoteCLIScript, "_", resolvedPath, lineArg,
+	}, nil)
 	if err != nil {
 		msg := strings.TrimSpace(stderr)
 		if msg == "" {

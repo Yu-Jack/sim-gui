@@ -140,6 +140,126 @@ export interface VMNetworkInfo {
   ipAddress?: string;
 }
 
+export interface VMDeviceSRIOVGPUInfo {
+  name: string;
+  nodeName?: string;
+  address?: string;
+  enabled: boolean;
+  vfCount?: number;
+  vgpuCount?: number;
+  missing?: boolean;
+}
+
+export interface VMDeviceSRIOVNetworkInfo {
+  name: string;
+  nodeName?: string;
+  address?: string;
+  interfaceName?: string;
+  numVFs: number;
+  vfCount?: number;
+  status?: string;
+  missing?: boolean;
+}
+
+export interface VMDeviceVGPUInfo {
+  name: string;
+  nodeName?: string;
+  address?: string;
+  parentGPUDeviceAddress?: string;
+  vgpuTypeName?: string;
+  configuredVGPUTypeName?: string;
+  enabled: boolean;
+  vgpuStatus?: string;
+  uuid?: string;
+  missing?: boolean;
+}
+
+export interface VMDevicePCIInfo {
+  name: string;
+  nodeName?: string;
+  address?: string;
+  vendorID?: string;
+  deviceID?: string;
+  classID?: string;
+  iommuGroup?: string;
+  resourceName?: string;
+  overrideResourceName?: string;
+  kernelDriverInUse?: string;
+  description?: string;
+  missing?: boolean;
+}
+
+export interface VMDevicePCIClaimInfo {
+  name: string;
+  nodeName?: string;
+  address?: string;
+  userName?: string;
+  disableResourcePooling?: boolean;
+  skipVFIOBinding?: boolean;
+  overrideResourceName?: string;
+  kernelDriverToUnbind?: string;
+  passthroughEnabled: boolean;
+  ownerKinds?: string[];
+  missing?: boolean;
+}
+
+export interface VMDeviceUSBInfo {
+  name: string;
+  nodeName?: string;
+  vendorID?: string;
+  productID?: string;
+  devicePath?: string;
+  pciAddress?: string;
+  resourceName?: string;
+  description?: string;
+  classType?: string;
+  enabled: boolean;
+  status?: string;
+  message?: string;
+  missing?: boolean;
+}
+
+export interface VMDeviceUSBClaimInfo {
+  name: string;
+  userName?: string;
+  nodeName?: string;
+  pciAddress?: string;
+  missing?: boolean;
+}
+
+export type VMDeviceChainKind =
+  | 'sriov-vgpu'
+  | 'sriov-network'
+  | 'pci'
+  | 'usb'
+  | 'legacy-vgpu'
+  | 'unknown';
+
+export interface VMDeviceChainNode {
+  name: string;
+  kind: VMDeviceChainKind;
+  sriovGPU?: VMDeviceSRIOVGPUInfo;
+  sriovNetwork?: VMDeviceSRIOVNetworkInfo;
+  vgpu?: VMDeviceVGPUInfo;
+  pciDevice?: VMDevicePCIInfo;
+  pciDeviceClaim?: VMDevicePCIClaimInfo;
+  usbDevice?: VMDeviceUSBInfo;
+  usbDeviceClaim?: VMDeviceUSBClaimInfo;
+}
+
+export interface VMHostDeviceChain {
+  specType: 'hostDevice' | 'gpu' | string;
+  specName: string;
+  deviceName: string;
+  permittedInKubeVirt?: boolean;
+  permittedVendorSelector?: string;
+  externalResourceProvider?: boolean;
+  specChain?: VMDeviceChainNode;
+  allocatedDevices?: string[];
+  allocatedChains?: VMDeviceChainNode[];
+  allocationMatchesSpec?: boolean;
+}
+
 export interface VMEventInfo {
   type: string;
   reason: string;
@@ -158,6 +278,7 @@ export interface VMInspectorData {
   migrations: VMMigrationInfo[];
   volumes: VMVolumeChain[];
   networks: VMNetworkInfo[];
+  hostDevices?: VMHostDeviceChain[];
   events: VMEventInfo[];
 }
 

@@ -19,6 +19,7 @@ import { VMTopology } from './topology';
 import { VMStorageTab } from './VMStorageTab';
 import { VMPodsTab } from './VMPodsTab';
 import { VMNetworksTab } from './VMNetworksTab';
+import { VMDevicesTab } from './VMDevicesTab';
 import { VMEventsTab } from './VMEventsTab';
 
 interface VMInspectorProps {
@@ -36,7 +37,7 @@ interface VMInspectorProps {
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
-type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
+type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'devices' | 'events';
 
 export const VMInspector: React.FC<VMInspectorProps> = ({
   workspaceName,
@@ -80,6 +81,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   const pods = data?.pods ?? [];
   const migrations = data?.migrations ?? [];
   const networks = data?.networks ?? [];
+  const hostDevices = data?.hostDevices ?? [];
   const events = data?.events ?? [];
 
   return (
@@ -178,6 +180,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                   { id: 'storage', label: `Storage Chain (${volumes.length})`, icon: HardDrive },
                   { id: 'pods', label: `Pods (${pods.length}) & Migrations (${migrations.length})`, icon: Box },
                   { id: 'networks', label: `Networks (${networks.length})`, icon: Network },
+                  { id: 'devices', label: `Host Devices (${hostDevices.length})`, icon: Cpu },
                   { id: 'events', label: `Events (${events.length})`, icon: Bell },
                 ] as { id: VMDetailTab; label: string; icon: React.ElementType }[]
               ).map((t) => {
@@ -241,6 +244,13 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                 <VMNetworksTab
                   vmNamespace={data.vm.namespace}
                   networks={networks}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
+              )}
+
+              {detailTab === 'devices' && (
+                <VMDevicesTab
+                  hostDevices={hostDevices}
                   onViewResourceYaml={onViewResourceYaml}
                 />
               )}

@@ -7,6 +7,7 @@ import { VMNodeCard } from './VMNodeCard';
 import { RuntimeTopologySection } from './RuntimeTopologySection';
 import { StorageTopologySection } from './StorageTopologySection';
 import { NetworkTopologySection } from './NetworkTopologySection';
+import { DeviceTopologySection } from './DeviceTopologySection';
 
 interface VMTopologyProps {
   data: VMInspectorData;
@@ -29,6 +30,7 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
   const pods = data.pods ?? [];
   const migrations = data.migrations ?? [];
   const networks = data.networks ?? [];
+  const hostDevices = data.hostDevices ?? [];
 
   return (
     <div className="p-5 bg-slate-50/70 space-y-5">
@@ -68,6 +70,12 @@ export const VMTopology: React.FC<VMTopologyProps> = ({
       <NetworkTopologySection
         vmNamespace={data.vm.namespace}
         networks={networks}
+        onViewResourceYaml={onViewResourceYaml}
+      />
+
+      {/* Layer 5: Host Devices / SR-IOV / vGPU / PCI / USB Topology */}
+      <DeviceTopologySection
+        hostDevices={hostDevices}
         onViewResourceYaml={onViewResourceYaml}
       />
     </div>

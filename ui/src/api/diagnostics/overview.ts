@@ -1,0 +1,105 @@
+import { buildDiagnosticApiUrl, fetchDiagnostic, fetchDiagnosticMarkdown } from './types';
+
+export interface OverviewSummary {
+  nodesTotal: number;
+  nodesReady: number;
+  nodesNotReady: number;
+  nodesUnschedulable: number;
+  podsTotal: number;
+  podsUnhealthy: number;
+  volumesTotal: number;
+  volumesHealthy: number;
+  volumesDegraded: number;
+  volumesFaulted: number;
+  volumesDetached: number;
+  vmsTotal: number;
+  vmsRunning: number;
+  vmsStopped: number;
+  vmsAbnormal: number;
+  upgradesTotal: number;
+  warningEventsTotal: number;
+}
+
+export interface NodeOverview {
+  name: string;
+  ready: boolean;
+  unschedulable: boolean;
+  roles: string[];
+  kubeletVersion: string;
+  osImage: string;
+  pressures: string[];
+  taints: string[];
+  readyMessage?: string;
+}
+
+export interface UnhealthyPod {
+  namespace: string;
+  name: string;
+  phase: string;
+  reason: string;
+  restarts: number;
+  nodeName: string;
+  readyCount: string;
+}
+
+export interface UnhealthyVolume {
+  name: string;
+  state: string;
+  robustness: string;
+  nodeID: string;
+  pvcName?: string;
+  pvcNamespace?: string;
+  size?: string;
+}
+
+export interface AbnormalVM {
+  namespace: string;
+  name: string;
+  printableStatus: string;
+  ready: boolean;
+  reason?: string;
+}
+
+export interface UpgradeOverview {
+  namespace: string;
+  name: string;
+  version: string;
+  state: string;
+  completed: boolean;
+  failed: boolean;
+  message?: string;
+}
+
+export interface WarningEventOverview {
+  namespace: string;
+  reason: string;
+  involvedKind: string;
+  involvedName: string;
+  message: string;
+  count: number;
+  lastTimestamp: string;
+}
+
+export interface OverviewData {
+  harvesterVersion?: string;
+  kubernetesVersion?: string;
+  summary: OverviewSummary;
+  nodes: NodeOverview[];
+  unhealthyPods: UnhealthyPod[];
+  unhealthyVolumes: UnhealthyVolume[];
+  abnormalVMs: AbnormalVM[];
+  upgrades: UpgradeOverview[];
+  recentWarningEvents: WarningEventOverview[];
+}
+
+export const getDiagnosticsOverview = (workspaceName: string, versionID: string) =>
+  fetchDiagnostic<OverviewData>(workspaceName, versionID, 'overview');
+
+export const getDiagnosticsOverviewMarkdown = (workspaceName: string, versionID: string) =>
+  fetchDiagnosticMarkdown(workspaceName, versionID, 'overview');
+
+export const getDiagnosticsOverviewApiUrl = (
+  workspaceName: string,
+  versionID: string,
+  format: 'json' | 'markdown' = 'markdown'
+) => buildDiagnosticApiUrl(workspaceName, versionID, 'overview', undefined, format);

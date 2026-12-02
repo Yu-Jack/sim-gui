@@ -112,3 +112,47 @@ func (s *Service) CollectResourceHistory(ctx context.Context, name, resource str
 
 	return results, nil
 }
+
+// GetResourceYAML fetches the YAML representation of a single Kubernetes resource
+// in a specific workspace version using the cached, context-aware executor.
+func (s *Service) GetResourceYAML(ctx context.Context, workspaceName, versionID, resourceType, resourceName, namespace string) (string, error) {
+	if err := utils.ValidateK8sName("resourceType", resourceType); err != nil {
+		return "", err
+	}
+	if err := utils.ValidateK8sName("resourceName", resourceName); err != nil {
+		return "", err
+	}
+	if namespace != "" {
+		if err := utils.ValidateK8sName("namespace", namespace); err != nil {
+			return "", err
+		}
+	}
+
+	exec, err := s.GetExecutorContext(ctx, workspaceName, versionID)
+	if err != nil {
+		return "", err
+	}
+
+	args := []string{"get"}
+	if namespace != "" {
+		args = append(args, "-n", namespace)
+	}
+	args = append(args, "-o", "yaml", "--", resourceType, resourceName)
+
+	stdout, stderr, err := utils.ExecKubectl(exec, args...)
+	if err != nil {
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("failed to get %s/%s: %s", resourceType, resourceName, msg)
+	}
+	if strings.TrimSpace(stdout) == "" {
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = "resource not found"
+		}
+		return "", fmt.Errorf("%s", msg)
+	}
+	return stdout, nil
+}

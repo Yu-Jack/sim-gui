@@ -32,6 +32,40 @@ func (h *Handler) handleGetResourceHistory(w http.ResponseWriter, r *http.Reques
 	json.NewEncoder(w).Encode(results)
 }
 
+func (h *Handler) handleGetResourceYAML(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+	resourceType := strings.TrimSpace(r.URL.Query().Get("type"))
+	resourceName := strings.TrimSpace(r.URL.Query().Get("name"))
+	namespace := strings.TrimSpace(r.URL.Query().Get("namespace"))
+
+	if resourceType == "" || resourceName == "" {
+		http.Error(w, "type and name query parameters are required", http.StatusBadRequest)
+		return
+	}
+
+	yamlContent, err := h.GetResourceYAML(r.Context(), name, versionID, resourceType, resourceName, namespace)
+	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "not found") || strings.Contains(lower, "notfound") {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"workspace":    name,
+		"versionID":    versionID,
+		"resourceType": resourceType,
+		"name":         resourceName,
+		"namespace":    namespace,
+		"yaml":         yamlContent,
+	})
+}
+
 func (h *Handler) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.URL.Query().Get("version")

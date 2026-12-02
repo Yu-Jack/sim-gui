@@ -31,6 +31,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{name}/clean-all", h.handleCleanAllWorkspaceImages)
 	mux.HandleFunc("POST /api/clean-all", h.handleCleanAllImages)
 	mux.HandleFunc("POST /api/workspaces/{name}/resource-history", h.handleGetResourceHistory)
+	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/resource-yaml", h.handleGetResourceYAML)
 	mux.HandleFunc("GET /api/workspaces/{name}/namespaces", h.handleGetNamespaces)
 	mux.HandleFunc("GET /api/workspaces/{name}/resource-types", h.handleGetResourceTypes)
 	mux.HandleFunc("GET /api/workspaces/{name}/resources", h.handleGetResources)

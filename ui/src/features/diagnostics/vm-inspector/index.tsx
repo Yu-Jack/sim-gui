@@ -28,11 +28,15 @@ import {
 import type { Version, VMSelection, LogScanSelection, ResourceHistorySelection } from '../../../types';
 import { useToast } from '../../../contexts/ToastContext';
 import { SearchableDropdown } from '../../../components/SearchableDropdown';
-import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import type { ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
 import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
-import { VMTopology } from './VMTopology';
 import { extractApiError } from '../shared/utils';
+import { VMTopology } from './topology';
+import { VMStorageTab } from './VMStorageTab';
+import { VMPodsTab } from './VMPodsTab';
+import { VMNetworksTab } from './VMNetworksTab';
+import { VMEventsTab } from './VMEventsTab';
 
 interface VMInspectorProps {
   workspaceName: string;
@@ -446,440 +450,36 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
               )}
 
               {detailTab === 'storage' && (
-                volumes.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No volumes defined on this VM.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Disk</th>
-                        <th className="px-4 py-2.5 text-left">Source</th>
-                        <th className="px-4 py-2.5 text-left">PVC / Phase</th>
-                        <th className="px-4 py-2.5 text-left">SC / VMImage</th>
-                        <th className="px-4 py-2.5 text-left">Longhorn Volume</th>
-                        <th className="px-4 py-2.5 text-left">State / Details</th>
-                        <th className="px-4 py-2.5 text-left">Node / Replicas</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {volumes.map((v) => (
-                        <tr key={v.diskName}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{v.diskName}</td>
-                          <td className="px-4 py-2.5 text-xs text-gray-600">{v.sourceType}</td>
-                          <td className="px-4 py-2.5 text-xs">
-                            {v.pvcName ? (
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <ResourceYamlLink
-                                  target={{
-                                    resourceType: 'pvc',
-                                    namespace: data.vm.namespace,
-                                    name: v.pvcName,
-                                  }}
-                                  onOpen={v.pvcPhase !== 'Missing' ? onViewResourceYaml : undefined}
-                                  className="text-gray-900"
-                                />
-                                {v.capacity && <span className="text-gray-500 font-mono">({v.capacity})</span>}
-                                {v.pvcPhase && (
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
-                                      v.pvcPhase === 'Bound'
-                                        ? 'bg-green-100 text-green-800'
-                                        : 'bg-red-100 text-red-800'
-                                    }`}
-                                  >
-                                    {v.pvcPhase}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-600">
-                            <div>
-                              {v.storageClass ? (
-                                <ResourceYamlLink
-                                  target={{ resourceType: 'storageclass', name: v.storageClass }}
-                                  onOpen={onViewResourceYaml}
-                                />
-                              ) : (
-                                '-'
-                              )}
-                            </div>
-                            {v.vmImage && (
-                              <div className="text-[11px] text-sky-700 mt-0.5 font-mono">
-                                {v.vmImage.name ? (
-                                  <ResourceYamlLink
-                                    target={{
-                                      resourceType: 'virtualmachineimages.harvesterhci.io',
-                                      namespace: v.vmImage.namespace,
-                                      name: v.vmImage.name,
-                                      label: `VMImage ${v.vmImage.namespace}/${v.vmImage.name}`,
-                                    }}
-                                    onOpen={onViewResourceYaml}
-                                    className="text-sky-700"
-                                  >
-                                    VMImage: {v.vmImage.namespace}/{v.vmImage.displayName || v.vmImage.name}
-                                  </ResourceYamlLink>
-                                ) : v.vmImage.backingImage ? (
-                                  `backingImage: ${v.vmImage.backingImage}`
-                                ) : (
-                                  ''
-                                )}
-                              </div>
-                            )}
-                            {v.isThirdPartyCSI && (
-                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-medium">
-                                3rd-party CSI
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">
-                            <div>
-                              {v.longhornVolumeName ? (
-                                <ResourceYamlLink
-                                  target={{
-                                    resourceType: 'volumes.longhorn.io',
-                                    namespace: 'longhorn-system',
-                                    name: v.longhornVolumeName,
-                                  }}
-                                  onOpen={onViewResourceYaml}
-                                />
-                              ) : (
-                                '-'
-                              )}
-                            </div>
-                            {v.longhornVolumeName && (onOpenStorage || onOpenLogs) && (
-                              <div className="flex items-center gap-2 mt-1 font-sans">
-                                {onOpenStorage && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenStorage(v.longhornVolumeName)}
-                                    className="text-[11px] font-medium text-indigo-700 hover:underline"
-                                  >
-                                    Storage →
-                                  </button>
-                                )}
-                                {onOpenLogs && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenLogs({ query: v.longhornVolumeName!, scope: 'pods' })}
-                                    className="text-[11px] font-medium text-indigo-700 hover:underline"
-                                  >
-                                    Logs →
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-xs space-y-1">
-                            <div>
-                              {v.longhornRobustness ? (
-                                <span
-                                  className={`px-2 py-0.5 rounded font-medium ${
-                                    v.longhornRobustness.toLowerCase() === 'healthy'
-                                      ? 'bg-green-100 text-green-800'
-                                      : v.longhornRobustness.toLowerCase() === 'faulted'
-                                      ? 'bg-red-100 text-red-800'
-                                      : 'bg-yellow-100 text-yellow-800'
-                                  }`}
-                                >
-                                  {v.longhornState} / {v.longhornRobustness}
-                                </span>
-                              ) : (
-                                v.longhornState || '-'
-                              )}
-                            </div>
-                            {(v.accessMode || v.dataEngine || v.dataLocality || v.migratable !== undefined) && (
-                              <div className="flex flex-wrap gap-1 text-[10px] font-mono text-gray-600">
-                                {v.accessMode && <span className="px-1 bg-gray-100 rounded uppercase">{v.accessMode}</span>}
-                                {v.dataEngine && <span className="px-1 bg-gray-100 rounded">{v.dataEngine}</span>}
-                                {v.dataLocality && <span className="px-1 bg-gray-100 rounded">{v.dataLocality}</span>}
-                                {v.migratable !== undefined && (
-                                  <span className="px-1 bg-gray-100 rounded">mig:{String(v.migratable)}</span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
-                            <div>{v.currentNodeID || '-'}</div>
-                            {v.replicas && v.replicas.length > 0 && (
-                              <div className="space-y-1 mt-1">
-                                {v.replicas.map((r) => (
-                                  <div
-                                    key={r.name}
-                                    className={`px-1.5 py-0.5 rounded text-[10px] ${
-                                      r.currentState.toLowerCase() === 'running' && !r.failedAt
-                                        ? 'bg-emerald-50 text-emerald-800'
-                                        : 'bg-red-50 text-red-800'
-                                    }`}
-                                  >
-                                    <ResourceYamlLink
-                                      target={{
-                                        resourceType: 'replicas.longhorn.io',
-                                        namespace: 'longhorn-system',
-                                        name: r.name,
-                                      }}
-                                      onOpen={onViewResourceYaml}
-                                      className="text-[10px]"
-                                    >
-                                      <span className="font-semibold">{r.nodeID || '?'}</span> ({r.currentState})
-                                    </ResourceYamlLink>
-                                    {r.dataPath && (
-                                      <div className="text-[10px] opacity-80 break-all select-all">{r.dataPath}</div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <VMStorageTab
+                  vmNamespace={data.vm.namespace}
+                  volumes={volumes}
+                  onOpenStorage={onOpenStorage}
+                  onOpenLogs={onOpenLogs}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
 
               {detailTab === 'pods' && (
-                <div className="divide-y divide-gray-200">
-                  <div>
-                    <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-700">virt-launcher Pods</div>
-                    {pods.length === 0 ? (
-                      <div className="p-4 text-sm text-gray-500">No pods found for this VM.</div>
-                    ) : (
-                      <table className="min-w-full divide-y divide-gray-100 text-sm">
-                        <thead className="bg-gray-50/50 text-xs uppercase text-gray-500">
-                          <tr>
-                            <th className="px-4 py-2 text-left">Pod</th>
-                            <th className="px-4 py-2 text-left">Phase</th>
-                            <th className="px-4 py-2 text-left">Ready</th>
-                            <th className="px-4 py-2 text-right">Restarts</th>
-                            <th className="px-4 py-2 text-left">Node</th>
-                            <th className="px-4 py-2 text-left">Pod IP</th>
-                            {onOpenLogs && <th className="px-4 py-2 text-left">Actions</th>}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {pods.map((p) => (
-                            <tr key={p.name}>
-                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">
-                                <ResourceYamlLink
-                                  target={{ resourceType: 'pod', namespace: data.vm.namespace, name: p.name }}
-                                  onOpen={onViewResourceYaml}
-                                />
-                              </td>
-                              <td className="px-4 py-2 text-xs">{p.phase}{p.reason ? ` (${p.reason})` : ''}</td>
-                              <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.readyCount}</td>
-                              <td className="px-4 py-2 text-right font-mono text-xs">{p.restarts}</td>
-                              <td className="px-4 py-2 font-mono text-xs text-gray-600">
-                                {p.nodeName ? (
-                                  <ResourceYamlLink
-                                    target={{ resourceType: 'node', name: p.nodeName }}
-                                    onOpen={onViewResourceYaml}
-                                  />
-                                ) : (
-                                  '-'
-                                )}
-                              </td>
-                              <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.podIP || '-'}</td>
-                              {onOpenLogs && (
-                                <td className="px-4 py-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenLogs({ query: p.name, scope: 'pods' })}
-                                    className="text-xs font-medium text-indigo-700 hover:underline"
-                                  >
-                                    Logs →
-                                  </button>
-                                </td>
-                              )}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-
-                  <div>
-                    <div className="px-4 py-2 bg-gray-50 flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-gray-700">Live Migrations (VMIM)</span>
-                      {migrations.length > 0 && onOpenMigration && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenMigration({ namespace: data.vm.namespace, vmName: data.vm.name })}
-                          className="inline-flex items-center text-xs font-medium text-indigo-700 hover:underline"
-                        >
-                          Check Live Migration →
-                        </button>
-                      )}
-                    </div>
-                    {migrations.length === 0 ? (
-                      <div className="p-4 text-sm text-gray-500">No migration history found for this VM.</div>
-                    ) : (
-                      <table className="min-w-full divide-y divide-gray-100 text-sm">
-                        <thead className="bg-gray-50/50 text-xs uppercase text-gray-500">
-                          <tr>
-                            <th className="px-4 py-2 text-left">Migration</th>
-                            <th className="px-4 py-2 text-left">Phase</th>
-                            <th className="px-4 py-2 text-left">Source → Target</th>
-                            <th className="px-4 py-2 text-left">Failure Reason</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {migrations.map((m) => (
-                            <tr key={m.name}>
-                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">
-                                <ResourceYamlLink
-                                  target={{
-                                    resourceType: 'virtualmachineinstancemigration.kubevirt.io',
-                                    namespace: data.vm.namespace,
-                                    name: m.name,
-                                    label: `VMIM ${data.vm.namespace}/${m.name}`,
-                                  }}
-                                  onOpen={onViewResourceYaml}
-                                />
-                              </td>
-                              <td className="px-4 py-2 text-xs">
-                                <span
-                                  className={`px-2 py-0.5 rounded font-medium ${
-                                    m.failed
-                                      ? 'bg-red-100 text-red-800'
-                                      : m.completed
-                                      ? 'bg-green-100 text-green-800'
-                                      : 'bg-blue-100 text-blue-800'
-                                  }`}
-                                >
-                                  {m.phase || (m.failed ? 'Failed' : m.completed ? 'Succeeded' : 'Running')}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2 font-mono text-xs text-gray-600">
-                                {m.sourceNode || '-'} → {m.targetNode || '-'}
-                              </td>
-                              <td className="px-4 py-2 text-xs text-red-700">{m.failureReason || '-'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                </div>
+                <VMPodsTab
+                  vmNamespace={data.vm.namespace}
+                  vmName={data.vm.name}
+                  pods={pods}
+                  migrations={migrations}
+                  onOpenMigration={onOpenMigration}
+                  onOpenLogs={onOpenLogs}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
 
               {detailTab === 'networks' && (
-                networks.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No networks defined on this VM.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Name</th>
-                        <th className="px-4 py-2.5 text-left">Type</th>
-                        <th className="px-4 py-2.5 text-left">Multus NAD</th>
-                        <th className="px-4 py-2.5 text-left">Bridge / VLAN</th>
-                        <th className="px-4 py-2.5 text-left">IP Address</th>
-                        <th className="px-4 py-2.5 text-left">MAC</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {networks.map((n) => (
-                        <tr key={n.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{n.name}</td>
-                          <td className="px-4 py-2.5 text-xs text-gray-600">{n.type}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs">
-                            {n.multusNetworkName ? (
-                              (() => {
-                                const nadParts = n.multusNetworkName.includes('/')
-                                  ? n.multusNetworkName.split('/', 2)
-                                  : [data.vm.namespace, n.multusNetworkName];
-                                const canViewNad =
-                                  n.nadStatus !== 'not_collected' &&
-                                  n.nadStatus !== 'missing' &&
-                                  n.nadExists !== false;
-                                return (
-                                  <span
-                                    className={
-                                      n.nadStatus === 'not_collected'
-                                        ? 'text-blue-700'
-                                        : n.nadStatus === 'missing' || n.nadExists === false
-                                        ? 'text-red-700 font-semibold'
-                                        : 'text-gray-800'
-                                    }
-                                  >
-                                    <ResourceYamlLink
-                                      target={{
-                                        resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
-                                        namespace: nadParts[0],
-                                        name: nadParts[1],
-                                        label: `NAD ${nadParts[0]}/${nadParts[1]}`,
-                                      }}
-                                      onOpen={canViewNad ? onViewResourceYaml : undefined}
-                                    >
-                                      {n.multusNetworkName}
-                                    </ResourceYamlLink>
-                                    {n.nadStatus === 'not_collected'
-                                      ? ' (Namespace not collected in bundle)'
-                                      : n.nadStatus === 'missing' || n.nadExists === false
-                                      ? ' (Missing!)'
-                                      : ''}
-                                  </span>
-                                );
-                              })()
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-xs text-gray-600">
-                            {n.bridge || '-'}
-                            {n.vlanID !== undefined && n.vlanID !== null ? ` (VLAN ${n.vlanID})` : ''}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{n.ipAddress || '-'}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{n.mac || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
+                <VMNetworksTab
+                  vmNamespace={data.vm.namespace}
+                  networks={networks}
+                  onViewResourceYaml={onViewResourceYaml}
+                />
               )}
 
-              {detailTab === 'events' && (
-                events.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-gray-500">No events associated with this VM.</div>
-                ) : (
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="px-4 py-2.5 text-left">Last Seen</th>
-                        <th className="px-4 py-2.5 text-left">Type / Reason</th>
-                        <th className="px-4 py-2.5 text-left">Object</th>
-                        <th className="px-4 py-2.5 text-right">Count</th>
-                        <th className="px-4 py-2.5 text-left">Message</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {events.map((e, idx) => (
-                        <tr key={idx}>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-500 whitespace-nowrap">{e.lastTimestamp}</td>
-                          <td className="px-4 py-2.5 text-xs whitespace-nowrap">
-                            <span
-                              className={`px-1.5 py-0.5 rounded font-medium mr-1.5 ${
-                                e.type === 'Warning' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-700'
-                              }`}
-                            >
-                              {e.type}
-                            </span>
-                            <span className="font-medium text-gray-900">{e.reason}</span>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-gray-700 whitespace-nowrap">
-                            {e.involvedKind}/{e.involvedName}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-xs">{e.count}</td>
-                          <td className="px-4 py-2.5 text-xs text-gray-700 break-words max-w-xl">{e.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
-              )}
+              {detailTab === 'events' && <VMEventsTab events={events} />}
             </div>
           </div>
         </>

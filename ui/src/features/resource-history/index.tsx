@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Loader2, FileText, Monitor } from 'lucide-react';
-import { diffLines } from 'diff';
 import { getResourceHistory, getNamespaces, getResourceTypes, getResources, type ResourceHistoryResult } from '../../api';
 import { useToast } from '../../contexts/ToastContext';
-import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
 import type { ResourceHistorySelection, VMSelection } from '../../types';
+import { ResourceDetailView } from './ResourceDetailView';
 
 const VM_RESOURCE_TYPES = new Set([
   'vm',
@@ -20,150 +19,6 @@ const VM_RESOURCE_TYPES = new Set([
   'virtualmachineinstance.kubevirt.io',
   'virtualmachineinstances.kubevirt.io',
 ]);
-
-const DiffView: React.FC<{ oldText: string; newText: string }> = ({ oldText, newText }) => {
-  const diff = diffLines(oldText, newText);
-
-  return (
-    <div className="font-mono text-xs overflow-x-auto bg-white border rounded">
-      {diff.map((part, index) => {
-        const color = part.added ? 'bg-green-100 text-green-800' : part.removed ? 'bg-red-100 text-red-800' : 'text-gray-600';
-        const prefix = part.added ? '+ ' : part.removed ? '- ' : '  ';
-        return (
-          <div key={index} className={`${color} whitespace-pre-wrap`}>
-            {part.value.split('\n').map((line, i) => {
-                if (i === part.value.split('\n').length - 1 && line === '') return null; // Skip last empty line from split
-                return <div key={i} className="px-2">{prefix}{line}</div>;
-            })}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-const ResourceDetailView: React.FC<{
-  result: ResourceHistoryResult;
-  allResults: ResourceHistoryResult[];
-  index: number;
-}> = ({ result, allResults, index }) => {
-  const [viewMode, setViewMode] = useState<'raw' | 'diff'>(
-    allResults.length > 1 && index > 0 ? 'diff' : 'raw'
-  );
-  const [compareVersionId, setCompareVersionId] = useState<string>(
-    index > 0 ? allResults[index - 1].versionID : ''
-  );
-
-  const compareResult = allResults.find(r => r.versionID === compareVersionId);
-
-  const diffStats = React.useMemo(() => {
-    if (!compareResult || !result.content || !compareResult.content) return null;
-    const diff = diffLines(compareResult.content, result.content);
-    let added = 0;
-    let removed = 0;
-    diff.forEach((part) => {
-      if (part.added) added += part.count || 0;
-      if (part.removed) removed += part.count || 0;
-    });
-    return { added, removed };
-  }, [compareResult, result.content]);
-
-  return (
-    <div className="mt-6 border rounded-md overflow-hidden bg-white shadow-sm">
-        <div className="px-4 py-3 bg-gray-50 border-b flex justify-between items-center">
-            <div className="flex items-center gap-4">
-                <h4 className="font-medium text-gray-900">
-                    Details for {result.versionID}
-                </h4>
-                {diffStats && (
-                  <span className="text-xs font-medium flex gap-1">
-                    <span className="text-green-600">+{diffStats.added}</span>
-                    <span className="text-red-600">-{diffStats.removed}</span>
-                  </span>
-                )}
-                <span className={`text-xs px-2 py-1 rounded-full ${
-                    result.status === 'found' ? 'bg-green-100 text-green-800' :
-                    result.status === 'not_found' ? 'bg-yellow-100 text-yellow-800' :
-                    result.status === 'stopped' ? 'bg-gray-100 text-gray-800' :
-                    'bg-red-100 text-red-800'
-                }`}>
-                    {result.status === 'found' ? 'Found' :
-                     result.status === 'not_found' ? 'Not Found' :
-                     result.status === 'stopped' ? 'Container Stopped' : 'Error'}
-                </span>
-            </div>
-            
-            {result.status === 'found' && (
-                <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2">
-                        <label className="text-xs text-gray-600">Compare with:</label>
-                        <select
-                            value={compareVersionId}
-                            onChange={(e) => {
-                                setCompareVersionId(e.target.value);
-                                setViewMode('diff');
-                            }}
-                            className="text-xs border-gray-300 rounded-md shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                        >
-                            <option value="">None</option>
-                            {allResults.map((r) => (
-                                r.versionID !== result.versionID && (
-                                    <option key={r.versionID} value={r.versionID}>
-                                        {r.versionID}
-                                    </option>
-                                )
-                            ))}
-                        </select>
-                    </div>
-                    
-                    <div className="flex bg-gray-200 rounded-lg p-1">
-                        <button
-                            onClick={() => setViewMode('raw')}
-                            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                                viewMode === 'raw' ? 'bg-white text-gray-900 shadow' : 'text-gray-600 hover:text-gray-900'
-                            }`}
-                        >
-                            YAML
-                        </button>
-                        <button
-                            onClick={() => setViewMode('diff')}
-                            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                                viewMode === 'diff' ? 'bg-white text-gray-900 shadow' : 'text-gray-600 hover:text-gray-900'
-                            }`}
-                        >
-                            Diff
-                        </button>
-                    </div>
-                </div>
-            )}
-        </div>
-
-        <div className="p-0">
-            {result.status === 'found' ? (
-                viewMode === 'diff' && compareResult ? (
-                    <DiffView oldText={compareResult.content || ''} newText={result.content} />
-                ) : (
-                    <pre className="p-4 bg-gray-950 text-gray-100 text-xs overflow-x-auto font-mono leading-relaxed">
-                        {(() => {
-                            const tokenized = tokenizeYamlLines(result.content.split('\n'));
-                            return tokenized.map((tokens, idx) => (
-                                <React.Fragment key={idx}>
-                                    {renderYamlTokens(tokens)}
-                                    {idx < tokenized.length - 1 ? '\n' : ''}
-                                </React.Fragment>
-                            ));
-                        })()}
-                    </pre>
-                )
-            ) : (
-                <div className="p-8 text-center text-gray-500">
-                    {result.error || 'Resource not found in this version.'}
-                </div>
-            )}
-        </div>
-    </div>
-  );
-};
 
 interface ResourceHistoryProps {
   workspaceName: string;

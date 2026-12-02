@@ -22,7 +22,7 @@ func (h *Handler) handleGetResourceHistory(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	results, err := h.CollectResourceHistory(name, req.Resource)
+	results, err := h.CollectResourceHistory(r.Context(), name, req.Resource)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -35,27 +35,19 @@ func (h *Handler) handleGetResourceHistory(w http.ResponseWriter, r *http.Reques
 func (h *Handler) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.URL.Query().Get("version")
-	ws, err := h.Store.GetWorkspace(name)
+
+	var (
+		exec executor.Executor
+		err  error
+	)
+	if versionID != "" {
+		exec, err = h.GetExecutorContext(r.Context(), name, versionID)
+	} else {
+		exec, err = h.GetLatestAvailableExecutorContext(r.Context(), name)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
-	}
-
-	var exec executor.Executor
-	if versionID != "" {
-		var err error
-		exec, err = h.GetExecutor(name, versionID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-	} else {
-		var err error
-		exec, err = utils.FindLatestAvailableExecutor(name, ws, h.Docker)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
 	}
 
 	stdout, _, err := utils.ExecKubectl(exec, "get", "namespaces", "-o", "jsonpath={.items[*].metadata.name}")
@@ -71,13 +63,8 @@ func (h *Handler) handleGetNamespaces(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleGetResourceTypes(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := h.Store.GetWorkspace(name)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
 
-	exec, err := utils.FindLatestAvailableExecutor(name, ws, h.Docker)
+	exec, err := h.GetLatestAvailableExecutorContext(r.Context(), name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -135,7 +122,7 @@ func (h *Handler) handleGetResources(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		exec, err := h.GetExecutor(name, v.ID)
+		exec, err := h.GetExecutorContext(r.Context(), name, v.ID)
 		if err != nil {
 			continue
 		}

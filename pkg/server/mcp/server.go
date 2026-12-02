@@ -26,8 +26,8 @@ type Backend interface {
 	GetCodeServerExecutorContext(ctx context.Context) executor.Executor
 	InvalidateVersionCache(workspaceName, versionID string)
 	BuildWorkspaceKubeconfig(workspaceName, versionIDFilter string) ([]byte, []string, error)
-	CollectResourceHistory(workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)
-	CheckLiveMigration(workspaceName, versionID, namespace, podName string) service.LiveMigrationCheckResult
+	CollectResourceHistory(ctx context.Context, workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)
+	CheckLiveMigration(ctx context.Context, workspaceName, versionID, namespace, podName string) service.LiveMigrationCheckResult
 }
 
 type diagnosticRunner func(exec executor.Executor, version model.Version, workspaceName string) (*diagnostics.DiagnosticReport, error)

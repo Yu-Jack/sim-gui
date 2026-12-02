@@ -43,10 +43,10 @@ func (b *stubBackend) InvalidateVersionCache(_, _ string)                       
 func (b *stubBackend) BuildWorkspaceKubeconfig(_, _ string) ([]byte, []string, error) {
 	return nil, nil, fmt.Errorf("not implemented")
 }
-func (b *stubBackend) CollectResourceHistory(_, _ string) ([]service.ResourceVersionResult, error) {
+func (b *stubBackend) CollectResourceHistory(_ context.Context, _, _ string) ([]service.ResourceVersionResult, error) {
 	return nil, fmt.Errorf("not implemented")
 }
-func (b *stubBackend) CheckLiveMigration(_, _, _, _ string) service.LiveMigrationCheckResult {
+func (b *stubBackend) CheckLiveMigration(_ context.Context, _, _, _, _ string) service.LiveMigrationCheckResult {
 	return service.LiveMigrationCheckResult{Error: "not implemented"}
 }
 

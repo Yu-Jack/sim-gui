@@ -43,22 +43,6 @@ type PodList struct {
 	} `yaml:"items"`
 }
 
-type MigrationList struct {
-	Items []struct {
-		Metadata struct {
-			Name              string            `yaml:"name"`
-			Labels            map[string]string `yaml:"labels"`
-			CreationTimestamp string            `yaml:"creationTimestamp"`
-		} `yaml:"metadata"`
-		Status struct {
-			MigrationState struct {
-				SourcePod string `yaml:"sourcePod"`
-				TargetPod string `yaml:"targetPod"`
-			} `yaml:"migrationState"`
-		} `yaml:"status"`
-	} `yaml:"items"`
-}
-
 func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
@@ -96,7 +80,7 @@ func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exec, err := h.GetExecutor(name, req.VersionID)
+	exec, err := h.GetExecutorContext(r.Context(), name, req.VersionID)
 	if err != nil {
 		result := VirtualMachinePodsResult{
 			VMName: req.VMName,
@@ -193,28 +177,13 @@ func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 		return ti.After(tj)
 	})
 
-	// Get VirtualMachineInstanceMigrations for this VM
+	// Get VirtualMachineInstanceMigrations for this VM (parse individual YAMLs
+	// directly from the list response instead of making N+1 kubectl calls).
 	migrationsYAML, _, err := utils.ExecKubectl(exec, "get", "virtualmachineinstancemigrations", "-n", req.Namespace, "-l", fmt.Sprintf("kubevirt.io/vmi-name=%s", req.VMName), "-o", "yaml")
 	migrations := make([]MigrationInfo, 0)
-
-	if err == nil && migrationsYAML != "" {
-		var migrationList MigrationList
-		if err := yaml.Unmarshal([]byte(migrationsYAML), &migrationList); err == nil {
-			for _, mig := range migrationList.Items {
-				if mig.Metadata.Name != "" {
-					// Get full YAML for this migration
-					migYAML, _, err := utils.ExecKubectl(exec, "get", "virtualmachineinstancemigration", mig.Metadata.Name, "-n", req.Namespace, "-o", "yaml")
-					if err == nil {
-						migrations = append(migrations, MigrationInfo{
-							Name:         mig.Metadata.Name,
-							CreationTime: mig.Metadata.CreationTimestamp,
-							SourcePod:    mig.Status.MigrationState.SourcePod,
-							TargetPod:    mig.Status.MigrationState.TargetPod,
-							Yaml:         migYAML,
-						})
-					}
-				}
-			}
+	if err == nil && strings.TrimSpace(migrationsYAML) != "" {
+		if parsed, parseErr := parseMigrationsFromListYAML(migrationsYAML); parseErr == nil {
+			migrations = parsed
 		}
 	}
 
@@ -236,4 +205,46 @@ func (h *Handler) handleGetVMPods(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
+}
+
+func parseMigrationsFromListYAML(listYAML string) ([]MigrationInfo, error) {
+	var rawList struct {
+		Items []yaml.Node `yaml:"items"`
+	}
+	if err := yaml.Unmarshal([]byte(listYAML), &rawList); err != nil {
+		return nil, err
+	}
+
+	type migrationItem struct {
+		Metadata struct {
+			Name              string `yaml:"name"`
+			CreationTimestamp string `yaml:"creationTimestamp"`
+		} `yaml:"metadata"`
+		Status struct {
+			MigrationState struct {
+				SourcePod string `yaml:"sourcePod"`
+				TargetPod string `yaml:"targetPod"`
+			} `yaml:"migrationState"`
+		} `yaml:"status"`
+	}
+
+	migrations := make([]MigrationInfo, 0, len(rawList.Items))
+	for i := range rawList.Items {
+		var mig migrationItem
+		if err := rawList.Items[i].Decode(&mig); err != nil || mig.Metadata.Name == "" {
+			continue
+		}
+		itemBytes, err := yaml.Marshal(&rawList.Items[i])
+		if err != nil {
+			continue
+		}
+		migrations = append(migrations, MigrationInfo{
+			Name:         mig.Metadata.Name,
+			CreationTime: mig.Metadata.CreationTimestamp,
+			SourcePod:    mig.Status.MigrationState.SourcePod,
+			TargetPod:    mig.Status.MigrationState.TargetPod,
+			Yaml:         string(itemBytes),
+		})
+	}
+	return migrations, nil
 }

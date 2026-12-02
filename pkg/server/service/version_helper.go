@@ -121,6 +121,22 @@ func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, version
 	return executor.WithContext(ctx, exec), nil
 }
 
+// GetLatestAvailableExecutorContext returns a context-aware (and cached for
+// support bundles) executor for the latest running or runtime version in a workspace.
+func (s *Service) GetLatestAvailableExecutorContext(ctx context.Context, workspaceName string) (executor.Executor, error) {
+	ws, err := s.Store.GetWorkspace(workspaceName)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(ws.Versions) - 1; i >= 0; i-- {
+		v := ws.Versions[i]
+		if v.Type == model.VersionTypeRuntime || s.IsVersionRunning(workspaceName, v) {
+			return s.GetExecutorContext(ctx, workspaceName, v.ID)
+		}
+	}
+	return nil, fmt.Errorf("no running simulator or runtime cluster found")
+}
+
 func (s *Service) GetCodeServerExecutorContext(ctx context.Context) executor.Executor {
 	if s.Docker == nil {
 		return nil

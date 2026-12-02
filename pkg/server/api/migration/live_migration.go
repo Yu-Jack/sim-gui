@@ -49,7 +49,7 @@ func (h *Handler) handleCheckLiveMigration(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	result := h.CheckLiveMigration(name, req.VersionID, req.Namespace, req.PodName)
+	result := h.CheckLiveMigration(r.Context(), name, req.VersionID, req.Namespace, req.PodName)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
 }

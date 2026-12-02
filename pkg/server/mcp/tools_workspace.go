@@ -171,7 +171,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_resource_history",
 		Description: "Fetch and compare a Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace.",
-	}, func(_ context.Context, _ *sdkmcp.CallToolRequest, in resourceHistoryInput) (*sdkmcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in resourceHistoryInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		resType := strings.TrimSpace(in.ResourceType)
 		resName := strings.TrimSpace(in.Name)
@@ -185,7 +185,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 			resourceRef = fmt.Sprintf("%s/%s/%s", ns, resType, resName)
 		}
 
-		results, err := h.backend.CollectResourceHistory(wsName, resourceRef)
+		results, err := h.backend.CollectResourceHistory(ctx, wsName, resourceRef)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -201,7 +201,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_live_migration_check",
 		Description: "Check live migration nodeSelector compatibility for a virt-launcher Pod against all cluster nodes, plus node-to-node KubeVirt label differences.",
-	}, func(_ context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)
 		ns := strings.TrimSpace(in.Namespace)
@@ -212,7 +212,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		if _, err := h.backend.GetVersion(wsName, verID); err != nil {
 			return nil, nil, err
 		}
-		res := h.backend.CheckLiveMigration(wsName, verID, ns, podName)
+		res := h.backend.CheckLiveMigration(ctx, wsName, verID, ns, podName)
 		if res.Error != "" {
 			return nil, nil, fmt.Errorf("%s", res.Error)
 		}

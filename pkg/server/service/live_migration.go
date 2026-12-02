@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -52,7 +53,7 @@ type NodeList struct {
 	} `yaml:"items"`
 }
 
-func (s *Service) CheckLiveMigration(workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
+func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
 	if err := utils.ValidateK8sName("namespace", namespace); err != nil {
 		return LiveMigrationCheckResult{Error: err.Error()}
 	}
@@ -60,7 +61,7 @@ func (s *Service) CheckLiveMigration(workspaceName, versionID, namespace, podNam
 		return LiveMigrationCheckResult{Error: err.Error()}
 	}
 
-	exec, err := s.GetExecutor(workspaceName, versionID)
+	exec, err := s.GetExecutorContext(ctx, workspaceName, versionID)
 	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get executor: %v", err),

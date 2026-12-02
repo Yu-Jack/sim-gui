@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -15,7 +16,7 @@ type ResourceVersionResult struct {
 	Status    string `json:"status"` // "found", "not_found", "stopped", "error"
 }
 
-func (s *Service) CollectResourceHistory(name, resource string) ([]ResourceVersionResult, error) {
+func (s *Service) CollectResourceHistory(ctx context.Context, name, resource string) ([]ResourceVersionResult, error) {
 	ws, err := s.Store.GetWorkspace(name)
 	if err != nil {
 		return nil, err
@@ -24,6 +25,9 @@ func (s *Service) CollectResourceHistory(name, resource string) ([]ResourceVersi
 	var results []ResourceVersionResult
 
 	for _, v := range ws.Versions {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
 			containers, err := s.Docker.FindRunningContainer(instanceName)
@@ -37,7 +41,7 @@ func (s *Service) CollectResourceHistory(name, resource string) ([]ResourceVersi
 			}
 		}
 
-		exec, err := s.GetExecutor(name, v.ID)
+		exec, err := s.GetExecutorContext(ctx, name, v.ID)
 		if err != nil {
 			results = append(results, ResourceVersionResult{
 				VersionID: v.ID,

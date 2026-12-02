@@ -120,28 +120,28 @@ func TestReadLogTail_LocalAndContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pathLabel, out, err := ReadLogTail(model.Version{
+	res, err := ReadLogContent(model.Version{
 		ID:   "v1",
 		Type: model.VersionTypeSupportBundle,
 		Path: tmpDir,
-	}, LogTailOptions{
+	}, LogReadOptions{
 		Node:      "node-1",
 		LogFile:   "kubelet.log",
 		TailLines: 2,
 	})
 	if err != nil {
-		t.Fatalf("ReadLogTail local failed: %v", err)
+		t.Fatalf("ReadLogContent local failed: %v", err)
 	}
-	if pathLabel != "nodes/node-1/logs/kubelet.log" || out != "line3\nline4" {
-		t.Fatalf("unexpected local tail result: path=%q out=%q", pathLabel, out)
+	if res.Path != "nodes/node-1/logs/kubelet.log" || res.Content != "line3\nline4" {
+		t.Fatalf("unexpected local tail result: path=%q out=%q", res.Path, res.Content)
 	}
 
 	cExec := &staticExec{Stdout: "PATH:logs/longhorn-system/im-1.log\nerrA\nerrB\n"}
-	cPath, cOut, err := ReadLogTail(model.Version{
+	cRes, err := ReadLogContent(model.Version{
 		ID:   "v1",
 		Type: model.VersionTypeSupportBundle,
 		Path: "/nonexistent",
-	}, LogTailOptions{
+	}, LogReadOptions{
 		Namespace:        "longhorn-system",
 		PodName:          "im-1",
 		TailLines:        10,
@@ -149,20 +149,20 @@ func TestReadLogTail_LocalAndContainer(t *testing.T) {
 		ContainerBaseDir: "/home/coder/project/sample-ws-v1",
 	})
 	if err != nil {
-		t.Fatalf("ReadLogTail container failed: %v", err)
+		t.Fatalf("ReadLogContent container failed: %v", err)
 	}
-	if cPath != "logs/longhorn-system/im-1.log" || strings.TrimSpace(cOut) != "errA\nerrB" {
-		t.Fatalf("unexpected container tail result: path=%q out=%q", cPath, cOut)
+	if cRes.Path != "logs/longhorn-system/im-1.log" || strings.TrimSpace(cRes.Content) != "errA\nerrB" {
+		t.Fatalf("unexpected container tail result: path=%q out=%q", cRes.Path, cRes.Content)
 	}
 
 	// Path traversal attempts must be rejected
-	if _, _, err := ReadLogTail(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogTailOptions{
+	if _, err := ReadLogContent(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogReadOptions{
 		Namespace: "../../etc",
 		PodName:   "passwd",
 	}); err == nil {
 		t.Errorf("expected path traversal in namespace to be rejected")
 	}
-	if _, _, err := ReadLogTail(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogTailOptions{
+	if _, err := ReadLogContent(model.Version{ID: "v1", Type: model.VersionTypeSupportBundle, Path: tmpDir}, LogReadOptions{
 		Node:    "../other",
 		LogFile: "kubelet.log",
 	}); err == nil {

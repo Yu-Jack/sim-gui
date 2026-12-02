@@ -141,23 +141,6 @@ func (t *TarHandler) AddDockerFile(baseImage string) error {
 	return os.WriteFile(filepath.Join(t.TmpDirName, "Dockerfile"), dockerFile.Bytes(), 0700)
 }
 
-// ReadTar is a helper utility to read contents of in memory tar file
-// and is mostly used for debugging and testing
-func ReadTar(buf *bytes.Buffer) error {
-	tr := tar.NewReader(buf)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break // End of archive
-		}
-		if err != nil {
-			return err
-		}
-		fmt.Printf("Contents of %s:\n", hdr.Name)
-	}
-	return nil
-}
-
 // BuildContextTar is a wrapper function tht builds a tar ball with Dockerfile and contents of bundle
 // and this can be passed to image builder to ensure support bundle kit image is layered with
 // actual support bundle contents to allow for subsequent processing by simulator

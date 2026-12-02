@@ -113,25 +113,6 @@ func resolveReadRange(opts LogReadOptions) (mode string, startLine, endLine, tai
 	return "tail", 0, 0, tail
 }
 
-// ReadLogTail reads the last N lines of a specific Pod log or Node log file.
-func ReadLogTail(version model.Version, opts LogTailOptions) (string, string, error) {
-	res, err := ReadLogContent(version, LogReadOptions{
-		Namespace:        opts.Namespace,
-		PodName:          opts.PodName,
-		Container:        opts.Container,
-		Node:             opts.Node,
-		LogFile:          opts.LogFile,
-		TailLines:        opts.TailLines,
-		RuntimeExec:      opts.RuntimeExec,
-		ContainerExec:    opts.ContainerExec,
-		ContainerBaseDir: opts.ContainerBaseDir,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return res.Path, res.Content, nil
-}
-
 // ReadLogContent reads a line range, context around a line, or trailing lines of a specific
 // Pod log, Node log file, or bundle-relative path (as returned by RunLogScanner).
 func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResult, error) {

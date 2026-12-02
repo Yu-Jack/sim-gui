@@ -472,12 +472,6 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) markVersionReady(workspaceName, versionID string) {
-	if err := h.MarkVersionReady(workspaceName, versionID); err != nil {
-		fmt.Printf("Failed to mark version ready: %v\n", err)
-	}
-}
-
 func (h *Handler) monitorReadyState(workspaceName, versionID, instanceName string) {
 	go func() {
 		if err := h.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err == nil {

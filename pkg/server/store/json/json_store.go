@@ -145,21 +145,6 @@ func (s *JSONStore) GetWorkspace(name string) (*model.Workspace, error) {
 	return &cloned, nil
 }
 
-func (s *JSONStore) UpdateWorkspace(ws model.Workspace) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.data[ws.Name]; !exists {
-		return os.ErrNotExist
-	}
-	next := cloneDataMap(s.data)
-	next[ws.Name] = cloneWorkspace(ws)
-	if err := s.saveMap(next); err != nil {
-		return err
-	}
-	s.data = next
-	return nil
-}
-
 func (s *JSONStore) MutateWorkspace(name string, fn func(*model.Workspace) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

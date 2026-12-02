@@ -96,18 +96,6 @@ if [ -z "$ROOT" ]; then
 fi
 `
 
-type LogTailOptions struct {
-	Namespace        string
-	PodName          string
-	Container        string
-	Node             string
-	LogFile          string
-	TailLines        int
-	RuntimeExec      executor.Executor
-	ContainerExec    executor.Executor
-	ContainerBaseDir string
-}
-
 type LogReadOptions struct {
 	Path             string // Optional bundle-relative path (e.g. logs/<ns>/<pod>/<container>.log or nodes/<node>/logs/kubelet.log)
 	Namespace        string

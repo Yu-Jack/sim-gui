@@ -23,7 +23,6 @@ type (
 	Severity         = common.Severity
 
 	LogScanOptions   = logs.LogScanOptions
-	LogTailOptions   = logs.LogTailOptions
 	LogReadOptions   = logs.LogReadOptions
 	LogContentResult = logs.LogContentResult
 
@@ -72,10 +71,6 @@ func RunDrainDiagnostics(exec executor.Executor, version model.Version, workspac
 
 func RunLogScanner(version model.Version, workspaceName string, opts LogScanOptions) (*DiagnosticReport, error) {
 	return logs.RunLogScanner(version, workspaceName, opts)
-}
-
-func ReadLogTail(version model.Version, opts LogTailOptions) (string, string, error) {
-	return logs.ReadLogTail(version, opts)
 }
 
 func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResult, error) {

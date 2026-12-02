@@ -94,10 +94,6 @@ func (s *Service) GetVersion(workspaceName, versionID string) (*model.Version, e
 	return nil, fmt.Errorf("version %s not found in workspace %s", versionID, workspaceName)
 }
 
-func (s *Service) GetExecutor(workspaceName, versionID string) (executor.Executor, error) {
-	return s.GetExecutorContext(context.Background(), workspaceName, versionID)
-}
-
 func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error) {
 	targetVersion, err := s.GetVersion(workspaceName, versionID)
 	if err != nil {

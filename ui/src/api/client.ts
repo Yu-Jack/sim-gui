@@ -1020,6 +1020,33 @@ export const getDiagnosticsLogContent = async (
   return response.data;
 };
 
+export interface ResourceYamlResponse {
+  workspace: string;
+  versionID: string;
+  resourceType: string;
+  name: string;
+  namespace?: string;
+  yaml: string;
+}
+
+export const getResourceYaml = async (
+  workspaceName: string,
+  versionID: string,
+  resourceType: string,
+  name: string,
+  namespace?: string
+) => {
+  const params: Record<string, string> = { type: resourceType, name };
+  if (namespace) {
+    params.namespace = namespace;
+  }
+  const response = await client.get<ResourceYamlResponse>(
+    `/workspaces/${workspaceName}/versions/${versionID}/resource-yaml`,
+    { params }
+  );
+  return response.data;
+};
+
 export interface OpenCodeServerFileResponse {
   opened: boolean;
   containerPath: string;

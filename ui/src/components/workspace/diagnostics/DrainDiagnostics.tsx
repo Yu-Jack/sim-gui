@@ -11,6 +11,7 @@ import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
 import type { VMSelection } from '../Diagnostics';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 
 interface DrainDiagnosticsProps {
   workspaceName: string;
@@ -22,6 +23,7 @@ interface DrainDiagnosticsProps {
   onOpenVM: (selection: VMSelection) => void;
   onOpenMigration: (selection: VMSelection) => void;
   onOpenStorage: (volumeName?: string) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type DrainDetailTab = 'blockers' | 'pdbs' | 'migrations' | 'pods' | 'nodes';
@@ -36,6 +38,7 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
   onOpenVM,
   onOpenMigration,
   onOpenStorage,
+  onViewResourceYaml,
 }) => {
   const targetNode = initialNode || '';
   const fetchDrain = useCallback(
@@ -288,7 +291,19 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {data.stuckMigrations.map((m) => (
                         <tr key={`${m.namespace}/${m.name}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{m.namespace}/{m.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'virtualmachineinstancemigration.kubevirt.io',
+                                namespace: m.namespace,
+                                name: m.name,
+                                label: `VMIM ${m.namespace}/${m.name}`,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            >
+                              {m.namespace}/{m.name}
+                            </ResourceYamlLink>
+                          </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{m.vmiName}</td>
                           <td className="px-4 py-2.5 text-xs"><span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">{m.phase}</span></td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{m.sourceNode || '-'} → {m.targetNode || '-'}</td>
@@ -317,7 +332,14 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                       {data.unevictedPods.map((p) => (
                         <tr key={`${p.namespace}/${p.name}`}>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{p.nodeName}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{p.namespace}/{p.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{ resourceType: 'pod', namespace: p.namespace, name: p.name }}
+                              onOpen={onViewResourceYaml}
+                            >
+                              {p.namespace}/{p.name}
+                            </ResourceYamlLink>
+                          </td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">{p.ownerKind || '-'}</td>
                           <td className="px-4 py-2.5 text-xs text-gray-700">{p.phase}</td>
                         </tr>
@@ -340,7 +362,12 @@ export const DrainDiagnostics: React.FC<DrainDiagnosticsProps> = ({
                   <tbody className="divide-y divide-gray-100">
                     {data.nodes.map((n) => (
                       <tr key={n.name}>
-                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{n.name}</td>
+                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                          <ResourceYamlLink
+                            target={{ resourceType: 'node', name: n.name }}
+                            onOpen={onViewResourceYaml}
+                          />
+                        </td>
                         <td className="px-4 py-2.5 text-xs space-x-1">
                           <span className={`px-2 py-0.5 rounded font-medium ${n.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                             {n.ready ? 'Ready' : 'NotReady'}

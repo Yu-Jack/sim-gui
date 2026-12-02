@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Activity, GitBranch, Monitor, HardDrive, ArrowUpCircle, Network, ShieldAlert, FileSearch } from 'lucide-react';
 import type { Version } from '../../types';
@@ -12,6 +12,7 @@ import { LogScanner, type LogScanSelection } from './diagnostics/LogScanner';
 import { LiveMigrationCheck } from './LiveMigrationCheck';
 import type { ResourceHistorySelection } from './ResourceHistory';
 import type { NodeExplorerSelection } from './NodeExplorer';
+import { ResourceYamlDrawer, type ResourceYamlTarget } from './ResourceYamlDrawer';
 
 type DiagnosticModule = 'overview' | 'vm' | 'storage' | 'upgrade' | 'network' | 'drain' | 'logs' | 'migration';
 
@@ -45,6 +46,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
   onOpenInNodeExplorer,
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const [yamlTarget, setYamlTarget] = useState<ResourceYamlTarget | null>(null);
 
   const rawModule = searchParams.get('module') as DiagnosticModule | null;
   const activeModule: DiagnosticModule = rawModule && VALID_MODULES.has(rawModule) ? rawModule : 'overview';
@@ -207,6 +209,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           onOpenVM={(selection) => openVM('vm', selection)}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -224,6 +227,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           onOpenLogs={(selection) => openLogs(selection)}
           onOpenDrain={(node) => openDrain(node)}
           onOpenResourceHistory={onOpenResourceHistory}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -236,6 +240,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           onVersionChange={changeVersion}
           initialFilter={storageFilter}
           onOpenVM={(selection) => openVM('vm', selection)}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -246,6 +251,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
           onOpenDrain={() => openDrain()}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -255,6 +261,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           versions={versions}
           selectedVersion={effectiveVersion}
           onVersionChange={changeVersion}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -270,6 +277,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           onOpenVM={(selection) => openVM('vm', selection)}
           onOpenMigration={(selection) => openVM('migration', selection)}
           onOpenStorage={(volumeName) => openStorage(volumeName)}
+          onViewResourceYaml={setYamlTarget}
         />
       )}
 
@@ -296,6 +304,16 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           initialSelection={vmSelection}
           onSelectionSync={(selection) => syncVMParams('migration', selection)}
           onOpenVM={(selection) => openVM('vm', selection)}
+        />
+      )}
+
+      {yamlTarget && effectiveVersion && (
+        <ResourceYamlDrawer
+          workspaceName={workspaceName}
+          versionID={effectiveVersion}
+          target={yamlTarget}
+          onClose={() => setYamlTarget(null)}
+          onCompareAcrossVersions={onOpenResourceHistory}
         />
       )}
     </div>

@@ -22,6 +22,7 @@ import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
 import type { VMSelection } from '../Diagnostics';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 
 interface ClusterOverviewProps {
   workspaceName: string;
@@ -29,6 +30,7 @@ interface ClusterOverviewProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   onOpenVM?: (selection: VMSelection) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type DetailTab = 'nodes' | 'pods' | 'volumes' | 'vms' | 'upgrades' | 'events';
@@ -39,6 +41,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
   selectedVersion,
   onVersionChange,
   onOpenVM,
+  onViewResourceYaml,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -311,7 +314,12 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                   <tbody className="divide-y divide-gray-100">
                     {data.nodes.map((n) => (
                       <tr key={n.name}>
-                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{n.name}</td>
+                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                          <ResourceYamlLink
+                            target={{ resourceType: 'node', name: n.name }}
+                            onOpen={onViewResourceYaml}
+                          />
+                        </td>
                         <td className="px-4 py-2.5">
                           <span
                             className={`text-xs px-2 py-0.5 rounded-full font-medium ${
@@ -359,7 +367,12 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                       {data.unhealthyPods.map((p) => (
                         <tr key={`${p.namespace}/${p.name}`}>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.namespace}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{p.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{ resourceType: 'pod', namespace: p.namespace, name: p.name }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.readyCount}</td>
                           <td className="px-4 py-2.5 text-xs">
                             <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 font-medium">{p.reason}</span>
@@ -390,7 +403,16 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {data.unhealthyVolumes.map((v) => (
                         <tr key={v.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{v.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'volumes.longhorn.io',
+                                namespace: 'longhorn-system',
+                                name: v.name,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 text-xs text-gray-700">{v.state}</td>
                           <td className="px-4 py-2.5 text-xs">
                             <span
@@ -432,7 +454,17 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
                       {data.abnormalVMs.map((vm) => (
                         <tr key={`${vm.namespace}/${vm.name}`}>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{vm.namespace}</td>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{vm.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'virtualmachine.kubevirt.io',
+                                namespace: vm.namespace,
+                                name: vm.name,
+                                label: `VM ${vm.namespace}/${vm.name}`,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 text-xs">
                             <span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">
                               {vm.printableStatus}

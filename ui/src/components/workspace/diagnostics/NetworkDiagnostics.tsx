@@ -11,12 +11,14 @@ import { DiagnosticToolbar } from './DiagnosticToolbar';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 
 interface NetworkDiagnosticsProps {
   workspaceName: string;
   versions: Version[];
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type NetworkDetailTab = 'vlanStatuses' | 'clusterNetworks' | 'vlanConfigs' | 'nads';
@@ -35,6 +37,7 @@ export const NetworkDiagnostics: React.FC<NetworkDiagnosticsProps> = ({
   versions,
   selectedVersion,
   onVersionChange,
+  onViewResourceYaml,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -176,7 +179,12 @@ export const NetworkDiagnostics: React.FC<NetworkDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {data.clusterNetworks.map((cn) => (
                         <tr key={cn.name}>
-                          <td className="px-5 py-3 font-mono text-xs font-medium text-gray-900">{cn.name}</td>
+                          <td className="px-5 py-3 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{ resourceType: 'clusternetworks.network.harvesterhci.io', name: cn.name }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-5 py-3 text-xs">
                             <span className={`px-2 py-0.5 rounded font-medium ${cn.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                               {cn.ready ? 'Ready' : 'NotReady'}
@@ -207,7 +215,12 @@ export const NetworkDiagnostics: React.FC<NetworkDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {data.vlanConfigs.map((vc) => (
                         <tr key={vc.name}>
-                          <td className="px-5 py-3 font-mono text-xs font-medium text-gray-900">{vc.name}</td>
+                          <td className="px-5 py-3 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{ resourceType: 'vlanconfigs.network.harvesterhci.io', name: vc.name }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-5 py-3 font-mono text-xs text-gray-700">{vc.clusterNetwork}</td>
                           <td className="px-5 py-3 font-mono text-xs text-gray-600">{vc.uplinkNICs?.join(', ') || '-'}</td>
                           <td className="px-5 py-3 text-xs text-gray-600">
@@ -247,7 +260,17 @@ export const NetworkDiagnostics: React.FC<NetworkDiagnosticsProps> = ({
                           <React.Fragment key={nadKey}>
                             <tr>
                               <td className="px-5 py-3 font-mono text-xs font-medium text-gray-900">
-                                {nadKey}
+                                <ResourceYamlLink
+                                  target={{
+                                    resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
+                                    namespace: n.namespace,
+                                    name: n.name,
+                                    label: `NAD ${nadKey}`,
+                                  }}
+                                  onOpen={onViewResourceYaml}
+                                >
+                                  {nadKey}
+                                </ResourceYamlLink>
                               </td>
                               <td className="px-5 py-3 font-mono text-xs text-gray-700">{n.clusterNetwork || '-'}</td>
                               <td className="px-5 py-3 font-mono text-xs text-gray-600">{n.bridge || '-'}</td>

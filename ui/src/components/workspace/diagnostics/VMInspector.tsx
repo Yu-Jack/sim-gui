@@ -15,6 +15,7 @@ import {
   GitBranch,
   FileSearch,
   History,
+  FileCode2,
 } from 'lucide-react';
 import {
   getDiagnosticsVMInventory,
@@ -30,6 +31,7 @@ import { SearchableDropdown } from '../SearchableDropdown';
 import type { VMSelection } from '../Diagnostics';
 import type { LogScanSelection } from './LogScanner';
 import type { ResourceHistorySelection } from '../ResourceHistory';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { VMTopology } from './VMTopology';
@@ -47,6 +49,7 @@ interface VMInspectorProps {
   onOpenLogs?: (selection: LogScanSelection) => void;
   onOpenDrain?: (node?: string) => void;
   onOpenResourceHistory?: (selection: ResourceHistorySelection) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type VMDetailTab = 'topology' | 'storage' | 'pods' | 'networks' | 'events';
@@ -63,6 +66,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
   onOpenLogs,
   onOpenDrain,
   onOpenResourceHistory,
+  onViewResourceYaml,
 }) => {
   const [namespace, setNamespace] = useState(initialSelection?.namespace || '');
   const [vmName, setVmName] = useState(initialSelection?.vmName || '');
@@ -244,6 +248,42 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
 
         {report && (
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 flex-wrap">
+            {data && onViewResourceYaml && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onViewResourceYaml({
+                      resourceType: 'virtualmachine.kubevirt.io',
+                      namespace: data.vm.namespace,
+                      name: data.vm.name,
+                      label: `VM ${data.vm.namespace}/${data.vm.name}`,
+                    })
+                  }
+                  className="inline-flex items-center px-3 py-1.5 border border-indigo-200 text-xs font-medium rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+                >
+                  <FileCode2 className="h-3.5 w-3.5 mr-1.5" />
+                  View VM YAML
+                </button>
+                {data.vmi.exists && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onViewResourceYaml({
+                        resourceType: 'virtualmachineinstance.kubevirt.io',
+                        namespace: data.vm.namespace,
+                        name: data.vm.name,
+                        label: `VMI ${data.vm.namespace}/${data.vm.name}`,
+                      })
+                    }
+                    className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 mr-1.5" />
+                    View VMI YAML
+                  </button>
+                )}
+              </>
+            )}
             {data && migrations.length > 0 && onOpenMigration && (
               <button
                 type="button"
@@ -431,7 +471,15 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           <td className="px-4 py-2.5 text-xs">
                             {v.pvcName ? (
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono text-gray-900">{v.pvcName}</span>
+                                <ResourceYamlLink
+                                  target={{
+                                    resourceType: 'pvc',
+                                    namespace: data.vm.namespace,
+                                    name: v.pvcName,
+                                  }}
+                                  onOpen={v.pvcPhase !== 'Missing' ? onViewResourceYaml : undefined}
+                                  className="text-gray-900"
+                                />
                                 {v.capacity && <span className="text-gray-500 font-mono">({v.capacity})</span>}
                                 {v.pvcPhase && (
                                   <span
@@ -450,14 +498,36 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-2.5 text-xs text-gray-600">
-                            <div className="font-mono">{v.storageClass || '-'}</div>
+                            <div>
+                              {v.storageClass ? (
+                                <ResourceYamlLink
+                                  target={{ resourceType: 'storageclass', name: v.storageClass }}
+                                  onOpen={onViewResourceYaml}
+                                />
+                              ) : (
+                                '-'
+                              )}
+                            </div>
                             {v.vmImage && (
                               <div className="text-[11px] text-sky-700 mt-0.5 font-mono">
-                                {v.vmImage.name
-                                  ? `VMImage: ${v.vmImage.namespace}/${v.vmImage.displayName || v.vmImage.name}`
-                                  : v.vmImage.backingImage
-                                  ? `backingImage: ${v.vmImage.backingImage}`
-                                  : ''}
+                                {v.vmImage.name ? (
+                                  <ResourceYamlLink
+                                    target={{
+                                      resourceType: 'virtualmachineimages.harvesterhci.io',
+                                      namespace: v.vmImage.namespace,
+                                      name: v.vmImage.name,
+                                      label: `VMImage ${v.vmImage.namespace}/${v.vmImage.name}`,
+                                    }}
+                                    onOpen={onViewResourceYaml}
+                                    className="text-sky-700"
+                                  >
+                                    VMImage: {v.vmImage.namespace}/{v.vmImage.displayName || v.vmImage.name}
+                                  </ResourceYamlLink>
+                                ) : v.vmImage.backingImage ? (
+                                  `backingImage: ${v.vmImage.backingImage}`
+                                ) : (
+                                  ''
+                                )}
                               </div>
                             )}
                             {v.isThirdPartyCSI && (
@@ -467,7 +537,20 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">
-                            <div>{v.longhornVolumeName || '-'}</div>
+                            <div>
+                              {v.longhornVolumeName ? (
+                                <ResourceYamlLink
+                                  target={{
+                                    resourceType: 'volumes.longhorn.io',
+                                    namespace: 'longhorn-system',
+                                    name: v.longhornVolumeName,
+                                  }}
+                                  onOpen={onViewResourceYaml}
+                                />
+                              ) : (
+                                '-'
+                              )}
+                            </div>
                             {v.longhornVolumeName && (onOpenStorage || onOpenLogs) && (
                               <div className="flex items-center gap-2 mt-1 font-sans">
                                 {onOpenStorage && (
@@ -533,7 +616,17 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                                         : 'bg-red-50 text-red-800'
                                     }`}
                                   >
-                                    <span className="font-semibold">{r.nodeID || '?'}</span> ({r.currentState})
+                                    <ResourceYamlLink
+                                      target={{
+                                        resourceType: 'replicas.longhorn.io',
+                                        namespace: 'longhorn-system',
+                                        name: r.name,
+                                      }}
+                                      onOpen={onViewResourceYaml}
+                                      className="text-[10px]"
+                                    >
+                                      <span className="font-semibold">{r.nodeID || '?'}</span> ({r.currentState})
+                                    </ResourceYamlLink>
                                     {r.dataPath && (
                                       <div className="text-[10px] opacity-80 break-all select-all">{r.dataPath}</div>
                                     )}
@@ -571,11 +664,25 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                         <tbody className="divide-y divide-gray-100">
                           {pods.map((p) => (
                             <tr key={p.name}>
-                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{p.name}</td>
+                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">
+                                <ResourceYamlLink
+                                  target={{ resourceType: 'pod', namespace: data.vm.namespace, name: p.name }}
+                                  onOpen={onViewResourceYaml}
+                                />
+                              </td>
                               <td className="px-4 py-2 text-xs">{p.phase}{p.reason ? ` (${p.reason})` : ''}</td>
                               <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.readyCount}</td>
                               <td className="px-4 py-2 text-right font-mono text-xs">{p.restarts}</td>
-                              <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.nodeName || '-'}</td>
+                              <td className="px-4 py-2 font-mono text-xs text-gray-600">
+                                {p.nodeName ? (
+                                  <ResourceYamlLink
+                                    target={{ resourceType: 'node', name: p.nodeName }}
+                                    onOpen={onViewResourceYaml}
+                                  />
+                                ) : (
+                                  '-'
+                                )}
+                              </td>
                               <td className="px-4 py-2 font-mono text-xs text-gray-600">{p.podIP || '-'}</td>
                               {onOpenLogs && (
                                 <td className="px-4 py-2">
@@ -623,7 +730,17 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                         <tbody className="divide-y divide-gray-100">
                           {migrations.map((m) => (
                             <tr key={m.name}>
-                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{m.name}</td>
+                              <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">
+                                <ResourceYamlLink
+                                  target={{
+                                    resourceType: 'virtualmachineinstancemigration.kubevirt.io',
+                                    namespace: data.vm.namespace,
+                                    name: m.name,
+                                    label: `VMIM ${data.vm.namespace}/${m.name}`,
+                                  }}
+                                  onOpen={onViewResourceYaml}
+                                />
+                              </td>
                               <td className="px-4 py-2 text-xs">
                                 <span
                                   className={`px-2 py-0.5 rounded font-medium ${
@@ -672,22 +789,43 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                           <td className="px-4 py-2.5 text-xs text-gray-600">{n.type}</td>
                           <td className="px-4 py-2.5 font-mono text-xs">
                             {n.multusNetworkName ? (
-                              <span
-                                className={
-                                  n.nadStatus === 'not_collected'
-                                    ? 'text-blue-700'
-                                    : n.nadStatus === 'missing' || n.nadExists === false
-                                    ? 'text-red-700 font-semibold'
-                                    : 'text-gray-800'
-                                }
-                              >
-                                {n.multusNetworkName}
-                                {n.nadStatus === 'not_collected'
-                                  ? ' (Namespace not collected in bundle)'
-                                  : n.nadStatus === 'missing' || n.nadExists === false
-                                  ? ' (Missing!)'
-                                  : ''}
-                              </span>
+                              (() => {
+                                const nadParts = n.multusNetworkName.includes('/')
+                                  ? n.multusNetworkName.split('/', 2)
+                                  : [data.vm.namespace, n.multusNetworkName];
+                                const canViewNad =
+                                  n.nadStatus !== 'not_collected' &&
+                                  n.nadStatus !== 'missing' &&
+                                  n.nadExists !== false;
+                                return (
+                                  <span
+                                    className={
+                                      n.nadStatus === 'not_collected'
+                                        ? 'text-blue-700'
+                                        : n.nadStatus === 'missing' || n.nadExists === false
+                                        ? 'text-red-700 font-semibold'
+                                        : 'text-gray-800'
+                                    }
+                                  >
+                                    <ResourceYamlLink
+                                      target={{
+                                        resourceType: 'network-attachment-definitions.k8s.cni.cncf.io',
+                                        namespace: nadParts[0],
+                                        name: nadParts[1],
+                                        label: `NAD ${nadParts[0]}/${nadParts[1]}`,
+                                      }}
+                                      onOpen={canViewNad ? onViewResourceYaml : undefined}
+                                    >
+                                      {n.multusNetworkName}
+                                    </ResourceYamlLink>
+                                    {n.nadStatus === 'not_collected'
+                                      ? ' (Namespace not collected in bundle)'
+                                      : n.nadStatus === 'missing' || n.nadExists === false
+                                      ? ' (Missing!)'
+                                      : ''}
+                                  </span>
+                                );
+                              })()
                             ) : (
                               '-'
                             )}

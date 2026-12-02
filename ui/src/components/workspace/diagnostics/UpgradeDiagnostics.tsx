@@ -10,6 +10,7 @@ import { DiagnosticToolbar } from './DiagnosticToolbar';
 import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 
 interface UpgradeDiagnosticsProps {
   workspaceName: string;
@@ -17,6 +18,7 @@ interface UpgradeDiagnosticsProps {
   selectedVersion: string;
   onVersionChange: (versionID: string) => void;
   onOpenDrain: () => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type UpgradeDetailTab = 'upgrades' | 'charts' | 'plans' | 'jobs' | 'logs';
@@ -27,6 +29,7 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
   selectedVersion,
   onVersionChange,
   onOpenDrain,
+  onViewResourceYaml,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -178,7 +181,16 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
                         <div className="px-4 py-3 bg-gray-50 border-b flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <ArrowUpCircle className="h-4 w-4 text-indigo-600" />
-                            <span className="font-mono text-sm font-semibold text-gray-900">{u.name}</span>
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'upgrades.harvesterhci.io',
+                                namespace: u.namespace,
+                                name: u.name,
+                                label: `Upgrade ${u.namespace}/${u.name}`,
+                              }}
+                              onOpen={onViewResourceYaml}
+                              className="text-sm font-semibold text-gray-900"
+                            />
                             <span className="text-xs font-mono text-gray-600">
                               {u.previousVersion || '?'} → {u.targetVersion}
                             </span>
@@ -259,7 +271,16 @@ export const UpgradeDiagnostics: React.FC<UpgradeDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {(data.managedCharts || []).map((mc) => (
                         <tr key={mc.name}>
-                          <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">{mc.name}</td>
+                          <td className="px-4 py-2 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'managedcharts.management.cattle.io',
+                                namespace: 'fleet-local',
+                                name: mc.name,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2 text-xs">
                             <span className={`px-2 py-0.5 rounded font-medium ${mc.ready ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
                               {mc.ready ? 'Ready' : 'NotReady'}

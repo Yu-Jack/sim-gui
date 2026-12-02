@@ -20,6 +20,7 @@ import { DiagnosticStatusBanner } from './DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from './DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from './utils';
 import type { VMSelection } from '../Diagnostics';
+import { ResourceYamlLink, type ResourceYamlTarget } from '../ResourceYamlDrawer';
 
 interface StorageDiagnosticsProps {
   workspaceName: string;
@@ -28,6 +29,7 @@ interface StorageDiagnosticsProps {
   onVersionChange: (versionID: string) => void;
   initialFilter?: string;
   onOpenVM?: (selection: VMSelection) => void;
+  onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
 type StorageDetailTab = 'volumes' | 'disks' | 'replicas' | 'pvcs';
@@ -51,6 +53,7 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
   onVersionChange,
   initialFilter,
   onOpenVM,
+  onViewResourceYaml,
 }) => {
   const { report, loading, error, reload } = useAutoDiagnostic(
     workspaceName,
@@ -291,7 +294,16 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {displayedVolumes.map((v) => (
                         <tr key={v.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{v.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'volumes.longhorn.io',
+                                namespace: 'longhorn-system',
+                                name: v.name,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 text-xs text-gray-700">{v.state}</td>
                           <td className="px-4 py-2.5 text-xs">
                             <span
@@ -316,7 +328,20 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                           </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{v.currentNodeID || '-'}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">
-                            {v.pvcName ? `${v.pvcNamespace}/${v.pvcName}` : '-'}
+                            {v.pvcName ? (
+                              <ResourceYamlLink
+                                target={{
+                                  resourceType: 'pvc',
+                                  namespace: v.pvcNamespace || 'default',
+                                  name: v.pvcName,
+                                }}
+                                onOpen={onViewResourceYaml}
+                              >
+                                {v.pvcNamespace}/{v.pvcName}
+                              </ResourceYamlLink>
+                            ) : (
+                              '-'
+                            )}
                           </td>
                           <td className="px-4 py-2.5 font-mono text-xs">
                             {v.vmName ? (
@@ -364,7 +389,17 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {allDisks.map((d) => (
                         <tr key={`${d.nodeName}/${d.diskName}`}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{d.nodeName}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'nodes.longhorn.io',
+                                namespace: 'longhorn-system',
+                                name: d.nodeName,
+                                label: `Longhorn Node ${d.nodeName}`,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 text-xs">
                             <div className="font-mono text-gray-900">{d.diskName}</div>
                             <div className="text-gray-500 font-mono text-[11px]">{d.path}</div>
@@ -410,7 +445,16 @@ export const StorageDiagnostics: React.FC<StorageDiagnosticsProps> = ({
                     <tbody className="divide-y divide-gray-100">
                       {data.failedReplicas.map((r) => (
                         <tr key={r.name}>
-                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">{r.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs font-medium text-gray-900">
+                            <ResourceYamlLink
+                              target={{
+                                resourceType: 'replicas.longhorn.io',
+                                namespace: 'longhorn-system',
+                                name: r.name,
+                              }}
+                              onOpen={onViewResourceYaml}
+                            />
+                          </td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{r.volumeName}</td>
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{r.nodeID || '-'}</td>
                           <td className="px-4 py-2.5 text-xs text-red-700 font-medium">

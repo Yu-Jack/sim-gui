@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type Handler struct {
@@ -22,9 +25,39 @@ func NewHandler(svc *service.Service) *Handler {
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/code-server", h.handleStartCodeServer)
+	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/code-server/open", h.handleOpenCodeServerFile)
 }
 
-const maxExtractDepth = 5
+const (
+	maxExtractDepth       = 5
+	codeServerInstance    = "sim-cli-code-server"
+	resolveFilePathScript = `
+BASE="$1"
+REL="$2"
+if [ -f "$BASE/$REL" ]; then
+  printf '%s\n' "$BASE/$REL"
+  exit 0
+fi
+for d in "$BASE"/*; do
+  if [ -d "$d" ] && [ -f "$d/$REL" ]; then
+    printf '%s\n' "$d/$REL"
+    exit 0
+  fi
+done
+exit 1
+`
+)
+
+func buildCodeServerFolderURL(baseURL, folder string) string {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return baseURL
+	}
+	q := parsed.Query()
+	q.Set("folder", folder)
+	parsed.RawQuery = q.Encode()
+	return parsed.String()
+}
 
 func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -57,9 +90,9 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	instanceName := "sim-cli-code-server"
+	instanceName := codeServerInstance
 
-	url, _, err := h.Docker.RunCodeServer(instanceName)
+	baseURL, _, err := h.Docker.RunCodeServer(instanceName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -67,10 +100,12 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 
 	// Check if directory already exists in container
 	targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
+	folderURL := buildCodeServerFolderURL(baseURL, targetDir)
 	if _, _, err := h.Docker.ExecContainer(instanceName, []string{"test", "-d", targetDir}, nil); err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{
-			"url": url,
+			"url":    folderURL,
+			"folder": targetDir,
 		})
 		return
 	}
@@ -150,6 +185,72 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
-		"url": url,
+		"url":    folderURL,
+		"folder": targetDir,
+	})
+}
+
+func (h *Handler) handleOpenCodeServerFile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	versionID := r.PathValue("versionID")
+
+	if _, err := h.GetVersion(name, versionID); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+
+	var req struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	cleanRel, err := utils.ValidateRelativeLogPath(req.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	containers, err := h.Docker.FindRunningContainer(codeServerInstance)
+	if err != nil || len(containers) == 0 {
+		http.Error(w, "code-server container is not running", http.StatusConflict)
+		return
+	}
+
+	baseDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
+	stdout, _, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, []string{
+		"sh", "-c", resolveFilePathScript, "_", baseDir, cleanRel,
+	}, nil)
+	resolvedPath := strings.TrimSpace(stdout)
+	if err != nil || resolvedPath == "" {
+		http.Error(w, fmt.Sprintf("file %q not found in code-server workspace %s-%s", cleanRel, name, versionID), http.StatusNotFound)
+		return
+	}
+
+	var openArgs []string
+	if req.Line > 0 {
+		openArgs = []string{"code-server", "-r", "-g", fmt.Sprintf("%s:%d", resolvedPath, req.Line)}
+	} else {
+		openArgs = []string{"code-server", "-r", resolvedPath}
+	}
+
+	_, stderr, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, openArgs, nil)
+	if err != nil {
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		http.Error(w, fmt.Sprintf("failed to open file in code-server: %s", msg), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"opened":        true,
+		"containerPath": resolvedPath,
+		"line":          req.Line,
 	})
 }

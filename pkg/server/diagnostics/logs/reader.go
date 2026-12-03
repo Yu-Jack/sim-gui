@@ -206,7 +206,7 @@ func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResu
 		if err == nil {
 			trimmed := strings.TrimSpace(stdout)
 			if trimmed == "FILE_NOT_FOUND" {
-				return nil, fmt.Errorf("log file not found in extracted bundle for %s (%s)", addrMode, formatLogTargetLabel(addrMode, argA, argB))
+				return nil, logNotFoundError("extracted bundle", addrMode, argA, argB)
 			}
 			if strings.HasPrefix(stdout, "PATH:") {
 				return parseContainerLogReadOutput(stdout, readMode, startLine, endLine, tailLines), nil
@@ -222,7 +222,7 @@ func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResu
 
 	targetPath := resolveLocalLogTarget(ctx.ExtractedDir, addrMode, argA, argB, argC)
 	if targetPath == "" {
-		return nil, fmt.Errorf("log file not found in local extracted bundle for %s (%s)", addrMode, formatLogTargetLabel(addrMode, argA, argB))
+		return nil, logNotFoundError("local extracted bundle", addrMode, argA, argB)
 	}
 
 	realTarget, err := resolveContainedPath(ctx.ExtractedDir, targetPath)
@@ -268,6 +268,14 @@ func ReadLogContent(version model.Version, opts LogReadOptions) (*LogContentResu
 		TotalLines: totalLines,
 		Content:    strings.Join(lines, "\n"),
 	}, nil
+}
+
+func logNotFoundError(scope, addrMode, argA, argB string) error {
+	msg := fmt.Sprintf("log file not found in %s for %s (%s)", scope, addrMode, formatLogTargetLabel(addrMode, argA, argB))
+	if addrMode == "path" {
+		msg += "; path must point to a log file, not a directory (e.g. logs/<namespace>/<pod>/<container>.log), or use namespace + podName instead"
+	}
+	return fmt.Errorf("%s", msg)
 }
 
 func formatLogTargetLabel(addrMode, argA, argB string) string {

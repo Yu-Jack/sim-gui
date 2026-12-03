@@ -19,3 +19,4 @@
 - [Frontend architecture & refactoring](.claude/rules/frontend.md)
 - [Verification & hooks](.claude/rules/verification.md)
 - [Commit message conventions](.claude/rules/commits.md)
+- [Keep skills in sync with API/MCP](.claude/rules/skills-sync.md)

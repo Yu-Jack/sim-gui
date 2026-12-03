@@ -12,6 +12,7 @@ import { DiagnosticStatusBanner } from '../shared/DiagnosticStatusBanner';
 import { DiagnosticFindingsPanel } from '../shared/DiagnosticFindingsPanel';
 import { useAutoDiagnostic } from '../shared/utils';
 import type { ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { OverviewCPUModelsTab } from './OverviewCPUModelsTab';
 import { OverviewSummaryCards, type OverviewDetailTab } from './OverviewSummaryCards';
 import { OverviewNodesTab } from './OverviewNodesTab';
 import { OverviewPodsTab } from './OverviewPodsTab';
@@ -152,6 +153,7 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
               {(
                 [
                   { id: 'nodes', label: `Nodes (${data.nodes.length})` },
+                  { id: 'cpuModels', label: `CPU Models (${(data.cpuModels ?? []).length})` },
                   { id: 'pods', label: `Unhealthy Pods (${data.unhealthyPods.length})` },
                   { id: 'volumes', label: `Unhealthy Volumes (${data.unhealthyVolumes.length})` },
                   { id: 'vms', label: `Abnormal VMs (${data.abnormalVMs.length})` },
@@ -176,6 +178,12 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
             <div className="overflow-x-auto">
               {detailTab === 'nodes' && (
                 <OverviewNodesTab nodes={data.nodes} onViewResourceYaml={onViewResourceYaml} />
+              )}
+              {detailTab === 'cpuModels' && (
+                <OverviewCPUModelsTab
+                  models={data.cpuModels ?? []}
+                  defaultModel={data.kubeVirtCPUModel}
+                />
               )}
               {detailTab === 'pods' && (
                 <OverviewPodsTab pods={data.unhealthyPods} onViewResourceYaml={onViewResourceYaml} />

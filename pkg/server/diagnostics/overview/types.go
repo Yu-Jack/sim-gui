@@ -94,14 +94,27 @@ type WarningEventOverview struct {
 	LastTimestamp string `json:"lastTimestamp"`
 }
 
+// CPUModelCompatibility describes which nodes can run a named CPU model used by
+// the KubeVirt cluster default or by VMs that set it explicitly.
+type CPUModelCompatibility struct {
+	Model            string   `json:"model"`
+	IsDefault        bool     `json:"isDefault"`
+	SupportedNodes   []string `json:"supportedNodes"`
+	UnsupportedNodes []string `json:"unsupportedNodes"`
+	VMs              int      `json:"vms"`
+	VMNames          []string `json:"vmNames"`
+}
+
 type OverviewData struct {
-	HarvesterVersion    string                 `json:"harvesterVersion,omitempty"`
-	KubernetesVersion   string                 `json:"kubernetesVersion,omitempty"`
-	Summary             OverviewSummary        `json:"summary"`
-	Nodes               []NodeOverview         `json:"nodes"`
-	UnhealthyPods       []UnhealthyPod         `json:"unhealthyPods"`
-	UnhealthyVolumes    []UnhealthyVolume      `json:"unhealthyVolumes"`
-	AbnormalVMs         []AbnormalVM           `json:"abnormalVMs"`
-	Upgrades            []UpgradeOverview      `json:"upgrades"`
-	RecentWarningEvents []WarningEventOverview `json:"recentWarningEvents"`
+	HarvesterVersion    string                  `json:"harvesterVersion,omitempty"`
+	KubernetesVersion   string                  `json:"kubernetesVersion,omitempty"`
+	Summary             OverviewSummary         `json:"summary"`
+	Nodes               []NodeOverview          `json:"nodes"`
+	UnhealthyPods       []UnhealthyPod          `json:"unhealthyPods"`
+	UnhealthyVolumes    []UnhealthyVolume       `json:"unhealthyVolumes"`
+	AbnormalVMs         []AbnormalVM            `json:"abnormalVMs"`
+	Upgrades            []UpgradeOverview       `json:"upgrades"`
+	RecentWarningEvents []WarningEventOverview  `json:"recentWarningEvents"`
+	KubeVirtCPUModel    string                  `json:"kubeVirtCPUModel,omitempty"`
+	CPUModels           []CPUModelCompatibility `json:"cpuModels"`
 }

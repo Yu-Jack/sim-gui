@@ -87,9 +87,10 @@ type RawVMDeviceSpec struct {
 }
 
 type RawVMDomainCPU struct {
-	Cores   int `json:"cores,omitempty"`
-	Sockets int `json:"sockets,omitempty"`
-	Threads int `json:"threads,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Cores   int    `json:"cores,omitempty"`
+	Sockets int    `json:"sockets,omitempty"`
+	Threads int    `json:"threads,omitempty"`
 }
 
 type RawVMDomainDevices struct {
@@ -118,10 +119,10 @@ type RawVMDomainSpec struct {
 }
 
 type RawVMTemplateSpec struct {
-	EvictionStrategy string            `json:"evictionStrategy,omitempty"`
-	NodeSelector     map[string]string `json:"nodeSelector,omitempty"`
-	Domain           RawVMDomainSpec   `json:"domain,omitempty"`
-	Volumes          []RawVMVolumeSpec `json:"volumes,omitempty"`
+	EvictionStrategy string             `json:"evictionStrategy,omitempty"`
+	NodeSelector     map[string]string  `json:"nodeSelector,omitempty"`
+	Domain           RawVMDomainSpec    `json:"domain,omitempty"`
+	Volumes          []RawVMVolumeSpec  `json:"volumes,omitempty"`
 	Networks         []RawVMNetworkSpec `json:"networks,omitempty"`
 }
 

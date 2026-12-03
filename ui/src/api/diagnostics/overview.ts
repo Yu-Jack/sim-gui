@@ -21,6 +21,15 @@ export interface OverviewSummary {
   simArtifactEvents: number;
 }
 
+export interface CPUModelCompatibility {
+  model: string;
+  isDefault: boolean;
+  supportedNodes: string[];
+  unsupportedNodes: string[];
+  vms: number;
+  vmNames: string[];
+}
+
 export interface NodeOverview {
   name: string;
   ready: boolean;
@@ -91,6 +100,8 @@ export interface OverviewData {
   abnormalVMs: AbnormalVM[];
   upgrades: UpgradeOverview[];
   recentWarningEvents: WarningEventOverview[];
+  kubeVirtCPUModel?: string;
+  cpuModels: CPUModelCompatibility[];
 }
 
 export const getDiagnosticsOverview = (workspaceName: string, versionID: string) =>

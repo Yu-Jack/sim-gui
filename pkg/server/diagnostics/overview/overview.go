@@ -23,6 +23,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		AbnormalVMs:         []AbnormalVM{},
 		Upgrades:            []UpgradeOverview{},
 		RecentWarningEvents: []WarningEventOverview{},
+		CPUModels:           []CPUModelCompatibility{},
 	}
 
 	if report.BundleContext != nil && report.BundleContext.Metadata != nil {
@@ -38,6 +39,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		upgradesRes   common.KubectlResult
 		eventsRes     common.KubectlResult
 		settingRes    common.KubectlResult
+		kubevirtRes   common.KubectlResult
 	)
 
 	batch := common.NewKubectlBatch(exec)
@@ -49,6 +51,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	batch.Run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
 	batch.Run(&eventsRes, "get", "events", "-A", "--field-selector", "type=Warning", "-o", "json")
 	batch.Run(&settingRes, "get", "settings.harvesterhci.io", "server-version", "-o", "json")
+	batch.Run(&kubevirtRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
 	batch.Wait()
 
 	// If even `kubectl get nodes` fails completely, the cluster/simulator is unreachable.
@@ -107,6 +110,9 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		report.Warnings = append(report.Warnings, fmt.Sprintf("virtualmachines: %v", err))
 	}
 
+	// 5b. CPU model compatibility (needs nodes + VMs + optional KubeVirt CR)
+	analyzeCPUModelSection(nodesRes, vmsRes, kubevirtRes, data, report)
+
 	// 6. Harvester Upgrades (optional CRD)
 	if upgradesRes.Err != nil && strings.TrimSpace(upgradesRes.Stdout) == "" {
 		if !common.IsMissingResourceErr(upgradesRes.Stderr, upgradesRes.Err) {
@@ -137,6 +143,25 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 
 	common.FinalizeReport(report, data, buildOverviewSummaryText(data, common.CountFindings(report.Findings)))
 	return report, nil
+}
+
+func analyzeCPUModelSection(nodesRes, vmsRes, kubevirtRes common.KubectlResult, data *OverviewData, report *common.DiagnosticReport) {
+	if vmsRes.Err != nil && strings.TrimSpace(vmsRes.Stdout) == "" {
+		return // already reported (or KubeVirt not installed)
+	}
+	defaultModel := ""
+	if kubevirtRes.Err != nil && strings.TrimSpace(kubevirtRes.Stdout) == "" {
+		if !common.IsMissingResourceErr(kubevirtRes.Stderr, kubevirtRes.Err) && !common.IsNotFoundErr(kubevirtRes.Stderr, kubevirtRes.Err) {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("kubevirt: %s", common.FormatKubectlErr(kubevirtRes.Err, kubevirtRes.Stderr)))
+		}
+	} else if kv := common.ParseKubeVirtConfig(kubevirtRes.Stdout); kv == nil {
+		report.Warnings = append(report.Warnings, "kubevirt: failed to parse KubeVirt CR")
+	} else {
+		defaultModel = kv.CPUModel
+	}
+	if err := analyzeCPUModels(nodesRes.Stdout, vmsRes.Stdout, defaultModel, data, report); err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("cpu models: %v", err))
+	}
 }
 
 // bundleCreatedAt returns the support bundle creation time, or zero for runtime

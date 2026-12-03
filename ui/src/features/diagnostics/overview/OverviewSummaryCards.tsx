@@ -2,7 +2,14 @@ import React from 'react';
 import { Server, Box, HardDrive, Monitor, Bell } from 'lucide-react';
 import type { OverviewSummary } from '../../../api';
 
-export type OverviewDetailTab = 'nodes' | 'pods' | 'volumes' | 'vms' | 'upgrades' | 'events';
+export type OverviewDetailTab =
+  | 'nodes'
+  | 'cpuModels'
+  | 'pods'
+  | 'volumes'
+  | 'vms'
+  | 'upgrades'
+  | 'events';
 
 interface OverviewSummaryCardsProps {
   summary: OverviewSummary;

@@ -98,6 +98,25 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 		}
 	}
 
+	if len(ov.CPUModels) > 0 {
+		b.WriteString("\n### CPU Model Compatibility\n\n")
+		b.WriteString("| CPU Model | Source | Supported Nodes | Unsupported Nodes | VMs |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for _, c := range ov.CPUModels {
+			source := "VM spec"
+			if c.IsDefault {
+				source = "KubeVirt default"
+			}
+			total := len(c.SupportedNodes) + len(c.UnsupportedNodes)
+			unsupported := "-"
+			if len(c.UnsupportedNodes) > 0 {
+				unsupported = strings.Join(c.UnsupportedNodes, ", ")
+			}
+			fmt.Fprintf(b, "| `%s` | %s | %d/%d | %s | %d |\n",
+				c.Model, source, len(c.SupportedNodes), total, unsupported, c.VMs)
+		}
+	}
+
 	if len(ov.RecentWarningEvents) > 0 {
 		b.WriteString("\n### Recent Warning Events (Top 15)\n\n")
 		limit := len(ov.RecentWarningEvents)

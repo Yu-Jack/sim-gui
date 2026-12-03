@@ -45,7 +45,7 @@ type readLogTailInput struct {
 func (h *handler) registerLogTools(mcpServer *sdkmcp.Server) {
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_logs",
-		Description: "Search extracted support bundle node logs (kernel, kubelet, rke2, containerd) and pod logs inside code-server for a required keyword or error message. Supports node, namespace, and pod filters.",
+		Description: "[Drill-down, read-only] Search extracted support bundle node logs (kernel, kubelet, rke2, containerd) and pod logs for a required keyword or error message, with node, namespace, and pod filters. Use when a report points to a component and you need its error lines; then read context with sim_read_log_tail.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in logScanInput) (*sdkmcp.CallToolResult, any, error) {
 		version, err := h.backend.GetVersion(in.Workspace, in.VersionID)
 		if err != nil {
@@ -74,7 +74,7 @@ func (h *handler) registerLogTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_read_log_tail",
-		Description: "Read trailing lines or a specific line range / context around a line (aroundLine + contextLines or startLine/endLine) from a bundle-relative path (returned by sim_diagnostics_logs), Pod log (namespace + podName), or Node log file (node + logFile).",
+		Description: "[Drill-down, read-only] Read trailing lines or a specific line range / context around a line (aroundLine + contextLines or startLine/endLine) from a bundle-relative path (returned by sim_diagnostics_logs), Pod log (namespace + podName), or Node log file (node + logFile).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in readLogTailInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)

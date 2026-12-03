@@ -98,6 +98,7 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 		"sim_start_version",
 		"sim_list_vms",
 		"sim_diagnostics_overview",
+		"sim_diagnostics_overview_compare",
 		"sim_diagnostics_vm",
 		"sim_diagnostics_storage",
 		"sim_diagnostics_upgrade",
@@ -236,6 +237,49 @@ func TestFormatResourceLabelHistoryMarkdown_ListsOnlyLabelChanges(t *testing.T) 
 	for _, unwanted := range []string{"schedulable", "kernel", "```yaml"} {
 		if strings.Contains(md, unwanted) {
 			t.Errorf("labels outside the prefixes and YAML must be omitted (%q), got:\n%s", unwanted, md)
+		}
+	}
+}
+
+// Every tool description starts with a layer tag so models follow the
+// Setup -> Triage -> Diagnose -> Drill-down funnel, and write tools say so.
+func TestMCPHandler_ToolDescriptionsDeclareLayer(t *testing.T) {
+	handler := NewHandler(&stubBackend{})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	start, end := strings.Index(body, "{"), strings.LastIndex(body, "}")
+	if start < 0 || end < start {
+		t.Fatalf("unexpected tools/list response: %s", body)
+	}
+	var resp struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body[start:end+1]), &resp); err != nil {
+		t.Fatalf("failed to parse tools/list response: %v\n%s", err, body)
+	}
+	if len(resp.Result.Tools) == 0 {
+		t.Fatalf("no tools listed: %s", body)
+	}
+
+	writeTools := map[string]bool{"sim_import_bundles": true, "sim_start_version": true}
+	for _, tool := range resp.Result.Tools {
+		d := tool.Description
+		if !strings.HasPrefix(d, "[Setup") && !strings.HasPrefix(d, "[Triage]") &&
+			!strings.HasPrefix(d, "[Diagnose]") && !strings.HasPrefix(d, "[Drill-down") {
+			t.Errorf("%s description must start with a layer tag ([Setup...], [Triage], [Diagnose], [Drill-down...]): %q", tool.Name, d)
+		}
+		if writeTools[tool.Name] != strings.HasPrefix(d, "[Setup, writes]") {
+			t.Errorf("%s: only write tools may (and must) be tagged [Setup, writes]: %q", tool.Name, d)
 		}
 	}
 }

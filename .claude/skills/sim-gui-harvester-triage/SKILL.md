@@ -39,6 +39,8 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 
 The `sim_*` tools are usually **deferred**: before the first call to a tool, load its schema through tool search (e.g. query `sim-gui sim_live_migration_check`). Do not guess arguments. Every tool needs `workspace`; "Required" below lists the rest.
 
+Each tool description starts with its layer: `[Setup]` (workspace/simulator management; only `sim_import_bundles` and `sim_start_version` are `writes`), `[Triage]` (start here: overview / overview compare), `[Diagnose]` (focused modules chosen from overview findings), and `[Drill-down]` (raw resources and logs, only after a report points to a specific object). Follow that order instead of starting with `sim_list_resources` / `sim_get`.
+
 | Tool | Required | Optional |
 | --- | --- | --- |
 | `sim_list_workspaces` | – | – |

@@ -24,9 +24,10 @@ type getResourcesInput struct {
 func (h *handler) registerResourceTools(mcpServer *sdkmcp.Server) {
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name: "sim_get",
-		Description: "Read-only kubectl get against one workspace version without exporting a kubeconfig. " +
+		Description: "[Drill-down, read-only] kubectl get against one workspace version without exporting a kubeconfig. " +
 			"Returns YAML by default (truncated at 60 KB), kubectl jsonpath output, or labels filtered by key prefix " +
-			"(useful to compare node labels such as cpu-model.node.kubevirt.io/ or network.harvesterhci.io/). Secrets are rejected.",
+			"(useful to compare node labels such as cpu-model.node.kubevirt.io/ or network.harvesterhci.io/). Secrets are rejected. " +
+			"Use only when a diagnostics report points to a specific resource and you need its raw YAML or a field; do not use for initial triage.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in getResourcesInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)

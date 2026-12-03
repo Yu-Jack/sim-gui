@@ -3,6 +3,8 @@ package overview
 import (
 	"fmt"
 	"strings"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 )
 
 func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
@@ -19,8 +21,12 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 		ov.Summary.PodsTotal, ov.Summary.PodsUnhealthy)
 	fmt.Fprintf(b, "- **Longhorn Volumes**: %d total (%d healthy, %d degraded, %d faulted, %d detached)\n",
 		ov.Summary.VolumesTotal, ov.Summary.VolumesHealthy, ov.Summary.VolumesDegraded, ov.Summary.VolumesFaulted, ov.Summary.VolumesDetached)
-	fmt.Fprintf(b, "- **VirtualMachines**: %d total (%d running, %d stopped, %d abnormal)\n",
+	fmt.Fprintf(b, "- **VirtualMachines**: %d total (%d running, %d stopped, %d abnormal",
 		ov.Summary.VMsTotal, ov.Summary.VMsRunning, ov.Summary.VMsStopped, ov.Summary.VMsAbnormal)
+	if ov.Summary.VMsShouldBeRunning > 0 {
+		fmt.Fprintf(b, ", of which %d are Stopped but should be running per runStrategy", ov.Summary.VMsShouldBeRunning)
+	}
+	b.WriteString(")\n")
 	if ov.Summary.SimArtifactEvents > 0 {
 		fmt.Fprintf(b, "- **Warning Events**: %d (%d newer than bundle creation excluded as simulator artifacts)\n",
 			ov.Summary.WarningEventsTotal, ov.Summary.SimArtifactEvents)
@@ -80,11 +86,16 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 
 	if len(ov.AbnormalVMs) > 0 {
 		b.WriteString("\n### Abnormal VirtualMachines\n\n")
-		b.WriteString("| Namespace | VM | PrintableStatus | Ready | Reason |\n")
-		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Namespace | VM | PrintableStatus | RunStrategy | Ready | Not Ready Since | Reason |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, vm := range ov.AbnormalVMs {
-			fmt.Fprintf(b, "| `%s` | `%s` | %s | %v | %s |\n",
-				vm.Namespace, vm.Name, vm.PrintableStatus, vm.Ready, vm.Reason)
+			status := vm.PrintableStatus
+			if vm.ShouldBeRunning {
+				status += " (should run)"
+			}
+			fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %v | %s | %s |\n",
+				vm.Namespace, vm.Name, status, common.DefaultString(vm.RunStrategy, "-"), vm.Ready,
+				common.DefaultString(vm.NotReadySince, "-"), vm.Reason)
 		}
 	}
 

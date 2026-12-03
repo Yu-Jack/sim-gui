@@ -118,10 +118,11 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 				PrintableStatus string `json:"printableStatus"`
 				Ready           bool   `json:"ready"`
 				Conditions      []struct {
-					Type    string `json:"type"`
-					Status  string `json:"status"`
-					Reason  string `json:"reason"`
-					Message string `json:"message"`
+					Type               string `json:"type"`
+					Status             string `json:"status"`
+					Reason             string `json:"reason"`
+					Message            string `json:"message"`
+					LastTransitionTime string `json:"lastTransitionTime"`
 				} `json:"conditions"`
 			} `json:"status"`
 		} `json:"items"`
@@ -133,6 +134,7 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 
 	data.Summary.VMsTotal = len(list.Items)
 
+	var shouldRun []string
 	for _, item := range list.Items {
 		ps := item.Status.PrintableStatus
 		switch ps {
@@ -146,9 +148,31 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 					PrintableStatus: ps,
 					Ready:           false,
 					Reason:          findVMFailureReason(item.Status.Conditions),
+					RunStrategy:     effectiveRunStrategy(item.Spec.RunStrategy, item.Spec.Running),
 				})
 			}
 		case "Stopped", "Halted":
+			if strategy := effectiveRunStrategy(item.Spec.RunStrategy, item.Spec.Running); expectsRunning(strategy) {
+				data.Summary.VMsAbnormal++
+				data.Summary.VMsShouldBeRunning++
+				name := fmt.Sprintf("%s/%s", item.Metadata.Namespace, item.Metadata.Name)
+				if since := notReadySince(item.Status.Conditions); since != "" {
+					name += " (not ready since " + since + ")"
+				}
+				shouldRun = append(shouldRun, name)
+				data.AbnormalVMs = append(data.AbnormalVMs, AbnormalVM{
+					Namespace:       item.Metadata.Namespace,
+					Name:            item.Metadata.Name,
+					PrintableStatus: ps,
+					Ready:           item.Status.Ready,
+					RunStrategy:     strategy,
+					ShouldBeRunning: true,
+					NotReadySince:   notReadySince(item.Status.Conditions),
+					Reason: common.DefaultString(findVMFailureReason(item.Status.Conditions),
+						fmt.Sprintf("runStrategy %s expects the VM to run", strategy)),
+				})
+				continue
+			}
 			data.Summary.VMsStopped++
 		default:
 			data.Summary.VMsAbnormal++
@@ -158,6 +182,7 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 				PrintableStatus: common.DefaultString(ps, "Unknown"),
 				Ready:           item.Status.Ready,
 				Reason:          findVMFailureReason(item.Status.Conditions),
+				RunStrategy:     effectiveRunStrategy(item.Spec.RunStrategy, item.Spec.Running),
 			})
 		}
 	}
@@ -169,19 +194,35 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 		return data.AbnormalVMs[i].Name < data.AbnormalVMs[j].Name
 	})
 
-	if len(data.AbnormalVMs) > 0 {
-		examples := make([]string, 0, 5)
-		for i, vm := range data.AbnormalVMs {
-			if i >= 5 {
-				break
-			}
-			examples = append(examples, fmt.Sprintf("%s/%s (%s)", vm.Namespace, vm.Name, vm.PrintableStatus))
-		}
+	if len(shouldRun) > 0 {
+		sort.Strings(shouldRun)
 		report.Findings = append(report.Findings, common.Finding{
 			Severity:   common.SeverityWarning,
 			Category:   "vm",
-			Resource:   fmt.Sprintf("virtualmachines (%d abnormal)", len(data.AbnormalVMs)),
-			Title:      fmt.Sprintf("%d VirtualMachines are not in Running/Stopped state", len(data.AbnormalVMs)),
+			Resource:   fmt.Sprintf("virtualmachines (%d should be running)", len(shouldRun)),
+			Title:      fmt.Sprintf("%d VirtualMachines are Stopped although their runStrategy expects them to run", len(shouldRun)),
+			Message:    "Examples: " + strings.Join(firstN(shouldRun, 5), ", "),
+			Suggestion: "Stopping a VM from Harvester sets runStrategy to Halted, so Always/RerunOnFailure + Stopped means KubeVirt could not (re)start it, or the guest OS shut itself down (RerunOnFailure). Compare the not-ready-since time with the bundle creation/upgrade time to tell new failures from long-stopped VMs, then check virt-launcher pod events and scheduling with sim_diagnostics_vm.",
+		})
+	}
+
+	examples := make([]string, 0, 5)
+	others := 0
+	for _, vm := range data.AbnormalVMs {
+		if vm.ShouldBeRunning {
+			continue
+		}
+		others++
+		if len(examples) < 5 {
+			examples = append(examples, fmt.Sprintf("%s/%s (%s)", vm.Namespace, vm.Name, vm.PrintableStatus))
+		}
+	}
+	if others > 0 {
+		report.Findings = append(report.Findings, common.Finding{
+			Severity:   common.SeverityWarning,
+			Category:   "vm",
+			Resource:   fmt.Sprintf("virtualmachines (%d abnormal)", others),
+			Title:      fmt.Sprintf("%d VirtualMachines are not in Running/Stopped state", others),
 			Message:    "Examples: " + strings.Join(examples, "; "),
 			Suggestion: "Inspect affected VMs, their virt-launcher pods, and PVC/Volume status.",
 		})
@@ -190,12 +231,25 @@ func analyzeVMs(raw string, data *OverviewData, report *common.DiagnosticReport)
 	return nil
 }
 
-func findVMFailureReason(conditions []struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason"`
-	Message string `json:"message"`
-}) string {
+type vmCondition = struct {
+	Type               string `json:"type"`
+	Status             string `json:"status"`
+	Reason             string `json:"reason"`
+	Message            string `json:"message"`
+	LastTransitionTime string `json:"lastTransitionTime"`
+}
+
+// notReadySince returns the lastTransitionTime of a False Ready condition.
+func notReadySince(conditions []vmCondition) string {
+	for _, c := range conditions {
+		if c.Type == "Ready" && c.Status == "False" {
+			return c.LastTransitionTime
+		}
+	}
+	return ""
+}
+
+func findVMFailureReason(conditions []vmCondition) string {
 	for _, c := range conditions {
 		if c.Type == "Ready" && c.Status == "False" {
 			if c.Message != "" {
@@ -207,4 +261,32 @@ func findVMFailureReason(conditions []struct {
 		}
 	}
 	return ""
+}
+
+// effectiveRunStrategy resolves spec.runStrategy, falling back to the
+// deprecated spec.running field (true = Always, false = Halted).
+func effectiveRunStrategy(runStrategy string, running *bool) string {
+	if runStrategy != "" {
+		return runStrategy
+	}
+	if running == nil {
+		return ""
+	}
+	if *running {
+		return "Always"
+	}
+	return "Halted"
+}
+
+// expectsRunning reports whether KubeVirt is supposed to keep the VM running.
+// Manual, Once, and Halted VMs may legitimately be stopped.
+func expectsRunning(runStrategy string) bool {
+	return runStrategy == "Always" || runStrategy == "RerunOnFailure"
+}
+
+func firstN(items []string, n int) []string {
+	if len(items) <= n {
+		return items
+	}
+	return append(items[:n:n], fmt.Sprintf("(+%d more)", len(items)-n))
 }

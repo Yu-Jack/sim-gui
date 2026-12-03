@@ -16,6 +16,7 @@ export interface OverviewSummary {
   vmsRunning: number;
   vmsStopped: number;
   vmsAbnormal: number;
+  vmsShouldBeRunning?: number;
   upgradesTotal: number;
   warningEventsTotal: number;
   simArtifactEvents: number;
@@ -68,6 +69,9 @@ export interface AbnormalVM {
   printableStatus: string;
   ready: boolean;
   reason?: string;
+  runStrategy?: string;
+  shouldBeRunning?: boolean;
+  notReadySince?: string;
 }
 
 export interface UpgradeOverview {

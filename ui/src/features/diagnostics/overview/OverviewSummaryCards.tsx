@@ -106,7 +106,11 @@ export const OverviewSummaryCards: React.FC<OverviewSummaryCardsProps> = ({
         <span className="text-xs text-gray-500">{summary.vmsRunning} running</span>
       </div>
       {summary.vmsAbnormal > 0 && (
-        <p className="text-xs text-yellow-700 mt-1">{summary.vmsAbnormal} abnormal</p>
+        <p className="text-xs text-yellow-700 mt-1">
+          {summary.vmsAbnormal} abnormal
+          {(summary.vmsShouldBeRunning ?? 0) > 0 &&
+            ` (${summary.vmsShouldBeRunning} stopped but should run)`}
+        </p>
       )}
     </button>
 

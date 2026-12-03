@@ -17,7 +17,7 @@ export const OverviewVMsTab: React.FC<OverviewVMsTabProps> = ({
   if (vms.length === 0) {
     return (
       <div className="p-6 text-center text-sm text-gray-500">
-        All VirtualMachines are Running or Stopped normally.
+        All VirtualMachines are Running, or Stopped as their runStrategy expects.
       </div>
     );
   }
@@ -29,6 +29,8 @@ export const OverviewVMsTab: React.FC<OverviewVMsTabProps> = ({
           <th className="px-4 py-2.5 text-left">Namespace</th>
           <th className="px-4 py-2.5 text-left">VM</th>
           <th className="px-4 py-2.5 text-left">Status</th>
+          <th className="px-4 py-2.5 text-left">RunStrategy</th>
+          <th className="px-4 py-2.5 text-left">Not Ready Since</th>
           <th className="px-4 py-2.5 text-left">Reason</th>
           {onOpenVM && <th className="px-4 py-2.5 text-left">Actions</th>}
         </tr>
@@ -49,9 +51,19 @@ export const OverviewVMsTab: React.FC<OverviewVMsTabProps> = ({
               />
             </td>
             <td className="px-4 py-2.5 text-xs">
-              <span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800 font-medium">
+              <span
+                className={`px-2 py-0.5 rounded font-medium ${
+                  vm.shouldBeRunning ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
+                }`}
+                title={vm.shouldBeRunning ? 'Stopped, but runStrategy expects it to run' : undefined}
+              >
                 {vm.printableStatus}
+                {vm.shouldBeRunning && ' (should run)'}
               </span>
+            </td>
+            <td className="px-4 py-2.5 font-mono text-xs text-gray-700">{vm.runStrategy || '-'}</td>
+            <td className="px-4 py-2.5 font-mono text-xs text-gray-500 whitespace-nowrap">
+              {vm.notReadySince || '-'}
             </td>
             <td className="px-4 py-2.5 text-xs text-gray-700">{vm.reason || '-'}</td>
             {onOpenVM && (

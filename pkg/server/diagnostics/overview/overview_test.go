@@ -371,3 +371,42 @@ func TestAnalyzeWarningEvents_ExcludesSimulatorArtifacts(t *testing.T) {
 		t.Fatalf("runtime should not filter: total=%d sim=%d", data.Summary.WarningEventsTotal, data.Summary.SimArtifactEvents)
 	}
 }
+
+func TestAnalyzeVMs_StoppedButShouldBeRunning(t *testing.T) {
+	raw := `{"items": [
+		{"metadata": {"namespace": "default", "name": "rerun"}, "spec": {"runStrategy": "RerunOnFailure"}, "status": {"printableStatus": "Stopped", "conditions": [{"type": "Ready", "status": "False", "reason": "VMINotExists", "lastTransitionTime": "2026-09-15T14:37:22Z"}]}},
+		{"metadata": {"namespace": "default", "name": "legacy-running"}, "spec": {"running": true}, "status": {"printableStatus": "Stopped"}},
+		{"metadata": {"namespace": "default", "name": "halted"}, "spec": {"runStrategy": "Halted"}, "status": {"printableStatus": "Stopped"}},
+		{"metadata": {"namespace": "default", "name": "manual"}, "spec": {"runStrategy": "Manual"}, "status": {"printableStatus": "Stopped"}},
+		{"metadata": {"namespace": "default", "name": "pending"}, "spec": {"runStrategy": "RerunOnFailure"}, "status": {"printableStatus": "ErrorUnschedulable"}}
+	]}`
+	data := &OverviewData{}
+	report := &common.DiagnosticReport{}
+	if err := analyzeVMs(raw, data, report); err != nil {
+		t.Fatalf("analyzeVMs failed: %v", err)
+	}
+	s := data.Summary
+	if s.VMsStopped != 2 || s.VMsShouldBeRunning != 2 || s.VMsAbnormal != 3 {
+		t.Fatalf("unexpected summary: %+v", s)
+	}
+	strategies := map[string]string{}
+	for _, vm := range data.AbnormalVMs {
+		strategies[vm.Name] = vm.RunStrategy
+		if (vm.Name == "rerun" || vm.Name == "legacy-running") != vm.ShouldBeRunning {
+			t.Fatalf("unexpected shouldBeRunning for %s: %+v", vm.Name, vm)
+		}
+	}
+	if !strings.Contains(report.Findings[0].Message, "rerun (not ready since 2026-09-15T14:37:22Z)") {
+		t.Fatalf("finding should include the not-ready-since time: %s", report.Findings[0].Message)
+	}
+	if strategies["legacy-running"] != "Always" || strategies["pending"] != "RerunOnFailure" {
+		t.Fatalf("unexpected run strategies: %v", strategies)
+	}
+	if len(report.Findings) != 2 {
+		t.Fatalf("expected should-be-running and abnormal findings, got %+v", report.Findings)
+	}
+	if !strings.Contains(report.Findings[0].Title, "2 VirtualMachines are Stopped although") ||
+		!strings.Contains(report.Findings[1].Title, "1 VirtualMachines are not in Running/Stopped") {
+		t.Fatalf("unexpected findings: %+v", report.Findings)
+	}
+}

@@ -27,6 +27,9 @@ type OverviewSummary struct {
 	VMsRunning         int `json:"vmsRunning"`
 	VMsStopped         int `json:"vmsStopped"`
 	VMsAbnormal        int `json:"vmsAbnormal"`
+	// VMsShouldBeRunning counts Stopped VMs whose runStrategy (Always/RerunOnFailure)
+	// expects them to run; they are included in VMsAbnormal, not VMsStopped.
+	VMsShouldBeRunning int `json:"vmsShouldBeRunning"`
 	UpgradesTotal      int `json:"upgradesTotal"`
 	WarningEventsTotal int `json:"warningEventsTotal"`
 	// SimArtifactEvents counts Warning events newer than the bundle creation time;
@@ -72,6 +75,10 @@ type AbnormalVM struct {
 	PrintableStatus string `json:"printableStatus"`
 	Ready           bool   `json:"ready"`
 	Reason          string `json:"reason,omitempty"`
+	RunStrategy     string `json:"runStrategy,omitempty"`
+	ShouldBeRunning bool   `json:"shouldBeRunning,omitempty"`
+	// NotReadySince is the Ready=False lastTransitionTime (when the VM stopped).
+	NotReadySince string `json:"notReadySince,omitempty"`
 }
 
 type UpgradeOverview struct {

@@ -20,3 +20,4 @@
 - [Verification & hooks](.claude/rules/verification.md)
 - [Commit message conventions](.claude/rules/commits.md)
 - [Keep skills in sync with API/MCP](.claude/rules/skills-sync.md)
+- [De-identify all test data](.claude/rules/test-data.md)

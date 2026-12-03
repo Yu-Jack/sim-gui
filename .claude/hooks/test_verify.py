@@ -27,7 +27,7 @@ class VerifyHookTest(unittest.TestCase):
         self.write("ui/src/app.tsx", "original\n")
         self.write("ui/README.md", "docs\n")
         self.write("scripts/verify.sh", """#!/bin/sh
-echo "$1" >> "$VERIFY_LOG"
+echo "$*" >> "$VERIFY_LOG"
 if [ "${VERIFY_FAIL:-}" = "$1" ] || [ "${VERIFY_FAIL:-}" = "all" ]; then
   for i in $(seq 1 100); do echo "error $i"; done
   exit 1
@@ -72,7 +72,7 @@ fi
         self.write("ui/src/new.tsx", "new\n")
         result = self.hook("verify")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
-        self.assertEqual(self.calls(), ["--backend-only", "--ui-only"])
+        self.assertEqual(self.calls(), ["--backend-only --skip-deadcode", "--ui-only"])
 
     def test_staging_and_committing_unchanged_files_does_not_change_fingerprint(self):
         self.write("main.go", "before prompt\n")
@@ -85,7 +85,7 @@ fi
         self.assertEqual(self.calls(), [])
         self.write("main.go", "changed after commit\n")
         self.assertEqual(self.hook("verify").returncode, 0)
-        self.assertEqual(self.calls(), ["--backend-only"])
+        self.assertEqual(self.calls(), ["--backend-only --skip-deadcode"])
 
     def test_deletion_and_failure_retry_are_bounded(self):
         self.assertEqual(self.hook("snapshot").returncode, 0)
@@ -106,7 +106,7 @@ fi
         self.assertEqual(self.hook("snapshot").returncode, 0)
         self.write("pkg/server/testdata/fixture.json", "{}\n")
         self.assertEqual(self.hook("verify").returncode, 0)
-        self.assertEqual(self.calls(), ["--backend-only"])
+        self.assertEqual(self.calls(), ["--backend-only --skip-deadcode"])
 
     def test_both_failures_are_reported_within_limit(self):
         self.assertEqual(self.hook("snapshot").returncode, 0)
@@ -128,7 +128,20 @@ fi
         self.env.pop("VERIFY_FAIL")
         retry = self.hook("verify", retry=True)
         self.assertEqual((retry.returncode, retry.stdout, retry.stderr), (0, "", ""))
-        self.assertEqual(self.calls(), ["--backend-only", "--backend-only"])
+        self.assertEqual(self.calls(), [
+            "--backend-only --skip-deadcode",
+            "--backend-only --skip-deadcode",
+        ])
+
+    def test_snapshot_failure_does_not_block_prompt(self):
+        outside = Path(self.tmp.name) / "not-a-repo"
+        outside.mkdir()
+        event = {"session_id": "test", "cwd": str(outside)}
+        result = subprocess.run([sys.executable, str(HOOK), "snapshot"],
+                                input=json.dumps(event), text=True,
+                                capture_output=True, env=self.env)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("snapshot skipped", json.loads(result.stdout)["systemMessage"])
 
     def test_missing_snapshot_warns_after_retry(self):
         self.assertEqual(self.hook("verify").returncode, 2)

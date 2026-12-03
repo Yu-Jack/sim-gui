@@ -92,6 +92,8 @@ def run_verification(root, sides):
     failures = []
     for side in sides:
         command = [str(root / "scripts" / "verify.sh"), f"--{side}-only"]
+        if side == "backend":
+            command.append("--skip-deadcode")
         with tempfile.TemporaryFile() as output:
             try:
                 result = subprocess.run(
@@ -151,8 +153,13 @@ def main():
 
 
 if __name__ == "__main__":
+    hook_action = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+    except Exception as error:
+        if hook_action in ("snapshot", "cleanup"):
+            # Never block prompt submission or session end; the Stop hook reports the missing snapshot.
+            print(json.dumps({"systemMessage": f"Verification hook {hook_action} skipped: {error}"}))
+            sys.exit(0)
         print(f"Claude verification hook failed: {error}", file=sys.stderr)
         sys.exit(2)

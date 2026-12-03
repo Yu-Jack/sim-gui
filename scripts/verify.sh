@@ -102,7 +102,7 @@ echo "==> [4/5] Running deadcode check..."
 if [[ "$SKIP_DEADCODE" == "true" ]]; then
   echo "SKIP: deadcode check skipped (--skip-deadcode)."
 else
-  DEAD_OUT="$(go run golang.org/x/tools/cmd/deadcode@latest -test . ./pkg/...)"
+  DEAD_OUT="$(go tool deadcode -test . ./pkg/...)"
   if [[ -n "$DEAD_OUT" ]]; then
     echo "FAIL: unreachable functions detected:"
     echo "$DEAD_OUT"
@@ -126,8 +126,8 @@ if [[ "$RUN_UI" == "true" ]]; then
     echo "$UI_BOUNDARY_ERR"
     exit 1
   fi
-  npm --prefix ui run lint
-  npm --prefix ui run build
+  yarn --cwd ui lint
+  yarn --cwd ui build
   echo "OK: frontend boundary, lint & build passed."
 else
   echo "SKIP: frontend checks not requested (pass --ui to force)."

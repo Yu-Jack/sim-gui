@@ -441,3 +441,57 @@ func TestOverviewMarkdown_TrimsRoutineNoise(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzePods_HighRestartsIncludeLastRestartTime(t *testing.T) {
+	raw := `{"items": [
+		{"metadata": {"namespace": "kube-system", "name": "app-a"}, "spec": {"nodeName": "node-1"},
+		 "status": {"phase": "Running", "containerStatuses": [
+			{"name": "main", "ready": true, "restartCount": 10,
+			 "state": {"running": {"startedAt": "2026-01-05T08:00:30Z"}},
+			 "lastState": {"terminated": {"reason": "Error", "exitCode": 1, "finishedAt": "2026-01-05T08:00:00Z"}}},
+			{"name": "sidecar", "ready": true, "restartCount": 2,
+			 "state": {"running": {"startedAt": "2026-01-07T10:00:00Z"}}}
+		 ]}},
+		{"metadata": {"namespace": "kube-system", "name": "app-b"}, "spec": {"nodeName": "node-1"},
+		 "status": {"phase": "Running", "containerStatuses": [
+			{"name": "main", "ready": true, "restartCount": 6,
+			 "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}},
+			 "lastState": {"terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": "2026-01-01T00:00:00Z"}}}
+		 ]}}
+	]}`
+	bundle, _ := time.Parse(time.RFC3339, "2026-01-10T12:00:00Z")
+
+	data := &OverviewData{}
+	report := &common.DiagnosticReport{}
+	if err := analyzePods(raw, bundle, data, report); err != nil {
+		t.Fatalf("analyzePods failed: %v", err)
+	}
+	pods := map[string]UnhealthyPod{}
+	for _, p := range data.UnhealthyPods {
+		pods[p.Name] = p
+	}
+
+	// The sidecar restarted later (startedAt fallback) than main's lastState.
+	a := pods["app-a"]
+	if a.Reason != "HighRestarts" || a.LastRestartAt != "2026-01-07T10:00:00Z" || a.LastRestartAge != "3d2h before bundle" || a.LastRestartReason != "" {
+		t.Fatalf("unexpected app-a restart info: %+v", a)
+	}
+	b := pods["app-b"]
+	if b.LastRestartAt != "2026-01-01T00:00:00Z" || b.LastRestartReason != "main: OOMKilled" || b.LastRestartAge != "9d12h before bundle" {
+		t.Fatalf("unexpected app-b restart info: %+v", b)
+	}
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Message, "last restart 2026-01-07T10:00:00Z / 3d2h before bundle") {
+		t.Fatalf("finding should date the restarts: %+v", report.Findings)
+	}
+
+	// Runtime clusters have no bundle time: keep the timestamp, skip the age.
+	data = &OverviewData{}
+	if err := analyzePods(raw, time.Time{}, data, &common.DiagnosticReport{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range data.UnhealthyPods {
+		if p.LastRestartAt == "" || p.LastRestartAge != "" {
+			t.Fatalf("unexpected runtime restart info: %+v", p)
+		}
+	}
+}

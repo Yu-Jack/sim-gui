@@ -63,11 +63,21 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 
 	if len(ov.UnhealthyPods) > 0 {
 		b.WriteString("\n### Unhealthy Pods\n\n")
-		b.WriteString("| Namespace | Pod | Phase | Reason | Restarts | Node |\n")
-		b.WriteString("| --- | --- | --- | --- | ---: | --- |\n")
+		b.WriteString("| Namespace | Pod | Phase | Reason | Restarts | Last Restart | Node |\n")
+		b.WriteString("| --- | --- | --- | --- | ---: | --- | --- |\n")
 		for _, p := range ov.UnhealthyPods {
-			fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %d | `%s` |\n",
-				p.Namespace, p.Name, p.Phase, p.Reason, p.Restarts, p.NodeName)
+			last := "-"
+			if p.LastRestartAt != "" {
+				last = p.LastRestartAt
+				if p.LastRestartAge != "" {
+					last += " (" + p.LastRestartAge + ")"
+				}
+				if p.LastRestartReason != "" {
+					last += " " + p.LastRestartReason
+				}
+			}
+			fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %d | %s | `%s` |\n",
+				p.Namespace, p.Name, p.Phase, p.Reason, p.Restarts, last, p.NodeName)
 		}
 	}
 

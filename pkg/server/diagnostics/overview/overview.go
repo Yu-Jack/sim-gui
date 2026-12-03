@@ -87,7 +87,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	// 3. Pods
 	if podsRes.Err != nil && strings.TrimSpace(podsRes.Stdout) == "" {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", common.FormatKubectlErr(podsRes.Err, podsRes.Stderr)))
-	} else if err := analyzePods(podsRes.Stdout, data, report); err != nil {
+	} else if err := analyzePods(podsRes.Stdout, bundleCreatedAt(report.BundleContext), data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %v", err))
 	}
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 )
@@ -135,7 +136,85 @@ func extractNodeRoles(labels map[string]string) []string {
 	return roles
 }
 
-func analyzePods(raw string, data *OverviewData, report *common.DiagnosticReport) error {
+type podContainerStatus struct {
+	Name         string `json:"name"`
+	Ready        bool   `json:"ready"`
+	RestartCount int    `json:"restartCount"`
+	State        struct {
+		Waiting *struct {
+			Reason string `json:"reason"`
+		} `json:"waiting"`
+		Running *struct {
+			StartedAt string `json:"startedAt"`
+		} `json:"running"`
+		Terminated *struct {
+			Reason   string `json:"reason"`
+			ExitCode int    `json:"exitCode"`
+		} `json:"terminated"`
+	} `json:"state"`
+	LastState struct {
+		Terminated *struct {
+			Reason     string `json:"reason"`
+			ExitCode   int    `json:"exitCode"`
+			FinishedAt string `json:"finishedAt"`
+		} `json:"terminated"`
+	} `json:"lastState"`
+}
+
+// lastRestart returns the time and reason of the most recent container restart.
+// lastState.terminated.finishedAt is when the previous instance died; when it
+// is missing, the current instance's startedAt approximates the restart time.
+func lastRestart(statuses ...[]podContainerStatus) (at time.Time, reason string) {
+	for _, list := range statuses {
+		for _, cs := range list {
+			if cs.RestartCount == 0 {
+				continue
+			}
+			var ts, why string
+			if t := cs.LastState.Terminated; t != nil {
+				ts = t.FinishedAt
+				why = common.DefaultString(t.Reason, fmt.Sprintf("ExitCode:%d", t.ExitCode))
+			}
+			if ts == "" && cs.State.Running != nil {
+				ts = cs.State.Running.StartedAt
+			}
+			parsed, err := time.Parse(time.RFC3339, ts)
+			if err != nil || !parsed.After(at) {
+				continue
+			}
+			at = parsed
+			reason = why
+			if reason != "" {
+				reason = cs.Name + ": " + reason
+			}
+		}
+	}
+	return at, reason
+}
+
+// describeRestartAge renders how long before the bundle was created a restart
+// happened, e.g. "3d4h before bundle". Empty when either time is unknown.
+func describeRestartAge(restart, bundle time.Time) string {
+	if restart.IsZero() || bundle.IsZero() {
+		return ""
+	}
+	d := bundle.Sub(restart)
+	if d < 0 {
+		return "after bundle creation"
+	}
+	days := int(d.Hours()) / 24
+	hours := int(d.Hours()) % 24
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd%dh before bundle", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%dh%dm before bundle", hours, int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dm before bundle", int(d.Minutes()))
+	}
+}
+
+func analyzePods(raw string, bundleCreatedAt time.Time, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -146,41 +225,10 @@ func analyzePods(raw string, data *OverviewData, report *common.DiagnosticReport
 				NodeName string `json:"nodeName"`
 			} `json:"spec"`
 			Status struct {
-				Phase                 string `json:"phase"`
-				Reason                string `json:"reason"`
-				InitContainerStatuses []struct {
-					Name         string `json:"name"`
-					Ready        bool   `json:"ready"`
-					RestartCount int    `json:"restartCount"`
-					State        struct {
-						Waiting *struct {
-							Reason string `json:"reason"`
-						} `json:"waiting"`
-						Terminated *struct {
-							Reason   string `json:"reason"`
-							ExitCode int    `json:"exitCode"`
-						} `json:"terminated"`
-					} `json:"state"`
-				} `json:"initContainerStatuses"`
-				ContainerStatuses []struct {
-					Name         string `json:"name"`
-					Ready        bool   `json:"ready"`
-					RestartCount int    `json:"restartCount"`
-					State        struct {
-						Waiting *struct {
-							Reason string `json:"reason"`
-						} `json:"waiting"`
-						Terminated *struct {
-							Reason   string `json:"reason"`
-							ExitCode int    `json:"exitCode"`
-						} `json:"terminated"`
-					} `json:"state"`
-					LastState struct {
-						Terminated *struct {
-							Reason string `json:"reason"`
-						} `json:"terminated"`
-					} `json:"lastState"`
-				} `json:"containerStatuses"`
+				Phase                 string               `json:"phase"`
+				Reason                string               `json:"reason"`
+				InitContainerStatuses []podContainerStatus `json:"initContainerStatuses"`
+				ContainerStatuses     []podContainerStatus `json:"containerStatuses"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -285,6 +333,11 @@ func analyzePods(raw string, data *OverviewData, report *common.DiagnosticReport
 			NodeName:   item.Spec.NodeName,
 			ReadyCount: fmt.Sprintf("%d/%d", readyContainers, totalContainers),
 		}
+		if at, why := lastRestart(item.Status.InitContainerStatuses, item.Status.ContainerStatuses); !at.IsZero() {
+			pod.LastRestartAt = at.UTC().Format(time.RFC3339)
+			pod.LastRestartReason = why
+			pod.LastRestartAge = describeRestartAge(at, bundleCreatedAt)
+		}
 		data.UnhealthyPods = append(data.UnhealthyPods, pod)
 		if isCritical {
 			criticalPods++
@@ -312,7 +365,14 @@ func analyzePods(raw string, data *OverviewData, report *common.DiagnosticReport
 			if i >= 5 {
 				break
 			}
-			examples = append(examples, fmt.Sprintf("%s/%s (%s, restarts=%d)", p.Namespace, p.Name, p.Reason, p.Restarts))
+			ex := fmt.Sprintf("%s/%s (%s, restarts=%d", p.Namespace, p.Name, p.Reason, p.Restarts)
+			if p.LastRestartAt != "" {
+				ex += ", last restart " + p.LastRestartAt
+				if p.LastRestartAge != "" {
+					ex += " / " + p.LastRestartAge
+				}
+			}
+			examples = append(examples, ex+")")
 		}
 		report.Findings = append(report.Findings, common.Finding{
 			Severity:   sev,

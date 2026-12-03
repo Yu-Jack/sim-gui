@@ -58,6 +58,9 @@ export interface UnhealthyPod {
   restarts: number;
   nodeName: string;
   readyCount: string;
+  lastRestartAt?: string;
+  lastRestartReason?: string;
+  lastRestartAge?: string;
 }
 
 export interface UnhealthyVolume {

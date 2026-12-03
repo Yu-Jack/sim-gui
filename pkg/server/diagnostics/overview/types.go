@@ -58,6 +58,12 @@ type UnhealthyPod struct {
 	Restarts   int    `json:"restarts"`
 	NodeName   string `json:"nodeName"`
 	ReadyCount string `json:"readyCount"`
+	// LastRestartAt is the most recent container restart (RFC3339), so a high
+	// restart count can be dated (during an upgrade vs. months ago).
+	LastRestartAt     string `json:"lastRestartAt,omitempty"`
+	LastRestartReason string `json:"lastRestartReason,omitempty"`
+	// LastRestartAge is relative to the bundle creation time, e.g. "3d4h before bundle".
+	LastRestartAge string `json:"lastRestartAge,omitempty"`
 }
 
 type UnhealthyVolume struct {

@@ -24,6 +24,7 @@ export const OverviewPodsTab: React.FC<OverviewPodsTabProps> = ({
           <th className="px-4 py-2.5 text-left">Ready</th>
           <th className="px-4 py-2.5 text-left">Reason / Phase</th>
           <th className="px-4 py-2.5 text-right">Restarts</th>
+          <th className="px-4 py-2.5 text-left">Last Restart</th>
           <th className="px-4 py-2.5 text-left">Node</th>
         </tr>
       </thead>
@@ -42,6 +43,21 @@ export const OverviewPodsTab: React.FC<OverviewPodsTabProps> = ({
               <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 font-medium">{p.reason}</span>
             </td>
             <td className="px-4 py-2.5 text-right font-mono text-xs text-gray-900">{p.restarts}</td>
+            <td
+              className="px-4 py-2.5 text-xs text-gray-600 whitespace-nowrap"
+              title={p.lastRestartReason || undefined}
+            >
+              {p.lastRestartAt ? (
+                <>
+                  <span className="font-mono">{p.lastRestartAt}</span>
+                  {p.lastRestartAge && (
+                    <span className="block text-gray-400">{p.lastRestartAge}</span>
+                  )}
+                </>
+              ) : (
+                '-'
+              )}
+            </td>
             <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{p.nodeName || '-'}</td>
           </tr>
         ))}

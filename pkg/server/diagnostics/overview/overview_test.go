@@ -120,6 +120,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 					]
 				}`,
 			},
+			"kubectl get persistentvolumes -o json": {Stdout: `{"items": []}`},
 			"kubectl get events -A --field-selector type=Warning -o json": {
 				Stdout: `{
 					"items": [
@@ -207,6 +208,7 @@ func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
 				Stderr: `error: the server doesn't have a resource type "upgrades"`,
 				Err:    fmt.Errorf("exit status 1"),
 			},
+			"kubectl get persistentvolumes -o json": {Stdout: `{"items": []}`},
 			"kubectl get events -A --field-selector type=Warning -o json": {
 				Stdout: `{"items": []}`,
 			},

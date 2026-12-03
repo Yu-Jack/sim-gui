@@ -63,6 +63,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
    - Call `sim_diagnostics_overview` first.
    - Check:
      - Overall status, Harvester/K8s versions, and **Collected vs Uncollected Namespaces** (do not treat resources in uncollected namespaces as missing on the real cluster).
+     - An uncollected namespace that still has PVCs bound to cluster-scoped PVs / Longhorn volumes, or that the bundle issue description mentions, gets its own `warning` finding (`namespace/<ns>`, `data.uncollectedNamespaces[].pvcs`): the issue's key resources are likely missing, so ask for a new bundle including it. The remaining uncollected namespaces stay one `info` finding.
      - Critical/Warning findings across Nodes, Pods, Longhorn Volumes, VMs, Upgrades, and Warning Events.
      - Warning Events newer than the bundle's `bundleCreatedAt` (+15 min collection grace) are emitted by the simulator at startup (e.g. `ClusterIPNotAllocated`); they are excluded from the total and Top list and counted in `summary.simArtifactEvents`. Runtime versions are not filtered.
      - **CPU Model Compatibility** (`cpuModels`, `cpu-model` findings): the KubeVirt default `cpuModel` and every explicit VM `domain.cpu.model` are matched against node `cpu-model.node.kubevirt.io/<model>=true` labels, with the count of VMs using each model. `0/N` nodes with affected VMs is critical: those virt-launcher pods cannot schedule anywhere. `host-model`/`host-passthrough` are not evaluated.

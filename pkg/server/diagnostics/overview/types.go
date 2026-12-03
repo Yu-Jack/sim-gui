@@ -113,6 +113,14 @@ type CPUModelCompatibility struct {
 	VMNames          []string `json:"vmNames"`
 }
 
+// UncollectedNamespaceImpact describes a namespace missing from the support
+// bundle and the evidence that it mattered.
+type UncollectedNamespaceImpact struct {
+	Namespace        string   `json:"namespace"`
+	PVCs             []string `json:"pvcs"`
+	MentionedInIssue bool     `json:"mentionedInIssue,omitempty"`
+}
+
 type OverviewData struct {
 	HarvesterVersion    string                  `json:"harvesterVersion,omitempty"`
 	KubernetesVersion   string                  `json:"kubernetesVersion,omitempty"`
@@ -125,4 +133,7 @@ type OverviewData struct {
 	RecentWarningEvents []WarningEventOverview  `json:"recentWarningEvents"`
 	KubeVirtCPUModel    string                  `json:"kubeVirtCPUModel,omitempty"`
 	CPUModels           []CPUModelCompatibility `json:"cpuModels"`
+	// UncollectedNamespaces lists namespaces missing from the bundle, those with
+	// PVCs or mentioned in the issue description first.
+	UncollectedNamespaces []UncollectedNamespaceImpact `json:"uncollectedNamespaces"`
 }

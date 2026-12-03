@@ -1,12 +1,24 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, FolderCheck, FolderX } from 'lucide-react';
-import type { BundleContext } from '../../../api';
+import type { BundleContext, UncollectedNamespaceImpact } from '../../../api';
 
 interface BundleNamespaceCoverageProps {
   bundleContext?: BundleContext;
+  /** Optional evidence (PVCs, issue mentions) that an uncollected namespace mattered. */
+  impacts?: UncollectedNamespaceImpact[];
 }
 
-export const BundleNamespaceCoverage: React.FC<BundleNamespaceCoverageProps> = ({ bundleContext }) => {
+const impactTitle = (impact: UncollectedNamespaceImpact) => {
+  const parts: string[] = [];
+  if (impact.pvcs.length > 0) parts.push(`PVCs: ${impact.pvcs.join(', ')}`);
+  if (impact.mentionedInIssue) parts.push('Mentioned in the bundle issue description');
+  return parts.join('\n');
+};
+
+export const BundleNamespaceCoverage: React.FC<BundleNamespaceCoverageProps> = ({
+  bundleContext,
+  impacts,
+}) => {
   const [expanded, setExpanded] = useState(true);
 
   if (!bundleContext || bundleContext.versionType === 'runtime') {
@@ -14,7 +26,18 @@ export const BundleNamespaceCoverage: React.FC<BundleNamespaceCoverageProps> = (
   }
 
   const collected = bundleContext.collectedNamespaces ?? [];
-  const uncollected = bundleContext.uncollectedNamespaces ?? [];
+  const impactByNs = new Map(
+    (impacts ?? [])
+      .filter((i) => (i.pvcs ?? []).length > 0 || i.mentionedInIssue)
+      .map((i) => [i.namespace, { ...i, pvcs: i.pvcs ?? [] }]),
+  );
+  // Namespaces only referenced by PVs/volumes may be missing from the cluster namespace list.
+  const uncollected = [
+    ...Array.from(impactByNs.keys()).filter(
+      (ns) => !(bundleContext.uncollectedNamespaces ?? []).includes(ns),
+    ),
+    ...(bundleContext.uncollectedNamespaces ?? []),
+  ].sort((a, b) => Number(impactByNs.has(b)) - Number(impactByNs.has(a)) || a.localeCompare(b));
   if (collected.length === 0 && uncollected.length === 0) {
     return null;
   }
@@ -45,6 +68,11 @@ export const BundleNamespaceCoverage: React.FC<BundleNamespaceCoverageProps> = (
               {uncollected.length} not collected
             </span>
           )}
+          {impactByNs.size > 0 && (
+            <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-medium">
+              {impactByNs.size} with workload data
+            </span>
+          )}
         </div>
         <span className="text-xs text-gray-500">
           {expanded ? 'Hide' : 'Show details'}
@@ -60,14 +88,30 @@ export const BundleNamespaceCoverage: React.FC<BundleNamespaceCoverageProps> = (
                 <span>Not Collected in Bundle ({uncollected.length}) — namespaced resources here are unavailable</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {uncollected.map((ns) => (
-                  <span
-                    key={ns}
-                    className="px-2 py-0.5 rounded text-xs font-mono bg-amber-50 text-amber-900 border border-amber-200"
-                  >
-                    {ns}
-                  </span>
-                ))}
+                {uncollected.map((ns) => {
+                  const impact = impactByNs.get(ns);
+                  if (!impact) {
+                    return (
+                      <span
+                        key={ns}
+                        className="px-2 py-0.5 rounded text-xs font-mono bg-amber-50 text-amber-900 border border-amber-200"
+                      >
+                        {ns}
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      key={ns}
+                      title={impactTitle(impact)}
+                      className="px-2 py-0.5 rounded text-xs font-mono bg-red-50 text-red-900 border border-red-300 font-semibold"
+                    >
+                      {ns}
+                      {impact.pvcs.length > 0 && ` (${impact.pvcs.length} PVCs)`}
+                      {impact.mentionedInIssue && ' · in issue'}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}

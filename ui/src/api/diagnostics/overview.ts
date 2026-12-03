@@ -31,6 +31,12 @@ export interface CPUModelCompatibility {
   vmNames: string[];
 }
 
+export interface UncollectedNamespaceImpact {
+  namespace: string;
+  pvcs: string[];
+  mentionedInIssue?: boolean;
+}
+
 export interface NodeOverview {
   name: string;
   ready: boolean;
@@ -107,6 +113,7 @@ export interface OverviewData {
   recentWarningEvents: WarningEventOverview[];
   kubeVirtCPUModel?: string;
   cpuModels: CPUModelCompatibility[];
+  uncollectedNamespaces?: UncollectedNamespaceImpact[];
 }
 
 export const getDiagnosticsOverview = (workspaceName: string, versionID: string) =>

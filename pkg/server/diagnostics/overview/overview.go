@@ -17,13 +17,14 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	report := common.NewReport("overview", workspaceName, version)
 
 	data := &OverviewData{
-		Nodes:               []NodeOverview{},
-		UnhealthyPods:       []UnhealthyPod{},
-		UnhealthyVolumes:    []UnhealthyVolume{},
-		AbnormalVMs:         []AbnormalVM{},
-		Upgrades:            []UpgradeOverview{},
-		RecentWarningEvents: []WarningEventOverview{},
-		CPUModels:           []CPUModelCompatibility{},
+		Nodes:                 []NodeOverview{},
+		UnhealthyPods:         []UnhealthyPod{},
+		UnhealthyVolumes:      []UnhealthyVolume{},
+		AbnormalVMs:           []AbnormalVM{},
+		Upgrades:              []UpgradeOverview{},
+		RecentWarningEvents:   []WarningEventOverview{},
+		CPUModels:             []CPUModelCompatibility{},
+		UncollectedNamespaces: []UncollectedNamespaceImpact{},
 	}
 
 	if report.BundleContext != nil && report.BundleContext.Metadata != nil {
@@ -40,6 +41,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 		eventsRes     common.KubectlResult
 		settingRes    common.KubectlResult
 		kubevirtRes   common.KubectlResult
+		pvRes         common.KubectlResult
 	)
 
 	batch := common.NewKubectlBatch(exec)
@@ -51,6 +53,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	batch.Run(&upgradesRes, "get", "upgrades.harvesterhci.io", "-A", "-o", "json")
 	batch.Run(&eventsRes, "get", "events", "-A", "--field-selector", "type=Warning", "-o", "json")
 	batch.Run(&settingRes, "get", "settings.harvesterhci.io", "server-version", "-o", "json")
+	batch.Run(&pvRes, "get", "persistentvolumes", "-o", "json")
 	batch.Run(&kubevirtRes, "get", "kubevirt.kubevirt.io", "kubevirt", "-n", "harvester-system", "-o", "json")
 	batch.Wait()
 
@@ -68,16 +71,12 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	if namespacesRes.Err == nil && strings.TrimSpace(namespacesRes.Stdout) != "" && report.BundleContext != nil {
 		clusterNS := common.ParseMetadataNames(namespacesRes.Stdout)
 		report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
-		if len(report.BundleContext.UncollectedNamespaces) > 0 {
-			report.Findings = append(report.Findings, common.Finding{
-				Severity:   common.SeverityInfo,
-				Category:   "bundle",
-				Resource:   fmt.Sprintf("namespaces (%d/%d collected)", len(report.BundleContext.CollectedNamespaces), len(clusterNS)),
-				Title:      fmt.Sprintf("%d cluster namespaces were not collected in this support bundle", len(report.BundleContext.UncollectedNamespaces)),
-				Message:    "Uncollected: " + strings.Join(report.BundleContext.UncollectedNamespaces, ", "),
-				Suggestion: "Namespaced resources (Pods, VMs, PVCs, NADs, Events) in uncollected namespaces are not present in this bundle.",
-			})
-		}
+	}
+	if pvRes.Err != nil && strings.TrimSpace(pvRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("persistentvolumes: %s", common.FormatKubectlErr(pvRes.Err, pvRes.Stderr)))
+	}
+	if err := analyzeUncollectedNamespaces(report.BundleContext, pvRes.Stdout, volumesRes.Stdout, data, report); err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("uncollected namespaces: %v", err))
 	}
 
 	// 2. Nodes

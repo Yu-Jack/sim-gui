@@ -139,7 +139,10 @@ export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
             }
           />
 
-          <BundleNamespaceCoverage bundleContext={report.bundleContext} />
+          <BundleNamespaceCoverage
+            bundleContext={report.bundleContext}
+            impacts={data.uncollectedNamespaces}
+          />
 
           <OverviewSummaryCards
             summary={data.summary}

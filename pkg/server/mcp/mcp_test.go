@@ -53,6 +53,9 @@ func (b *stubBackend) GetVMPods(_ context.Context, _, _, _, vmName string) servi
 func (b *stubBackend) CheckLiveMigration(_ context.Context, _, _, _, _ string) service.LiveMigrationCheckResult {
 	return service.LiveMigrationCheckResult{Error: "not implemented"}
 }
+func (b *stubBackend) GetResources(_ context.Context, _, _ string, _ service.GetResourcesRequest) (*service.GetResourcesResult, error) {
+	return nil, fmt.Errorf("not implemented")
+}
 func (b *stubBackend) ImportBundles(_ context.Context, _ service.ImportBundlesRequest) (*service.ImportBundlesResult, error) {
 	return nil, fmt.Errorf("not implemented")
 }
@@ -106,6 +109,7 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 		"sim_live_migration_check",
 		"sim_list_resources",
 		"sim_read_log_tail",
+		"sim_get",
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(body, tool) {
@@ -162,5 +166,31 @@ func TestFormatResourceHistoryMarkdown_StripsNoiseAndDeduplicates(t *testing.T) 
 	}
 	if strings.Contains(md, "```yaml") {
 		t.Errorf("expected diffOnly=true to omit full yaml blocks, got:\n%s", md)
+	}
+}
+
+func TestFormatGetResourcesMarkdown_LabelPrefixGroupsCommonLabels(t *testing.T) {
+	req := service.GetResourcesRequest{ResourceType: "nodes", LabelPrefix: "cpu-model.node.kubevirt.io/"}
+	res := &service.GetResourcesResult{
+		Command: "kubectl get -A -o json -- nodes",
+		Labels: []service.ResourceLabels{
+			{Name: "n1", Labels: map[string]string{"cpu-model.node.kubevirt.io/Broadwell": "true", "cpu-model.node.kubevirt.io/Cascadelake-Server": "true"}},
+			{Name: "n2", Labels: map[string]string{"cpu-model.node.kubevirt.io/Broadwell": "true"}},
+		},
+	}
+	md := formatGetResourcesMarkdown("ws", "v1", req, res)
+	for _, needle := range []string{
+		"## Common to all 2 objects (1 labels)",
+		"- `cpu-model.node.kubevirt.io/Broadwell=true`",
+		"### `n1` (2 matching labels, 1 not common)",
+		"- `cpu-model.node.kubevirt.io/Cascadelake-Server=true`",
+		"### `n2` (1 matching labels, 0 not common)\n\n_None._",
+	} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q, got:\n%s", needle, md)
+		}
+	}
+	if strings.Count(md, "Broadwell=true") != 1 {
+		t.Errorf("expected common label to be listed once, got:\n%s", md)
 	}
 }

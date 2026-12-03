@@ -9,7 +9,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 
 ## Access Mode: MCP First, `curl` Fallback
 
-1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_import_bundles`, `sim_start_version`, `sim_list_vms`, `sim_list_resources`, `sim_diagnostics_overview`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_live_migration_check`, `sim_diagnostics_logs`, `sim_read_log_tail`, `sim_resource_history`, `sim_get_kubeconfig`).
+1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_import_bundles`, `sim_start_version`, `sim_list_vms`, `sim_list_resources`, `sim_diagnostics_overview`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_live_migration_check`, `sim_diagnostics_logs`, `sim_read_log_tail`, `sim_resource_history`, `sim_get`, `sim_get_kubeconfig`).
 2. **Fallback (`curl`)**: If `sim_*` MCP tools are not available in this session, call the equivalent REST endpoints with `?format=markdown`:
    - List workspaces: `curl -s "http://localhost:8080/api/workspaces"`
    - Import local bundles (auto-groups `.zip.001`/`.zip.aa`, sorts chronologically into `v1/v2/v3`, auto-starts): `curl -s -X POST "http://localhost:8080/api/workspaces/import" -H "Content-Type: application/json" -d '{"paths":["/path/to/supportbundle.zip"]}'`
@@ -48,6 +48,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 | `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
 | `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
 | `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |
+| `sim_get` | `versionID`, `resourceType` | `name`, `namespace` (omit both for all namespaces), `labelSelector`, and one output mode: YAML (default, truncated at 60 KB), `jsonpath` (expression without the `jsonpath=` prefix), or `labelPrefix` (matching labels grouped into common-to-all vs per-object). `secret`/`secrets` are rejected. MCP-only; there is no REST equivalent (use `kubectl` with the exported kubeconfig instead) |
 | `sim_diagnostics_logs` | `versionID`, `query` | `scope` (`all`/`nodes`/`pods`), `node`, `namespace`, `pod`, `maxPerFile` (default 15, max 50), `maxLineLength` (default 500, `0` = untruncated), `format` |
 | `sim_read_log_tail` | `versionID`, plus a locator: `path` **or** `namespace`+`podName` (+`container`) **or** `node`+`logFile` | `tailLines`, `aroundLine`+`contextLines` (default 25, max 150), `startLine`+`endLine` (max 300 lines) |
 | `sim_list_resources` | `versionID`, `resourceType` | `namespace`, `keyword` |
@@ -73,6 +74,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
    - Use `sim_list_resources` to discover names for any CRD (e.g. `settings.harvesterhci.io`, `networkfilesystems.harvesterhci.io`).
    - Use `sim_resource_history` (with `section: "spec"` / `"status"` and `diffOnly: true`) to get compact unified diffs across `v1`, `v2`, `v3`.
    - Use `sim_live_migration_check` (`namespace` + `vmName` or `podName`) to check a `virt-launcher` Pod's nodeSelector, required node affinity, taints, and cordon state against every Node (REST JSON: `nodeResults[].fits` / `mismatches` / `ignoredTaints`, plus `blockingOnAllNodes` and `nodeAffinity`). `not-ready`/`unreachable` taints on Nodes that report `Ready=True` are listed as ignored (simulator artifact), not as blockers.
+   - For read-only lookups of one version (a field via `jsonpath`, or node labels via `labelPrefix` such as `cpu-model.node.kubevirt.io/`), prefer `sim_get`: it needs no kubeconfig or shell. To compare the same resource across versions, use `sim_resource_history`.
    - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `~/.sim-gui/data/kubeconfigs/sim-<workspace>[-<versionID>].kubeconfig` and get the file path and available `--context` names, then run `kubectl --kubeconfig ... --context ...`.
 5. **Search or Tail Raw Node & Pod Logs**
    - Call `sim_diagnostics_logs` with a targeted `query` to search across all node/pod logs, or `sim_read_log_tail` to read the trailing N lines of a specific Pod or Node log file (e.g. `kubelet.log`, `instance-manager-*`).

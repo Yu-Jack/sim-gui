@@ -8,15 +8,12 @@ cd $(dirname $0)/..
 # Build UI
 echo "Building UI..."
 if [ -d "ui" ]; then
-    pushd ui
-    npm install yarn -g
-    yarn install
-    npm run build
-    popd
-    
+    yarn --cwd ui install --frozen-lockfile
+    yarn --cwd ui build
+
     echo "Copying UI assets..."
-    rm -rf pkg/server/static
     mkdir -p pkg/server/static
+    rm -rf pkg/server/static/*
     cp -r ui/dist/* pkg/server/static/
 else
     echo "UI directory not found, skipping UI build."

@@ -1,6 +1,6 @@
 bin/*
-.dapper
 data/
 tmp/
 pkg/server/static/*
 !pkg/server/static/.gitkeep
+__pycache__/

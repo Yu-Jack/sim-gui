@@ -6,7 +6,8 @@ Thank you for your interest in contributing to sim-gui! This guide will help you
 
 - Go 1.22.5 or later
 - Node.js 22.x
-- Docker (for containerized builds)
+- Yarn 1.x (for UI dependencies)
+- Docker (for running simulator containers)
 
 ## Building
 
@@ -25,13 +26,14 @@ This will:
 4. Build the Go binary for multiple platforms (linux-amd64, linux-arm64, darwin-arm64)
 5. Output binaries to `bin/` directory
 
+Run `make verify` (or `scripts/verify.sh`) before committing.
+
 ### Manual Build
 
 Build UI only:
 ```bash
-cd ui
-npm install
-npm run build
+yarn --cwd ui install --frozen-lockfile
+yarn --cwd ui build
 ```
 
 Build Go binary only:

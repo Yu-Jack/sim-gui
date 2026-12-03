@@ -1,26 +1,15 @@
-TARGETS := $(shell ls scripts)
+.DEFAULT_GOAL := build
+
+.PHONY: build verify start tags
+
+build:
+	./scripts/build
+
+verify:
+	./scripts/verify.sh
+
+start:
+	./scripts/start
 
 tags:
 	gotags -R pkg > TAGS
-
-.dapper:
-	@echo Downloading dapper
-	@curl -sL https://releases.rancher.com/dapper/latest/dapper-`uname -s`-`uname -m` > .dapper.tmp
-	@@chmod +x .dapper.tmp
-	@./.dapper.tmp -v
-	@mv .dapper.tmp .dapper
-
-$(TARGETS): .dapper
-	./.dapper $@
-
-trash: .dapper
-	./.dapper -m bind trash
-
-trash-keep: .dapper
-	./.dapper -m bind trash -k
-
-deps: trash
-
-.DEFAULT_GOAL := ci
-
-.PHONY: $(TARGETS)

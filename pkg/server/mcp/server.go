@@ -28,6 +28,7 @@ type Backend interface {
 	BuildWorkspaceKubeconfig(workspaceName, versionIDFilter string) ([]byte, []string, error)
 	CollectResourceHistory(ctx context.Context, workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)
 	CheckLiveMigration(ctx context.Context, workspaceName, versionID, namespace, podName string) service.LiveMigrationCheckResult
+	GetVMPods(ctx context.Context, workspaceName, versionID, namespace, vmName string) service.VirtualMachinePodsResult
 	ImportBundles(ctx context.Context, req service.ImportBundlesRequest) (*service.ImportBundlesResult, error)
 	StartVersionSimulator(ctx context.Context, workspaceName, versionID string, waitReady bool) error
 }

@@ -47,8 +47,9 @@ type resourceHistoryInput struct {
 type liveMigrationInput struct {
 	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
 	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
-	Namespace string `json:"namespace" jsonschema:"Pod namespace"`
-	PodName   string `json:"podName" jsonschema:"virt-launcher Pod name"`
+	Namespace string `json:"namespace" jsonschema:"Namespace of the VirtualMachine or Pod"`
+	VMName    string `json:"vmName,omitempty" jsonschema:"VirtualMachine name; checks all of its virt-launcher Pods and lists its VMIM history. Provide either vmName or podName"`
+	PodName   string `json:"podName,omitempty" jsonschema:"virt-launcher Pod name; checks only this Pod. Provide either vmName or podName"`
 }
 
 type listResourcesInput struct {
@@ -275,23 +276,44 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_live_migration_check",
-		Description: "Check live migration nodeSelector compatibility for a virt-launcher Pod against all cluster nodes, plus node-to-node KubeVirt label differences.",
+		Description: "Check live migration nodeSelector compatibility against all cluster nodes, plus node-to-node KubeVirt label differences. Pass vmName (checks every virt-launcher Pod of the VM and shows its VMIM history) or podName (a single virt-launcher Pod).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)
 		ns := strings.TrimSpace(in.Namespace)
+		vmName := strings.TrimSpace(in.VMName)
 		podName := strings.TrimSpace(in.PodName)
-		if wsName == "" || verID == "" || ns == "" || podName == "" {
-			return nil, nil, fmt.Errorf("workspace, versionID, namespace, and podName are required")
+		if wsName == "" || verID == "" || ns == "" || (vmName == "" && podName == "") {
+			return nil, nil, fmt.Errorf("workspace, versionID, namespace, and either vmName or podName are required")
 		}
 		if _, err := h.backend.GetVersion(wsName, verID); err != nil {
 			return nil, nil, err
 		}
-		res := h.backend.CheckLiveMigration(ctx, wsName, verID, ns, podName)
-		if res.Error != "" {
-			return nil, nil, fmt.Errorf("%s", res.Error)
+
+		if vmName == "" {
+			res := h.backend.CheckLiveMigration(ctx, wsName, verID, ns, podName)
+			if res.Error != "" {
+				return nil, nil, fmt.Errorf("%s", res.Error)
+			}
+			return textToolResult(formatLiveMigrationMarkdown(wsName, verID, ns, res)), nil, nil
 		}
-		return textToolResult(formatLiveMigrationMarkdown(wsName, verID, ns, res)), nil, nil
+
+		if err := utils.ValidateK8sName("vmName", vmName); err != nil {
+			return nil, nil, err
+		}
+		vmPods := h.backend.GetVMPods(ctx, wsName, verID, ns, vmName)
+		if vmPods.Error != "" {
+			return nil, nil, fmt.Errorf("%s", vmPods.Error)
+		}
+		results := make([]service.LiveMigrationCheckResult, 0, len(vmPods.Pods))
+		for _, p := range vmPods.Pods {
+			res := h.backend.CheckLiveMigration(ctx, wsName, verID, ns, p.Name)
+			if res.PodName == "" {
+				res.PodName = p.Name
+			}
+			results = append(results, res)
+		}
+		return textToolResult(formatVMLiveMigrationMarkdown(wsName, verID, ns, vmPods, results)), nil, nil
 	})
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{

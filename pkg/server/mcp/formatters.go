@@ -217,9 +217,51 @@ func formatLiveMigrationMarkdown(workspace, versionID, namespace string, res ser
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Live Migration Compatibility: `%s/%s`\n\n", namespace, res.PodName)
 	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Version**: `%s`\n", workspace, versionID)
-	fmt.Fprintf(&b, "- **Pod NodeSelector Labels**: %d\n\n", len(res.NodeSelector))
+	writeLiveMigrationBody(&b, "##", res)
+	return b.String()
+}
 
-	b.WriteString("## Node Compatibility\n\n")
+func formatVMLiveMigrationMarkdown(workspace, versionID, namespace string, vm service.VirtualMachinePodsResult, results []service.LiveMigrationCheckResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Live Migration Check: VM `%s/%s`\n\n", namespace, vm.VMName)
+	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Version**: `%s`\n", workspace, versionID)
+	fmt.Fprintf(&b, "- **Pods**: %d (newest first) | **VMIM**: %d\n\n", len(vm.Pods), len(vm.Migrations))
+
+	if len(vm.Migrations) > 0 {
+		b.WriteString("## VMIM History\n\n")
+		b.WriteString("| VMIM | Created | Source Pod | Target Pod |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, m := range vm.Migrations {
+			fmt.Fprintf(&b, "| `%s` | %s | `%s` | `%s` |\n", m.Name, m.CreationTime, m.SourcePod, m.TargetPod)
+		}
+		b.WriteString("\n")
+	}
+
+	if len(results) == 0 {
+		b.WriteString("No virt-launcher pods found for this VM.\n")
+		return b.String()
+	}
+
+	for i, res := range results {
+		created := ""
+		if i < len(vm.Pods) {
+			created = vm.Pods[i].CreationTime
+		}
+		fmt.Fprintf(&b, "## Pod `%s` (created %s)\n\n", res.PodName, created)
+		if res.Error != "" {
+			fmt.Fprintf(&b, "Check failed: %s\n\n", res.Error)
+			continue
+		}
+		writeLiveMigrationBody(&b, "###", res)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func writeLiveMigrationBody(b *strings.Builder, heading string, res service.LiveMigrationCheckResult) {
+	fmt.Fprintf(b, "- **Pod NodeSelector Labels**: %d\n\n", len(res.NodeSelector))
+
+	fmt.Fprintf(b, "%s Node Compatibility\n\n", heading)
 	b.WriteString("| Node | Compatible | Missing Labels |\n")
 	b.WriteString("| --- | --- | --- |\n")
 	for _, nr := range res.NodeResults {
@@ -235,20 +277,18 @@ func formatLiveMigrationMarkdown(workspace, versionID, namespace string, res ser
 		if !nr.Matches {
 			status = "**No**"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", nr.NodeName, status, missingStr)
+		fmt.Fprintf(b, "| `%s` | %s | %s |\n", nr.NodeName, status, missingStr)
 	}
 
 	if len(res.NodeToNodeCompatibilities) > 0 {
-		b.WriteString("\n## Node-to-Node KubeVirt Label Gaps\n\n")
+		fmt.Fprintf(b, "\n%s Node-to-Node KubeVirt Label Gaps\n\n", heading)
 		for _, n2n := range res.NodeToNodeCompatibilities {
 			parts := make([]string, 0, len(n2n.MissingLabels))
 			for _, ml := range n2n.MissingLabels {
 				parts = append(parts, fmt.Sprintf("`%s=%s`", ml.Key, ml.Value))
 			}
-			fmt.Fprintf(&b, "- **`%s` → `%s`**: target missing %d label(s): %s\n",
+			fmt.Fprintf(b, "- **`%s` → `%s`**: target missing %d label(s): %s\n",
 				n2n.SourceNode, n2n.TargetNode, len(n2n.MissingLabels), strings.Join(parts, ", "))
 		}
 	}
-
-	return b.String()
 }

@@ -46,6 +46,10 @@ func (b *stubBackend) BuildWorkspaceKubeconfig(_, _ string) ([]byte, []string, e
 func (b *stubBackend) CollectResourceHistory(_ context.Context, _, _ string) ([]service.ResourceVersionResult, error) {
 	return nil, fmt.Errorf("not implemented")
 }
+func (b *stubBackend) GetVMPods(_ context.Context, _, _, _, vmName string) service.VirtualMachinePodsResult {
+	return service.VirtualMachinePodsResult{VMName: vmName, Error: "not implemented"}
+}
+
 func (b *stubBackend) CheckLiveMigration(_ context.Context, _, _, _, _ string) service.LiveMigrationCheckResult {
 	return service.LiveMigrationCheckResult{Error: "not implemented"}
 }

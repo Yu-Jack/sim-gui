@@ -13,7 +13,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 2. **Fallback (`curl`)**: If `sim_*` MCP tools are not available in this session, call the equivalent REST endpoints with `?format=markdown`:
    - List workspaces: `curl -s "http://localhost:8080/api/workspaces"`
    - Import local bundles (auto-groups `.zip.001`/`.zip.aa`, sorts chronologically into `v1/v2/v3`, auto-starts): `curl -s -X POST "http://localhost:8080/api/workspaces/import" -H "Content-Type: application/json" -d '{"paths":["/path/to/supportbundle.zip"]}'`
-   - Export merged kubeconfig: `curl -s -o /tmp/sim-<ws>.kubeconfig "http://localhost:8080/api/workspaces/<ws>/kubeconfig"`
+   - Export merged kubeconfig: `curl -s -o /tmp/sim-<ws>.kubeconfig "http://localhost:8080/api/workspaces/<ws>/kubeconfig"` (single version: `.../api/workspaces/<ws>/versions/<ver>/kubeconfig`)
    - Resource history across versions: `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/resource-history" -H "Content-Type: application/json" -d '{"resource":"<ns>/<type>/<name>"}'`
    - List VMs: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/vms"`
    - Overview: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/overview?format=markdown"`
@@ -24,7 +24,35 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - Drain Blockers: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/drain?format=markdown"`
    - Log Scanner (`query` is required): `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/logs" --data-urlencode "query=<keyword>" --data-urlencode "scope=all" --data-urlencode "format=markdown"`
 
+   - Drain with optional node scope: add `--data-urlencode "node=<node>"` to the Drain request (use `curl -sG`).
+   - Read log content (MCP `sim_read_log_tail`): `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/logs/content" --data-urlencode "path=<bundle-relative path>" --data-urlencode "tailLines=200" --data-urlencode "format=markdown"`. Alternatives to `path`: `namespace`+`podName` (+`container`) or `node`+`logFile`. Use `aroundLine`+`contextLines` or `startLine`+`endLine` instead of `tailLines` for a specific range.
+   - Resolve a VM's virt-launcher Pods (JSON): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/vm-pods" -H "Content-Type: application/json" -d '{"versionID":"<ver>","namespace":"<ns>","vmName":"<vm>"}'`
+   - Live migration check (JSON, **one Pod per request**; `podName` is required, `vmName` is not accepted): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/live-migration-check" -H "Content-Type: application/json" -d '{"versionID":"<ver>","namespace":"<ns>","podName":"<virt-launcher-pod>"}'`
+   - List resource names (MCP `sim_list_resources`; `namespace` and `resourceType` are both **required** in REST, the optional filters are `keyword` and `version`): `curl -sG "http://localhost:8080/api/workspaces/<ws>/resources" --data-urlencode "namespace=<ns>" --data-urlencode "resourceType=<type>" --data-urlencode "version=<ver>"`
+   - Resource YAML of one version: `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/resource-yaml" --data-urlencode "type=<type>" --data-urlencode "name=<name>" --data-urlencode "namespace=<ns>"`
+   - Start a version (MCP `sim_start_version`): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/start"`
+
 > Always use `curl -sG --data-urlencode` for `query`, `namespace`, and `vmName` in fallback mode to avoid shell/URL encoding bugs.
+> REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON; the `section` / `diffOnly` options exist only on the MCP tool.
+
+## MCP Tool Parameter Quick Reference
+
+The `sim_*` tools are usually **deferred**: before the first call to a tool, load its schema through tool search (e.g. query `sim-gui sim_live_migration_check`). Do not guess arguments. Every tool needs `workspace`; "Required" below lists the rest.
+
+| Tool | Required | Optional |
+| --- | --- | --- |
+| `sim_list_workspaces` | – | – |
+| `sim_import_bundles` | `paths` (array) | `workspace`, `autoStart` (default true), `waitReady` |
+| `sim_start_version` | `versionID` | `waitReady` |
+| `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`), `refresh` |
+| `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
+| `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
+| `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |
+| `sim_diagnostics_logs` | `versionID`, `query` | `scope` (`all`/`nodes`/`pods`), `node`, `namespace`, `pod`, `maxPerFile` (default 15, max 50), `maxLineLength` (default 500, `0` = untruncated), `format` |
+| `sim_read_log_tail` | `versionID`, plus a locator: `path` **or** `namespace`+`podName` (+`container`) **or** `node`+`logFile` | `tailLines`, `aroundLine`+`contextLines` (default 25, max 150), `startLine`+`endLine` (max 300 lines) |
+| `sim_list_resources` | `versionID`, `resourceType` | `namespace`, `keyword` |
+| `sim_resource_history` | `resourceType`, `name` (no `versionID`; compares all running versions) | `namespace` (omit for cluster-scoped), `section` (`all`/`spec`/`status`), `diffOnly` |
+| `sim_get_kubeconfig` | – | `versionID` (omit to merge all running versions) |
 
 ## Step-by-Step Triage Funnel
 
@@ -44,10 +72,10 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 4. **Compare a Resource Across Versions or Drop Into `kubectl`**
    - Use `sim_list_resources` to discover names for any CRD (e.g. `settings.harvesterhci.io`, `networkfilesystems.harvesterhci.io`).
    - Use `sim_resource_history` (with `section: "spec"` / `"status"` and `diffOnly: true`) to get compact unified diffs across `v1`, `v2`, `v3`.
-   - Use `sim_live_migration_check` for exact `virt-launcher` Pod `nodeSelector` vs Node label compatibility gaps.
-   - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `/tmp/sim-<workspace>.kubeconfig` and get available `--context` names, then run `kubectl --kubeconfig ... --context ...`.
+   - Use `sim_live_migration_check` (`namespace` + `vmName` or `podName`) for exact `virt-launcher` Pod `nodeSelector` vs Node label compatibility gaps.
+   - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `~/.sim-gui/data/kubeconfigs/sim-<workspace>[-<versionID>].kubeconfig` and get the file path and available `--context` names, then run `kubectl --kubeconfig ... --context ...`.
 5. **Search or Tail Raw Node & Pod Logs**
    - Call `sim_diagnostics_logs` with a targeted `query` to search across all node/pod logs, or `sim_read_log_tail` to read the trailing N lines of a specific Pod or Node log file (e.g. `kubelet.log`, `instance-manager-*`).
    - If the response indicates the bundle is not yet extracted, ask the user to open **Node Explorer** once for that version (which extracts `nodes/*.zip` into `sim-cli-code-server`).
-5. **Deep Root-Cause Hand-Off**
+6. **Deep Root-Cause Hand-Off**
    - Once the failing component is isolated, combine these structured findings with `harvester/harvester-support` playbooks (`harvester-vm-failure`, `harvester-longhorn-failure`, `harvester-maintenance-mode-failure`, `harvester-upgrade-failures`, `harvester-upgrade-v2-failures`, `harvester-managedchart-failure`, `harvester-raw-bundle`) to form the root-cause analysis and remediation steps.

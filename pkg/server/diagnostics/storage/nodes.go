@@ -9,12 +9,44 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 )
 
-func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *common.DiagnosticReport) error {
-	type lhCond struct {
-		Status  string `json:"status"`
-		Reason  string `json:"reason"`
-		Message string `json:"message"`
+type lhCond struct {
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// lhConds accepts both the legacy map form (keyed by condition type) and the
+// array form emitted by newer Longhorn versions.
+type lhConds map[string]lhCond
+
+func (c *lhConds) UnmarshalJSON(b []byte) error {
+	trimmed := strings.TrimSpace(string(b))
+	if trimmed == "null" {
+		*c = nil
+		return nil
 	}
+	if strings.HasPrefix(trimmed, "[") {
+		var arr []lhCond
+		if err := json.Unmarshal(b, &arr); err != nil {
+			return err
+		}
+		m := make(lhConds, len(arr))
+		for _, cond := range arr {
+			m[cond.Type] = cond
+		}
+		*c = m
+		return nil
+	}
+	var m map[string]lhCond
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	*c = m
+	return nil
+}
+
+func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -28,12 +60,12 @@ func analyzeLonghornNodes(raw string, data *StorageDiagnosticsData, report *comm
 				} `json:"disks"`
 			} `json:"spec"`
 			Status struct {
-				Conditions map[string]lhCond `json:"conditions"`
+				Conditions lhConds `json:"conditions"`
 				DiskStatus map[string]struct {
-					StorageMaximum   int64             `json:"storageMaximum"`
-					StorageAvailable int64             `json:"storageAvailable"`
-					StorageScheduled int64             `json:"storageScheduled"`
-					Conditions       map[string]lhCond `json:"conditions"`
+					StorageMaximum   int64   `json:"storageMaximum"`
+					StorageAvailable int64   `json:"storageAvailable"`
+					StorageScheduled int64   `json:"storageScheduled"`
+					Conditions       lhConds `json:"conditions"`
 				} `json:"diskStatus"`
 			} `json:"status"`
 		} `json:"items"`

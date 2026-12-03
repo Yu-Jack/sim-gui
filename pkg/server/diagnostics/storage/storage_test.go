@@ -144,8 +144,8 @@ func TestRunStorageDiagnostics_PVCQueryErrorMarksUnknown(t *testing.T) {
 				Stderr: "forbidden",
 				Err:    fmt.Errorf("exit status 1"),
 			},
-			"kubectl get pv -o json":                         {Stdout: `{"items": []}`},
-			"kubectl get storageclass -o json":               {Stdout: `{"items": []}`},
+			"kubectl get pv -o json":                             {Stdout: `{"items": []}`},
+			"kubectl get storageclass -o json":                   {Stdout: `{"items": []}`},
 			"kubectl get virtualmachines.kubevirt.io -A -o json": {Stdout: `{"items": []}`},
 		},
 	}
@@ -162,3 +162,25 @@ func TestRunStorageDiagnostics_PVCQueryErrorMarksUnknown(t *testing.T) {
 	}
 }
 
+func TestAnalyzeLonghornNodes_ArrayConditions(t *testing.T) {
+	raw := `{"items": [{
+		"metadata": {"name": "node-1"},
+		"spec": {"allowScheduling": true, "disks": {"d": {"path": "/data", "allowScheduling": true}}},
+		"status": {
+			"conditions": [{"type": "Ready", "status": "True"}, {"type": "Schedulable", "status": "True"}],
+			"diskStatus": {"d": {"storageMaximum": 1000, "storageAvailable": 900,
+				"conditions": [{"type": "Ready", "status": "True"}, {"type": "Schedulable", "status": "True"}]}}
+		}
+	}]}`
+	data := &StorageDiagnosticsData{}
+	report := &common.DiagnosticReport{}
+	if err := analyzeLonghornNodes(raw, data, report); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if data.Summary.LonghornNodesReady != 1 || data.Summary.DisksTotal != 1 || data.Summary.DisksUnhealthy != 0 {
+		t.Fatalf("unexpected summary: %+v", data.Summary)
+	}
+	if len(report.Findings) != 0 {
+		t.Fatalf("unexpected findings: %+v", report.Findings)
+	}
+}

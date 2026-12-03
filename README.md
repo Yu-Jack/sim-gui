@@ -26,9 +26,9 @@ Organized to follow a typical Harvester troubleshooting flow, with shared versio
 - **Interactive Node Explorer**: Built-in online VS Code (`code-server`) that automatically extracts support bundle archives and logs
 
 ### AI Agent & MCP Integration
-- **Streamable HTTP MCP Server (`/mcp`)**: Exposes 14 read-only tools (`sim_list_workspaces`, `sim_diagnostics_*`, `sim_live_migration_check`, `sim_resource_history`, `sim_read_log_tail`, `sim_get_kubeconfig`, etc.) for VS Code Copilot, Claude Code, Cursor, and other MCP clients
+- **Streamable HTTP MCP Server (`/mcp`)**: Exposes 18 tools: read-only queries (`sim_list_workspaces`, `sim_diagnostics_*`, `sim_live_migration_check`, `sim_get`, `sim_resource_history`, `sim_read_log_tail`, `sim_get_kubeconfig`, etc.) plus `sim_import_bundles` / `sim_start_version` for loading bundles and starting simulators, for VS Code Copilot, Claude Code, Cursor, and other MCP clients
 - **LLM-Ready Exports**: Every diagnostics view supports `?format=markdown`, **Copy Markdown**, and **Copy API cURL**
-- **Triage Skill**: Includes a Claude Code triage workflow in `.claude/skills/sim-gui-harvester-triage/SKILL.md`. See [docs/diagnostics-skill.md](docs/diagnostics-skill.md) for full MCP and REST API usage.
+- **Triage Skill**: Includes a Claude Code triage workflow in [`.claude/skills/sim-gui-harvester-triage/SKILL.md`](.claude/skills/sim-gui-harvester-triage/SKILL.md), which also documents every MCP tool's parameters and the equivalent REST `curl` fallbacks.
 
 ### Utilities & Architecture
 - **Kubeconfig Export**: Export a merged kubeconfig across active versions (support bundles and runtime clusters) for `kubectl` or `k9s`

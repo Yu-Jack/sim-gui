@@ -23,12 +23,12 @@ jobs:
           cache: yarn
           cache-dependency-path: ui/yarn.lock
 
-      - name: Lint and Build UI
+      - name: Install UI dependencies
         working-directory: ui
-        run: |
-          yarn install --frozen-lockfile
-          yarn lint
-          yarn build
+        run: yarn install --frozen-lockfile
+
+      - name: Verify UI (boundaries, lint, build)
+        run: scripts/verify.sh --ui-only
 
       - name: Embed UI assets
         run: |
@@ -41,8 +41,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run Go unit tests
-        run: go test -short -v -count=1 . ./pkg/...
+      - name: Verify Go backend (boundaries, build, vet, race tests, deadcode)
+        run: scripts/verify.sh --backend-only
 
-      - name: Verify Go build
-        run: go build ./...
+      - name: Run Claude hook tests
+        run: python3 -m unittest discover -s .claude/hooks -p 'test_*.py' -v

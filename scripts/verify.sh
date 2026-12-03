@@ -3,20 +3,25 @@ set -euo pipefail
 
 # sim-gui pre-commit verification script
 # Usage:
-#   .github/skills/sim-gui-dev-checklist/scripts/verify.sh [--ui] [--skip-deadcode]
+#   scripts/verify.sh [--ui|--backend-only|--ui-only] [--skip-deadcode]
 
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$ROOT_DIR"
 
 RUN_UI=false
+RUN_BACKEND=true
+UI_ONLY=false
+BACKEND_ONLY=false
 SKIP_DEADCODE=false
 
 for arg in "$@"; do
   case "$arg" in
     --ui) RUN_UI=true ;;
+    --backend-only) BACKEND_ONLY=true ;;
+    --ui-only) UI_ONLY=true ;;
     --skip-deadcode) SKIP_DEADCODE=true ;;
     -h|--help)
-      echo "Usage: $0 [--ui] [--skip-deadcode]"
+      echo "Usage: $0 [--ui|--backend-only|--ui-only] [--skip-deadcode]"
       exit 0
       ;;
     *)
@@ -26,10 +31,21 @@ for arg in "$@"; do
   esac
 done
 
+if [[ "$BACKEND_ONLY" == "true" && ( "$UI_ONLY" == "true" || "$RUN_UI" == "true" ) ]]; then
+  echo "ERROR: --backend-only cannot be combined with --ui or --ui-only." >&2
+  exit 2
+fi
+if [[ "$UI_ONLY" == "true" ]]; then
+  RUN_BACKEND=false
+  RUN_UI=true
+fi
+
 MODULE="github.com/Yu-Jack/sim-gui"
 
+if [[ "$RUN_BACKEND" == "true" ]]; then
 echo "==> [1/5] Checking package dependency boundaries..."
 BOUNDARY_ERR=0
+PACKAGE_IMPORTS="$(go list -f '{{.ImportPath}}{{"\t"}}{{range .Imports}}{{.}} {{end}}' . ./pkg/...)"
 while IFS=$'\t' read -r pkg imports; do
   for imp in $imports; do
     case "$pkg" in
@@ -65,7 +81,7 @@ while IFS=$'\t' read -r pkg imports; do
         ;;
     esac
   done
-done < <(go list -f '{{.ImportPath}}{{"\t"}}{{range .Imports}}{{.}} {{end}}' . ./pkg/...)
+done <<< "$PACKAGE_IMPORTS"
 
 if [[ "$BOUNDARY_ERR" -ne 0 ]]; then
   echo "FAIL: package dependency boundary violations detected."
@@ -94,9 +110,10 @@ else
   fi
   echo "OK: 0 unreachable functions."
 fi
+fi
 
 echo "==> [5/5] Frontend boundary, lint & build check..."
-if [[ "$RUN_UI" == "false" ]]; then
+if [[ "$RUN_UI" == "false" && "$BACKEND_ONLY" == "false" ]]; then
   if git status --porcelain -- ui/ 2>/dev/null | grep -q .; then
     RUN_UI=true
   fi
@@ -113,7 +130,7 @@ if [[ "$RUN_UI" == "true" ]]; then
   npm --prefix ui run build
   echo "OK: frontend boundary, lint & build passed."
 else
-  echo "SKIP: no ui/ changes detected (pass --ui to force)."
+  echo "SKIP: frontend checks not requested (pass --ui to force)."
 fi
 
 echo "ALL CHECKS PASSED."

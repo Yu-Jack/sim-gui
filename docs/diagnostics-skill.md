@@ -1,6 +1,6 @@
 # sim-gui Diagnostics API, MCP Server & AI Skill Integration
 
-`sim-gui` exposes both a **Streamable HTTP MCP server (`/mcp`)** and a **RESTful Diagnostics API (`/api/...`)** designed to work alongside troubleshooting Skills (such as `.github/skills/sim-gui-harvester-triage/SKILL.md` and [harvester/harvester-support](https://github.com/harvester/harvester-support)).
+`sim-gui` exposes both a **Streamable HTTP MCP server (`/mcp`)** and a **RESTful Diagnostics API (`/api/...`)** designed to work alongside troubleshooting Skills (such as `.claude/skills/sim-gui-harvester-triage/SKILL.md` and [harvester/harvester-support](https://github.com/harvester/harvester-support)).
 
 Instead of having an AI agent run 10–15 sequential `kubectl` commands and parse noisy YAML, the agent calls `sim-gui` via MCP (or falls back to `curl`) for fast, denoised triage and then drills into specific resources or raw logs.
 

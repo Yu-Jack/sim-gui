@@ -86,7 +86,8 @@ func formatDiagnosticResult(report *diagnostics.DiagnosticReport, format string)
 		if err != nil {
 			return nil, nil, err
 		}
-		return textToolResult(string(raw)), nil, nil
+		// Also expose the report as structuredContent so agents can consume fields directly.
+		return textToolResult(string(raw)), report, nil
 	}
 	return textToolResult(diagnostics.FormatMarkdown(report)), nil, nil
 }

@@ -44,7 +44,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 | `sim_list_workspaces` | – | – |
 | `sim_import_bundles` | `paths` (array) | `workspace`, `autoStart` (default true), `waitReady` |
 | `sim_start_version` | `versionID` | `waitReady` |
-| `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`), `refresh` |
+| `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`; `json` on diagnostics tools also returns MCP `structuredContent`), `refresh` |
 | `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
 | `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
 | `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |

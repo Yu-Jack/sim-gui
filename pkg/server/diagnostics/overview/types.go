@@ -44,6 +44,7 @@ type NodeOverview struct {
 	Roles          []string `json:"roles"`
 	KubeletVersion string   `json:"kubeletVersion"`
 	OSImage        string   `json:"osImage"`
+	KernelVersion  string   `json:"kernelVersion"`
 	Pressures      []string `json:"pressures"`
 	Taints         []string `json:"taints"`
 	ReadyMessage   string   `json:"readyMessage,omitempty"`

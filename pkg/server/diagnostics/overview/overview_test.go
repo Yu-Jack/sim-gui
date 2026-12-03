@@ -23,7 +23,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 							"metadata": {"name": "node-1", "labels": {"node-role.kubernetes.io/control-plane": "true"}},
 							"spec": {"unschedulable": false},
 							"status": {
-								"nodeInfo": {"kubeletVersion": "v1.33.5+rke2r1", "osImage": "SLE Micro"},
+								"nodeInfo": {"kubeletVersion": "v1.33.5+rke2r1", "osImage": "SLE Micro", "kernelVersion": "6.4.0-150600.23.25-default"},
 								"conditions": [{"type": "Ready", "status": "True"}]
 							}
 						},
@@ -179,7 +179,7 @@ func TestRunOverview_CriticalClusterAndMarkdown(t *testing.T) {
 	}
 
 	md := common.FormatMarkdown(report)
-	for _, needle := range []string{"# Harvester Diagnostics: overview", "v1.7.2", "node-2", "broken-pod", "pvc-faulted", "vm-stuck", "hvst-upgrade-abc"} {
+	for _, needle := range []string{"# Harvester Diagnostics: overview", "v1.7.2", "node-2", "broken-pod", "pvc-faulted", "vm-stuck", "hvst-upgrade-abc", "| OS Image | Kernel |", "SLE Micro", "`6.4.0-150600.23.25-default`"} {
 		if !strings.Contains(md, needle) {
 			t.Errorf("expected markdown output to contain %q", needle)
 		}

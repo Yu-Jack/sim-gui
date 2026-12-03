@@ -27,6 +27,7 @@ func analyzeNodes(raw string, data *OverviewData, report *common.DiagnosticRepor
 				NodeInfo struct {
 					KubeletVersion string `json:"kubeletVersion"`
 					OSImage        string `json:"osImage"`
+					KernelVersion  string `json:"kernelVersion"`
 				} `json:"nodeInfo"`
 				Conditions []struct {
 					Type    string `json:"type"`
@@ -49,6 +50,7 @@ func analyzeNodes(raw string, data *OverviewData, report *common.DiagnosticRepor
 			Roles:          extractNodeRoles(item.Metadata.Labels),
 			KubeletVersion: item.Status.NodeInfo.KubeletVersion,
 			OSImage:        item.Status.NodeInfo.OSImage,
+			KernelVersion:  item.Status.NodeInfo.KernelVersion,
 			Pressures:      []string{},
 			Taints:         []string{},
 		}

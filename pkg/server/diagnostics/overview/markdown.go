@@ -36,8 +36,8 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 
 	if len(ov.Nodes) > 0 {
 		b.WriteString("\n### Nodes\n\n")
-		b.WriteString("| Node | Status | Schedulable | Roles | Kubelet | Pressures |\n")
-		b.WriteString("| --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Node | Status | Schedulable | Roles | Kubelet | OS Image | Kernel | Pressures |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, n := range ov.Nodes {
 			status := "Ready"
 			if !n.Ready {
@@ -55,8 +55,9 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 			if len(n.Roles) > 0 {
 				roles = strings.Join(n.Roles, ",")
 			}
-			fmt.Fprintf(b, "| `%s` | %s | %s | %s | `%s` | %s |\n",
-				n.Name, status, sched, roles, n.KubeletVersion, pressures)
+			fmt.Fprintf(b, "| `%s` | %s | %s | %s | `%s` | %s | `%s` | %s |\n",
+				n.Name, status, sched, roles, n.KubeletVersion,
+				common.DefaultString(n.OSImage, "-"), common.DefaultString(n.KernelVersion, "-"), pressures)
 		}
 	}
 

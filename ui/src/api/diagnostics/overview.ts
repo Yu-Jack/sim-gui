@@ -38,6 +38,7 @@ export interface NodeOverview {
   roles: string[];
   kubeletVersion: string;
   osImage: string;
+  kernelVersion?: string;
   pressures: string[];
   taints: string[];
   readyMessage?: string;

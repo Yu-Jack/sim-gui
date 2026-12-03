@@ -18,6 +18,8 @@ export const OverviewNodesTab: React.FC<OverviewNodesTabProps> = ({
         <th className="px-4 py-2.5 text-left">Status</th>
         <th className="px-4 py-2.5 text-left">Roles</th>
         <th className="px-4 py-2.5 text-left">Kubelet</th>
+        <th className="px-4 py-2.5 text-left">OS Image</th>
+        <th className="px-4 py-2.5 text-left">Kernel</th>
         <th className="px-4 py-2.5 text-left">Pressures / Taints</th>
       </tr>
     </thead>
@@ -46,6 +48,10 @@ export const OverviewNodesTab: React.FC<OverviewNodesTabProps> = ({
           </td>
           <td className="px-4 py-2.5 text-xs text-gray-600">{n.roles.join(', ') || '-'}</td>
           <td className="px-4 py-2.5 font-mono text-xs text-gray-600">{n.kubeletVersion}</td>
+          <td className="px-4 py-2.5 text-xs text-gray-600 whitespace-nowrap">{n.osImage || '-'}</td>
+          <td className="px-4 py-2.5 font-mono text-xs text-gray-600 whitespace-nowrap">
+            {n.kernelVersion || '-'}
+          </td>
           <td className="px-4 py-2.5 text-xs text-gray-600">
             {n.pressures.length > 0 && (
               <span className="text-red-700 font-medium mr-2">{n.pressures.join(', ')}</span>

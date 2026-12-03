@@ -412,3 +412,32 @@ func TestAnalyzeVMs_StoppedButShouldBeRunning(t *testing.T) {
 		t.Fatalf("unexpected findings: %+v", report.Findings)
 	}
 }
+
+func TestOverviewMarkdown_TrimsRoutineNoise(t *testing.T) {
+	report := &common.DiagnosticReport{
+		Module: "overview",
+		BundleContext: &common.BundleContext{
+			VersionType:           "support-bundle",
+			CollectedNamespaces:   []string{"default", "harvester-system", "longhorn-system"},
+			UncollectedNamespaces: []string{"team-a"},
+		},
+		Data: &OverviewData{Upgrades: []UpgradeOverview{
+			{Name: "hvst-upgrade-4", Version: "v1.8.0", State: "Succeeded", Completed: true},
+			{Name: "hvst-upgrade-3", Version: "v1.7.1", State: "Succeeded", Completed: true},
+			{Name: "hvst-upgrade-2", Version: "v1.7.0", State: "Failed", Failed: true, Message: "node drain timed out"},
+			{Name: "hvst-upgrade-1", Version: "v1.6.0", State: "Succeeded", Completed: true},
+		}},
+	}
+	md := common.FormatMarkdown(report)
+
+	for _, want := range []string{"hvst-upgrade-4", "hvst-upgrade-2", "2 older succeeded upgrades hidden", "**Collected Namespaces**: 3", "`team-a`"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown should contain %q:\n%s", want, md)
+		}
+	}
+	for _, unwanted := range []string{"hvst-upgrade-3", "hvst-upgrade-1", "`harvester-system`"} {
+		if strings.Contains(md, unwanted) {
+			t.Errorf("markdown should not contain %q:\n%s", unwanted, md)
+		}
+	}
+}

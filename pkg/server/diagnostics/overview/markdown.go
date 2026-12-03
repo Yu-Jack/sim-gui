@@ -104,9 +104,19 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 		b.WriteString("\n### Harvester Upgrades\n\n")
 		b.WriteString("| Name | Version | State | Message |\n")
 		b.WriteString("| --- | --- | --- | --- |\n")
-		for _, u := range ov.Upgrades {
+		// Upgrades are sorted newest target version first. Older upgrades that
+		// completed are routine history; keep them in JSON but not in Markdown.
+		hidden := 0
+		for i, u := range ov.Upgrades {
+			if i > 0 && u.Completed && !u.Failed {
+				hidden++
+				continue
+			}
 			fmt.Fprintf(b, "| `%s` | `%s` | %s | %s |\n",
 				u.Name, u.Version, u.State, u.Message)
+		}
+		if hidden > 0 {
+			fmt.Fprintf(b, "\n_%d older succeeded upgrades hidden (see JSON `data.upgrades`)._\n", hidden)
 		}
 	}
 

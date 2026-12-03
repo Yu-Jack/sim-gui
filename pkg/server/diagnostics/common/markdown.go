@@ -42,9 +42,10 @@ func FormatMarkdown(report *DiagnosticReport) string {
 			fmt.Fprintf(&b, "- **Extracted Bundle Dir**: `%s` (podLogs=%v, nodeLogs=%v)\n",
 				report.BundleContext.ExtractedDir, report.BundleContext.HasPodLogs, report.BundleContext.HasNodeLogs)
 		}
+		// Only the count of collected namespaces: the full list repeats on every
+		// call and is rarely actionable (JSON bundleContext.collectedNamespaces has it).
 		if len(report.BundleContext.CollectedNamespaces) > 0 {
-			fmt.Fprintf(&b, "- **Collected Namespaces (%d)**: `%s`\n",
-				len(report.BundleContext.CollectedNamespaces), strings.Join(report.BundleContext.CollectedNamespaces, "`, `"))
+			fmt.Fprintf(&b, "- **Collected Namespaces**: %d\n", len(report.BundleContext.CollectedNamespaces))
 		}
 		if len(report.BundleContext.UncollectedNamespaces) > 0 {
 			fmt.Fprintf(&b, "- **Uncollected Namespaces (%d)**: `%s`\n",

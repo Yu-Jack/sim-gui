@@ -12,6 +12,28 @@ export interface DiagnosticFinding {
   suggestion?: string;
 }
 
+export type SchedulingMismatchKind = 'nodeSelector' | 'nodeAffinity' | 'taint' | 'unschedulable';
+
+/** One hard scheduling constraint a node fails for a pod (mirrors common.SchedulingMismatch). */
+export interface SchedulingMismatch {
+  kind: SchedulingMismatchKind;
+  key?: string;
+  operator?: string;
+  values?: string[];
+  effect?: string;
+  actual?: string;
+  missing?: boolean;
+  term?: number;
+}
+
+export interface NodeSchedulingResult {
+  nodeName: string;
+  fits: boolean;
+  mismatches?: SchedulingMismatch[];
+  /** not-ready/unreachable taints skipped because the node reports Ready=True (simulator artifact). */
+  ignoredTaints?: string[];
+}
+
 export interface FindingCounts {
   critical: number;
   warning: number;

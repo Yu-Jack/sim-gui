@@ -178,7 +178,11 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                 [
                   { id: 'topology', label: 'Topology', icon: Share2 },
                   { id: 'storage', label: `Storage Chain (${volumes.length})`, icon: HardDrive },
-                  { id: 'pods', label: `Pods (${pods.length}) & Migrations (${migrations.length})`, icon: Box },
+                  {
+                    id: 'pods',
+                    label: `Pods (${pods.length}) & Migrations (${migrations.length})${data.scheduling?.length ? ' · Unscheduled' : ''}`,
+                    icon: Box,
+                  },
                   { id: 'networks', label: `Networks (${networks.length})`, icon: Network },
                   { id: 'devices', label: `Host Devices (${hostDevices.length})`, icon: Cpu },
                   { id: 'events', label: `Events (${events.length})`, icon: Bell },
@@ -234,6 +238,7 @@ export const VMInspector: React.FC<VMInspectorProps> = ({
                   vmName={data.vm.name}
                   pods={pods}
                   migrations={migrations}
+                  scheduling={data.scheduling}
                   onOpenMigration={onOpenMigration}
                   onOpenLogs={onOpenLogs}
                   onViewResourceYaml={onViewResourceYaml}

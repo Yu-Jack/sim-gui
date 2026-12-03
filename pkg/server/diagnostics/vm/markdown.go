@@ -88,6 +88,34 @@ func (vmData *VMInspectorData) WriteMarkdown(b *strings.Builder) {
 		}
 	}
 
+	for _, s := range vmData.Scheduling {
+		fmt.Fprintf(b, "\n### Scheduling Analysis: `%s`\n\n", s.PodName)
+		if len(s.BlockingOnAllNodes) > 0 {
+			reasons := make([]string, 0, len(s.BlockingOnAllNodes))
+			for _, m := range s.BlockingOnAllNodes {
+				reasons = append(reasons, "`"+m.String()+"`")
+			}
+			fmt.Fprintf(b, "- **Blocking on every node**: %s\n\n", strings.Join(reasons, ", "))
+		}
+		b.WriteString("| Node | Fits | Unsatisfied Constraints | Ignored Taints |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, n := range s.Nodes {
+			reasons := make([]string, 0, len(n.Mismatches))
+			for _, m := range n.Mismatches {
+				reasons = append(reasons, "`"+m.String()+"`")
+			}
+			fits := "no"
+			if n.Fits {
+				fits = "yes"
+			}
+			ignored := "-"
+			if len(n.IgnoredTaints) > 0 {
+				ignored = "`" + strings.Join(n.IgnoredTaints, "`, `") + "` (node Ready)"
+			}
+			fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n", n.NodeName, fits, common.DefaultString(strings.Join(reasons, "<br>"), "-"), ignored)
+		}
+	}
+
 	if len(vmData.Migrations) > 0 {
 		b.WriteString("\n### Live Migrations\n\n")
 		b.WriteString("| Migration | Phase | Source → Target | Failure Reason |\n")

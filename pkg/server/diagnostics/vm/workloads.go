@@ -7,18 +7,18 @@ import (
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
+	corev1 "k8s.io/api/core/v1"
 )
 
-func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *common.DiagnosticReport, podNames map[string]struct{}) error {
+// parseVMPods fills data.Pods and records the spec of every unscheduled Pending pod in pendingSpecs.
+func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *common.DiagnosticReport, podNames map[string]struct{}, pendingSpecs map[string]corev1.PodSpec) error {
 	type podList struct {
 		Items []struct {
 			Metadata struct {
 				Name              string `json:"name"`
 				CreationTimestamp string `json:"creationTimestamp"`
 			} `json:"metadata"`
-			Spec struct {
-				NodeName string `json:"nodeName"`
-			} `json:"spec"`
+			Spec   corev1.PodSpec `json:"spec"`
 			Status struct {
 				Phase             string `json:"phase"`
 				Reason            string `json:"reason"`
@@ -46,7 +46,7 @@ func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *common.Di
 		}
 		var list podList
 		if err := json.Unmarshal([]byte(raw), &list); err != nil {
-			continue
+			return fmt.Errorf("parse virt-launcher pods: %w", err)
 		}
 		for _, item := range list.Items {
 			if _, seen := podNames[item.Metadata.Name]; seen {
@@ -91,6 +91,9 @@ func parseVMPods(harvRaw, kvRaw string, data *VMInspectorData, report *common.Di
 				CreationTimestamp: item.Metadata.CreationTimestamp,
 			}
 			data.Pods = append(data.Pods, p)
+			if p.Phase == "Pending" && p.NodeName == "" {
+				pendingSpecs[p.Name] = item.Spec
+			}
 
 			if p.Phase == "Failed" || p.Phase == "Pending" || isCritical || (p.Phase == "Running" && total > 0 && ready < total) {
 				sev := common.SeverityWarning

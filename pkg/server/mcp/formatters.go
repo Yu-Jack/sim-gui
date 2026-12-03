@@ -259,25 +259,41 @@ func formatVMLiveMigrationMarkdown(workspace, versionID, namespace string, vm se
 }
 
 func writeLiveMigrationBody(b *strings.Builder, heading string, res service.LiveMigrationCheckResult) {
-	fmt.Fprintf(b, "- **Pod NodeSelector Labels**: %d\n\n", len(res.NodeSelector))
+	affinityTerms := 0
+	if res.NodeAffinity != nil {
+		affinityTerms = len(res.NodeAffinity.NodeSelectorTerms)
+	}
+	fmt.Fprintf(b, "- **Pod NodeSelector Labels**: %d | **Required NodeAffinity Terms**: %d\n", len(res.NodeSelector), affinityTerms)
+	if blocking := res.BlockingOnAllNodes; len(blocking) > 0 {
+		parts := make([]string, 0, len(blocking))
+		for _, m := range blocking {
+			parts = append(parts, "`"+m.String()+"`")
+		}
+		fmt.Fprintf(b, "- **Blocking on every node**: %s\n", strings.Join(parts, ", "))
+	}
+	b.WriteString("\n")
 
-	fmt.Fprintf(b, "%s Node Compatibility\n\n", heading)
-	b.WriteString("| Node | Compatible | Missing Labels |\n")
-	b.WriteString("| --- | --- | --- |\n")
+	fmt.Fprintf(b, "%s Node Compatibility (nodeSelector, required affinity, taints, cordon)\n\n", heading)
+	b.WriteString("| Node | Compatible | Unsatisfied Constraints | Ignored Taints |\n")
+	b.WriteString("| --- | --- | --- | --- |\n")
 	for _, nr := range res.NodeResults {
 		missingStr := "None"
-		if len(nr.MissingLabels) > 0 {
-			parts := make([]string, 0, len(nr.MissingLabels))
-			for _, ml := range nr.MissingLabels {
-				parts = append(parts, fmt.Sprintf("`%s=%s`", ml.Key, ml.Value))
+		if len(nr.Mismatches) > 0 {
+			parts := make([]string, 0, len(nr.Mismatches))
+			for _, m := range nr.Mismatches {
+				parts = append(parts, "`"+m.String()+"`")
 			}
 			missingStr = strings.Join(parts, ", ")
 		}
 		status := "Yes"
-		if !nr.Matches {
+		if !nr.Fits {
 			status = "**No**"
 		}
-		fmt.Fprintf(b, "| `%s` | %s | %s |\n", nr.NodeName, status, missingStr)
+		ignored := "-"
+		if len(nr.IgnoredTaints) > 0 {
+			ignored = "`" + strings.Join(nr.IgnoredTaints, "`, `") + "` (node Ready)"
+		}
+		fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n", nr.NodeName, status, missingStr, ignored)
 	}
 
 	if len(res.NodeToNodeCompatibilities) > 0 {

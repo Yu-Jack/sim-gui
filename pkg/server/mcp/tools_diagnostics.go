@@ -70,7 +70,7 @@ func (h *handler) registerDiagnosticTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_vm",
-		Description: "Run VM 360° Inspector for a specific VirtualMachine linking VM, VMI, KubeVirt config, virt-launcher pods, migrations, PVC -> Longhorn Volume chain, Multus NADs, and events.",
+		Description: "Run VM 360° Inspector for a specific VirtualMachine linking VM, VMI, KubeVirt config, virt-launcher pods (with per-node scheduling analysis for Pending unscheduled pods), migrations, PVC -> Longhorn Volume chain, Multus NADs, and events.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in vmInspectorInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, func(exec executor.Executor, version model.Version, wsName string) (*diagnostics.DiagnosticReport, error) {
 			return diagnostics.RunVMInspector(exec, version, wsName, strings.TrimSpace(in.Namespace), strings.TrimSpace(in.VMName))

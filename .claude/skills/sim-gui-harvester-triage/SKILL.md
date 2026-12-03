@@ -64,7 +64,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
      - Overall status, Harvester/K8s versions, and **Collected vs Uncollected Namespaces** (do not treat resources in uncollected namespaces as missing on the real cluster).
      - Critical/Warning findings across Nodes, Pods, Longhorn Volumes, VMs, Upgrades, and Warning Events.
 3. **Drill Down Based on Findings**
-   - **VM / Live Migration issue**: Call `sim_list_vms` → `sim_diagnostics_vm` for the affected VM. Check `evictionStrategy`, `kubeVirtConfig.cpuModel`, PVC → Longhorn Volume health, and Multus NAD status.
+   - **VM / Live Migration issue**: Call `sim_list_vms` → `sim_diagnostics_vm` for the affected VM. Check `evictionStrategy`, `kubeVirtConfig.cpuModel`, PVC → Longhorn Volume health, and Multus NAD status. For an unscheduled `Pending` virt-launcher Pod (e.g. `ErrorUnschedulable`), `sim_diagnostics_vm` adds a **Scheduling Analysis** table (per-node unsatisfied nodeSelector / required node affinity / taint / cordon constraints, plus **Blocking on every node**) and a `scheduling` finding; resources and volume topology are not evaluated.
    - **Storage / Longhorn issue**: Call `sim_diagnostics_storage`. Note any full/unschedulable disks, faulted/degraded volumes, and failed/mismatched replicas along with their `instanceManagerName`.
    - **Node stuck in Maintenance Mode / Drain**: Call `sim_diagnostics_drain`. Check potential last-replica VM risks, zero-disruption PDBs and their matching nodes, active VMIMs, and un-evicted pods. A risk is not a confirmed blocker; verify replica health and eviction events, and heed incomplete-check reasons and uncollected namespaces.
    - **Upgrade failure / stuck**: Call `sim_diagnostics_upgrade`. Inspect V1 Upgrade CR node stages, V2 `UpgradePlan` phase, `ManagedChart` `nonReadyResources`, and failed upgrade Jobs.
@@ -72,7 +72,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 4. **Compare a Resource Across Versions or Drop Into `kubectl`**
    - Use `sim_list_resources` to discover names for any CRD (e.g. `settings.harvesterhci.io`, `networkfilesystems.harvesterhci.io`).
    - Use `sim_resource_history` (with `section: "spec"` / `"status"` and `diffOnly: true`) to get compact unified diffs across `v1`, `v2`, `v3`.
-   - Use `sim_live_migration_check` (`namespace` + `vmName` or `podName`) for exact `virt-launcher` Pod `nodeSelector` vs Node label compatibility gaps.
+   - Use `sim_live_migration_check` (`namespace` + `vmName` or `podName`) to check a `virt-launcher` Pod's nodeSelector, required node affinity, taints, and cordon state against every Node (REST JSON: `nodeResults[].fits` / `mismatches` / `ignoredTaints`, plus `blockingOnAllNodes` and `nodeAffinity`). `not-ready`/`unreachable` taints on Nodes that report `Ready=True` are listed as ignored (simulator artifact), not as blockers.
    - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `~/.sim-gui/data/kubeconfigs/sim-<workspace>[-<versionID>].kubeconfig` and get the file path and available `--context` names, then run `kubectl --kubeconfig ... --context ...`.
 5. **Search or Tail Raw Node & Pod Logs**
    - Call `sim_diagnostics_logs` with a targeted `query` to search across all node/pod logs, or `sim_read_log_tail` to read the trailing N lines of a specific Pod or Node log file (e.g. `kubelet.log`, `instance-manager-*`).

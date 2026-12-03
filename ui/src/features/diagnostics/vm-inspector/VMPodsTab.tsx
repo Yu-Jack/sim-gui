@@ -1,13 +1,15 @@
 import React from 'react';
-import type { VMPodInfo, VMMigrationInfo } from '../../../api';
+import type { VMPodInfo, VMMigrationInfo, VMPodScheduling } from '../../../api';
 import type { LogScanSelection, VMSelection } from '../../../types';
 import { ResourceYamlLink, type ResourceYamlTarget } from '../../../components/ResourceYamlDrawer';
+import { SchedulingNodeTable } from '../../../components/SchedulingNodeTable';
 
 interface VMPodsTabProps {
   vmNamespace: string;
   vmName: string;
   pods: VMPodInfo[];
   migrations: VMMigrationInfo[];
+  scheduling?: VMPodScheduling[];
   onOpenMigration?: (selection: VMSelection) => void;
   onOpenLogs?: (selection: LogScanSelection) => void;
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
@@ -18,6 +20,7 @@ export const VMPodsTab: React.FC<VMPodsTabProps> = ({
   vmName,
   pods,
   migrations,
+  scheduling,
   onOpenMigration,
   onOpenLogs,
   onViewResourceYaml,
@@ -80,6 +83,20 @@ export const VMPodsTab: React.FC<VMPodsTabProps> = ({
         </table>
       )}
     </div>
+
+    {scheduling?.map((s) => (
+      <div key={s.podName}>
+        <div className="px-4 py-2 bg-gray-50 text-xs font-semibold text-gray-700">
+          Scheduling Analysis: <span className="font-mono">{s.podName}</span>
+          <span className="ml-2 font-normal text-gray-500">
+            (nodeSelector, required node affinity, taints, cordon; resources and volumes are not evaluated)
+          </span>
+        </div>
+        <div className="p-4">
+          <SchedulingNodeTable nodes={s.nodes} blockingOnAllNodes={s.blockingOnAllNodes} />
+        </div>
+      </div>
+    ))}
 
     <div>
       <div className="px-4 py-2 bg-gray-50 flex items-center justify-between gap-2">

@@ -1,5 +1,6 @@
 import { httpClient } from '../http';
 import { buildDiagnosticApiUrl, fetchDiagnostic, fetchDiagnosticMarkdown } from './types';
+import type { NodeSchedulingResult, SchedulingMismatch } from './types';
 
 export interface VMCondition {
   type: string;
@@ -279,7 +280,15 @@ export interface VMInspectorData {
   volumes: VMVolumeChain[];
   networks: VMNetworkInfo[];
   hostDevices?: VMHostDeviceChain[];
+  scheduling?: VMPodScheduling[];
   events: VMEventInfo[];
+}
+
+/** Why an unscheduled virt-launcher pod cannot be placed on each node. */
+export interface VMPodScheduling {
+  podName: string;
+  nodes: NodeSchedulingResult[];
+  blockingOnAllNodes?: SchedulingMismatch[];
 }
 
 export interface VMInventory {

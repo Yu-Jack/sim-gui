@@ -1,4 +1,5 @@
 import { httpClient } from './http';
+import type { NodeSchedulingResult, SchedulingMismatch } from './diagnostics/types';
 
 export interface ResourceHistoryResult {
   versionID: string;
@@ -67,10 +68,11 @@ export const getResourceYaml = async (
   return response.data;
 };
 
-export interface NodeCompatibilityResult {
-  nodeName: string;
-  matches: boolean;
-  missingLabels: Array<{ key: string; value: string }>;
+export interface NodeAffinitySelector {
+  nodeSelectorTerms: Array<{
+    matchExpressions?: Array<{ key: string; operator: string; values?: string[] }>;
+    matchFields?: Array<{ key: string; operator: string; values?: string[] }>;
+  }>;
 }
 
 export interface NodeToNodeCompatibility {
@@ -102,7 +104,9 @@ export interface VirtualMachinePodsResult {
 export interface LiveMigrationCheckResult {
   podName: string;
   nodeSelector?: Record<string, string>;
-  nodeResults: NodeCompatibilityResult[];
+  nodeAffinity?: NodeAffinitySelector;
+  nodeResults: NodeSchedulingResult[];
+  blockingOnAllNodes?: SchedulingMismatch[];
   nodeToNodeCompatibilities?: NodeToNodeCompatibility[];
   error?: string;
 }

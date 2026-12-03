@@ -264,7 +264,16 @@ type VMInspectorData struct {
 	Volumes        []VMVolumeChain            `json:"volumes"`
 	Networks       []VMNetworkInfo            `json:"networks"`
 	HostDevices    []VMHostDeviceChain        `json:"hostDevices,omitempty"`
+	Scheduling     []VMPodScheduling          `json:"scheduling,omitempty"`
 	Events         []VMEventInfo              `json:"events"`
+}
+
+// VMPodScheduling explains why an unscheduled virt-launcher pod cannot be placed on each node.
+type VMPodScheduling struct {
+	PodName string                        `json:"podName"`
+	Nodes   []common.NodeSchedulingResult `json:"nodes"`
+	// BlockingOnAllNodes lists constraints that no node satisfies; empty when nodes fail for different reasons.
+	BlockingOnAllNodes []common.SchedulingMismatch `json:"blockingOnAllNodes,omitempty"`
 }
 
 type VMInventory struct {

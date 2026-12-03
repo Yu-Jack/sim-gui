@@ -2,19 +2,25 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
-	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
 )
 
 type LiveMigrationCheckResult struct {
-	PodName                   string                    `json:"podName"`
-	NodeSelector              map[string]string         `json:"nodeSelector,omitempty"`
-	NodeResults               []NodeCompatibilityResult `json:"nodeResults"`
-	NodeToNodeCompatibilities []NodeToNodeCompatibility `json:"nodeToNodeCompatibilities"`
-	Error                     string                    `json:"error,omitempty"`
+	PodName      string                    `json:"podName"`
+	NodeSelector map[string]string         `json:"nodeSelector,omitempty"`
+	NodeAffinity *corev1.NodeSelector      `json:"nodeAffinity,omitempty"`
+	NodeResults  []NodeCompatibilityResult `json:"nodeResults"`
+	// BlockingOnAllNodes lists constraints no node satisfies; empty when at least one node fits.
+	BlockingOnAllNodes        []common.SchedulingMismatch `json:"blockingOnAllNodes,omitempty"`
+	NodeToNodeCompatibilities []NodeToNodeCompatibility   `json:"nodeToNodeCompatibilities"`
+	Error                     string                      `json:"error,omitempty"`
 }
 
 type NodeToNodeCompatibility struct {
@@ -23,34 +29,13 @@ type NodeToNodeCompatibility struct {
 	MissingLabels []MissingLabel `json:"missingLabels"`
 }
 
-type NodeCompatibilityResult struct {
-	NodeName      string         `json:"nodeName"`
-	Matches       bool           `json:"matches"`
-	MissingLabels []MissingLabel `json:"missingLabels"`
-}
+// NodeCompatibilityResult reports whether the pod's hard scheduling constraints
+// (nodeSelector, required node affinity, taints, cordon) fit a node.
+type NodeCompatibilityResult = common.NodeSchedulingResult
 
 type MissingLabel struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
-}
-
-type PodSpec struct {
-	Spec struct {
-		NodeSelector map[string]string `yaml:"nodeSelector"`
-	} `yaml:"spec"`
-	Metadata struct {
-		Name      string `yaml:"name"`
-		Namespace string `yaml:"namespace"`
-	} `yaml:"metadata"`
-}
-
-type NodeList struct {
-	Items []struct {
-		Metadata struct {
-			Name   string            `yaml:"name"`
-			Labels map[string]string `yaml:"labels"`
-		} `yaml:"metadata"`
-	} `yaml:"items"`
 }
 
 func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, versionID, namespace, podName string) LiveMigrationCheckResult {
@@ -69,7 +54,7 @@ func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, version
 	}
 
 	// Get pod spec
-	podYAML, stderr, err := utils.ExecKubectl(exec, "get", "-n", namespace, "-o", "yaml", "--", "pod", podName)
+	podJSON, stderr, err := utils.ExecKubectl(exec, "get", "-n", namespace, "-o", "json", "--", "pod", podName)
 	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get pod: %v", err),
@@ -82,15 +67,15 @@ func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, version
 		}
 	}
 
-	var pod PodSpec
-	if err := yaml.Unmarshal([]byte(podYAML), &pod); err != nil {
+	var pod corev1.Pod
+	if err := json.Unmarshal([]byte(podJSON), &pod); err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to parse pod spec: %v", err),
 		}
 	}
 
 	// Get all nodes
-	nodesYAML, stderr, err := utils.ExecKubectl(exec, "get", "nodes", "-o", "yaml")
+	nodesJSON, stderr, err := utils.ExecKubectl(exec, "get", "nodes", "-o", "json")
 	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to get nodes: %v", err),
@@ -103,45 +88,37 @@ func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, version
 		}
 	}
 
-	var nodeList NodeList
-	if err := yaml.Unmarshal([]byte(nodesYAML), &nodeList); err != nil {
+	nodes, err := common.ParseSchedulingNodes(nodesJSON)
+	if err != nil {
 		return LiveMigrationCheckResult{
 			Error: fmt.Sprintf("Failed to parse nodes: %v", err),
 		}
 	}
 
-	// Check compatibility for each node
-	var nodeResults []NodeCompatibilityResult
-	for _, node := range nodeList.Items {
-		compatibility := checkNodeCompatibility(pod.Spec.NodeSelector, node.Metadata.Labels)
-		nodeResults = append(nodeResults, NodeCompatibilityResult{
-			NodeName:      node.Metadata.Name,
-			Matches:       compatibility.Matches,
-			MissingLabels: compatibility.MissingLabels,
-		})
-	}
+	nodeResults := common.EvaluatePodScheduling(pod.Spec, nodes)
 
 	// Check node-to-node compatibility for *.node.kubevirt.io/* labels
 	var nodeToNodeResults []NodeToNodeCompatibility
-	for _, sourceNode := range nodeList.Items {
-		for _, targetNode := range nodeList.Items {
-			if sourceNode.Metadata.Name == targetNode.Metadata.Name {
+	for _, sourceNode := range nodes {
+		for _, targetNode := range nodes {
+			if sourceNode.Name == targetNode.Name {
 				continue
 			}
 
 			var missing []MissingLabel
-			for k, v := range sourceNode.Metadata.Labels {
+			for k, v := range sourceNode.Labels {
 				if strings.Contains(k, "node.kubevirt.io") {
-					if targetVal, ok := targetNode.Metadata.Labels[k]; !ok || targetVal != v {
+					if targetVal, ok := targetNode.Labels[k]; !ok || targetVal != v {
 						missing = append(missing, MissingLabel{Key: k, Value: v})
 					}
 				}
 			}
 
 			if len(missing) > 0 {
+				sort.Slice(missing, func(i, j int) bool { return missing[i].Key < missing[j].Key })
 				nodeToNodeResults = append(nodeToNodeResults, NodeToNodeCompatibility{
-					SourceNode:    sourceNode.Metadata.Name,
-					TargetNode:    targetNode.Metadata.Name,
+					SourceNode:    sourceNode.Name,
+					TargetNode:    targetNode.Name,
 					MissingLabels: missing,
 				})
 			}
@@ -149,33 +126,19 @@ func (s *Service) CheckLiveMigration(ctx context.Context, workspaceName, version
 	}
 
 	return LiveMigrationCheckResult{
-		PodName:                   pod.Metadata.Name,
+		PodName:                   pod.Name,
 		NodeSelector:              pod.Spec.NodeSelector,
+		NodeAffinity:              requiredNodeAffinity(pod.Spec.Affinity),
 		NodeResults:               nodeResults,
+		BlockingOnAllNodes:        common.MismatchesOnAllNodes(nodeResults),
 		NodeToNodeCompatibilities: nodeToNodeResults,
 	}
 }
 
-type CompatibilityCheck struct {
-	Matches       bool
-	MissingLabels []MissingLabel
-}
-
-func checkNodeCompatibility(nodeSelector map[string]string, nodeLabels map[string]string) CompatibilityCheck {
-	var missingLabels []MissingLabel
-
-	for key, value := range nodeSelector {
-		nodeValue, exists := nodeLabels[key]
-		if !exists || nodeValue != value {
-			missingLabels = append(missingLabels, MissingLabel{
-				Key:   key,
-				Value: value,
-			})
-		}
+// requiredNodeAffinity returns the pod's required node affinity terms, or nil when absent.
+func requiredNodeAffinity(affinity *corev1.Affinity) *corev1.NodeSelector {
+	if affinity == nil || affinity.NodeAffinity == nil {
+		return nil
 	}
-
-	return CompatibilityCheck{
-		Matches:       len(missingLabels) == 0,
-		MissingLabels: missingLabels,
-	}
+	return affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
 }

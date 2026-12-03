@@ -8,6 +8,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func RunVMInspector(exec executor.Executor, version model.Version, workspaceName, namespace, vmName string) (*common.DiagnosticReport, error) {
@@ -101,11 +102,19 @@ func RunVMInspector(exec executor.Executor, version model.Version, workspaceName
 
 	// 3. Parse virt-launcher Pods (merge harvesterhci.io/vmName and vm.kubevirt.io/name selectors)
 	podNames := map[string]struct{}{}
+	pendingSpecs := map[string]corev1.PodSpec{}
 	if podsHarvRes.Err != nil && strings.TrimSpace(podsHarvRes.Stdout) == "" &&
 		podsKVRes.Err != nil && strings.TrimSpace(podsKVRes.Stdout) == "" {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %s", common.FormatKubectlErr(podsHarvRes.Err, podsHarvRes.Stderr)))
-	} else if err := parseVMPods(podsHarvRes.Stdout, podsKVRes.Stdout, data, report, podNames); err != nil {
+	} else if err := parseVMPods(podsHarvRes.Stdout, podsKVRes.Stdout, data, report, podNames, pendingSpecs); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("pods: %v", err))
+	}
+
+	// 3b. Explain unscheduled Pending pods (one extra kubectl call, only when such pods exist)
+	if len(pendingSpecs) > 0 {
+		if err := analyzePendingPodScheduling(exec, pendingSpecs, data, report); err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("scheduling: %v", err))
+		}
 	}
 
 	// 4. Parse Migrations

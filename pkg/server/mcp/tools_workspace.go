@@ -276,7 +276,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_live_migration_check",
-		Description: "Check live migration nodeSelector compatibility against all cluster nodes, plus node-to-node KubeVirt label differences. Pass vmName (checks every virt-launcher Pod of the VM and shows its VMIM history) or podName (a single virt-launcher Pod).",
+		Description: "Check which nodes a virt-launcher Pod can be scheduled or migrated to: evaluates nodeSelector, required node affinity, taints, and cordon state against every node (including constraints blocking all nodes), plus node-to-node KubeVirt label differences. Use for failed live migrations and for Pending/unschedulable virt-launcher Pods. Pass vmName (checks every virt-launcher Pod of the VM and shows its VMIM history) or podName (a single virt-launcher Pod).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)

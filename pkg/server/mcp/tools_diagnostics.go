@@ -27,6 +27,12 @@ type vmInspectorInput struct {
 	Refresh   bool   `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for this version before running"`
 }
 
+type overviewCompareInput struct {
+	Workspace  string   `json:"workspace" jsonschema:"Workspace name (ID)"`
+	VersionIDs []string `json:"versionIDs,omitempty" jsonschema:"Optional version IDs to compare in order (e.g. [v1, v2, v3]). Omit to compare every running version of the workspace"`
+	Refresh    bool     `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for these versions before running"`
+}
+
 type drainInput struct {
 	Workspace string `json:"workspace" jsonschema:"Workspace name (ID)"`
 	VersionID string `json:"versionID" jsonschema:"Version ID (e.g. v1, v2)"`
@@ -66,6 +72,13 @@ func (h *handler) registerDiagnosticTools(mcpServer *sdkmcp.Server) {
 		Description: "Run Cluster Health Overview triage covering nodes, unhealthy pods, Longhorn volumes, VMs, Harvester upgrades, warning events, and bundle namespace coverage.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunOverview)
+	})
+
+	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+		Name:        "sim_diagnostics_overview_compare",
+		Description: "Run Cluster Health Overview on several versions of a workspace in one call (default: every running version, e.g. pre/mid/post upgrade bundles) and return only a side-by-side summary table, finding changes between consecutive versions (new/changed/resolved), and nodes whose status, kubelet, OS image, or kernel changed. Markdown only; use sim_diagnostics_overview for one version's full report.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in overviewCompareInput) (*sdkmcp.CallToolResult, any, error) {
+		return h.runOverviewCompare(ctx, in)
 	})
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{

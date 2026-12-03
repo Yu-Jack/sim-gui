@@ -9,7 +9,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
 
 ## Access Mode: MCP First, `curl` Fallback
 
-1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_import_bundles`, `sim_start_version`, `sim_list_vms`, `sim_list_resources`, `sim_diagnostics_overview`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_live_migration_check`, `sim_diagnostics_logs`, `sim_read_log_tail`, `sim_resource_history`, `sim_get`, `sim_get_kubeconfig`).
+1. **Preferred (MCP)**: If the `sim-gui` MCP server (`http://localhost:8080/mcp`) is connected, call the `sim_*` tools directly (`sim_list_workspaces`, `sim_import_bundles`, `sim_start_version`, `sim_list_vms`, `sim_list_resources`, `sim_diagnostics_overview`, `sim_diagnostics_overview_compare`, `sim_diagnostics_vm`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network`, `sim_diagnostics_drain`, `sim_live_migration_check`, `sim_diagnostics_logs`, `sim_read_log_tail`, `sim_resource_history`, `sim_get`, `sim_get_kubeconfig`).
 2. **Fallback (`curl`)**: If `sim_*` MCP tools are not available in this session, call the equivalent REST endpoints with `?format=markdown`:
    - List workspaces: `curl -s "http://localhost:8080/api/workspaces"`
    - Import local bundles (auto-groups `.zip.001`/`.zip.aa`, sorts chronologically into `v1/v2/v3`, auto-starts): `curl -s -X POST "http://localhost:8080/api/workspaces/import" -H "Content-Type: application/json" -d '{"paths":["/path/to/supportbundle.zip"]}'`
@@ -45,6 +45,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 | `sim_import_bundles` | `paths` (array) | `workspace`, `autoStart` (default true), `waitReady` |
 | `sim_start_version` | `versionID` | `waitReady` |
 | `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`; `json` on diagnostics tools also returns MCP `structuredContent`), `refresh` |
+| `sim_diagnostics_overview_compare` | – (no `versionID`) | `versionIDs` (array, in order; default: every running version), `refresh`. Markdown only. MCP-only; there is no REST equivalent |
 | `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
 | `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
 | `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |
@@ -60,7 +61,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 1. **Identify Workspace & Version**
    - Call `sim_list_workspaces` (or `GET /api/workspaces`) to confirm the exact `workspace` name and `versionID`.
 2. **Start with Cluster Health Overview**
-   - Call `sim_diagnostics_overview` first.
+   - Call `sim_diagnostics_overview` first. When the workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade), call `sim_diagnostics_overview_compare` once instead of one overview per version: it returns a side-by-side summary (versions, node OS/kernel, VM states, default CPU model support, upgrades, events), finding changes between consecutive versions, and nodes whose status/kubelet/OS/kernel changed. Then drill into a single version with `sim_diagnostics_overview`.
    - Check:
      - Overall status, Harvester/K8s versions, and **Collected vs Uncollected Namespaces** (do not treat resources in uncollected namespaces as missing on the real cluster). Markdown lists only the uncollected names plus a collected count; the full list is in JSON `bundleContext.collectedNamespaces`. The Harvester Upgrades table shows the newest upgrade plus any not Succeeded; older succeeded ones are only in JSON `data.upgrades`.
      - An uncollected namespace that still has PVCs bound to cluster-scoped PVs / Longhorn volumes, or that the bundle issue description mentions, gets its own `warning` finding (`namespace/<ns>`, `data.uncollectedNamespaces[].pvcs`): the issue's key resources are likely missing, so ask for a new bundle including it. The remaining uncollected namespaces stay one `info` finding.

@@ -27,6 +27,8 @@ type (
 	LogContentResult = logs.LogContentResult
 
 	VMInventory = vm.VMInventory
+
+	OverviewVersionReport = overview.VersionReport
 )
 
 func InspectBundleContext(version model.Version) *BundleContext {
@@ -39,6 +41,11 @@ func FormatMarkdown(report *DiagnosticReport) string {
 
 func RunOverview(exec executor.Executor, version model.Version, workspaceName string) (*DiagnosticReport, error) {
 	return overview.RunOverview(exec, version, workspaceName)
+}
+
+// FormatOverviewComparisonMarkdown renders overviews of several versions side by side.
+func FormatOverviewComparisonMarkdown(workspace string, versions []OverviewVersionReport) string {
+	return overview.FormatComparisonMarkdown(workspace, versions)
 }
 
 func ListVMInventory(exec executor.Executor) (*VMInventory, error) {

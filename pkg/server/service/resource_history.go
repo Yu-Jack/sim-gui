@@ -14,6 +14,9 @@ type ResourceVersionResult struct {
 	Content   string `json:"content"`
 	Error     string `json:"error,omitempty"`
 	Status    string `json:"status"` // "found", "not_found", "stopped", "error"
+	// Labels holds metadata.labels of the found resource so clients can compare
+	// label sets (e.g. node cpu-model labels) without parsing YAML.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 func (s *Service) CollectResourceHistory(ctx context.Context, name, resource string) ([]ResourceVersionResult, error) {
@@ -103,11 +106,17 @@ func (s *Service) CollectResourceHistory(ctx context.Context, name, resource str
 			continue
 		}
 
-		results = append(results, ResourceVersionResult{
+		found := ResourceVersionResult{
 			VersionID: v.ID,
 			Status:    "found",
 			Content:   stdout,
-		})
+		}
+		if labels, err := labelsFromYAML(stdout); err != nil {
+			found.Error = fmt.Sprintf("failed to parse metadata.labels: %v", err)
+		} else {
+			found.Labels = labels
+		}
+		results = append(results, found)
 	}
 
 	return results, nil

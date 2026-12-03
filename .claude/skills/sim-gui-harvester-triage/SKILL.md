@@ -33,7 +33,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - Start a version (MCP `sim_start_version`): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/start"`
 
 > Always use `curl -sG --data-urlencode` for `query`, `namespace`, and `vmName` in fallback mode to avoid shell/URL encoding bugs.
-> REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON; the `section` / `diffOnly` options exist only on the MCP tool.
+> REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON (each found version also includes a parsed `labels` map); the `section` / `diffOnly` / `labelPrefix` options exist only on the MCP tool.
 
 ## MCP Tool Parameter Quick Reference
 
@@ -52,7 +52,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 | `sim_diagnostics_logs` | `versionID`, `query` | `scope` (`all`/`nodes`/`pods`), `node`, `namespace`, `pod`, `maxPerFile` (default 15, max 50), `maxLineLength` (default 500, `0` = untruncated), `format` |
 | `sim_read_log_tail` | `versionID`, plus a locator: `path` **or** `namespace`+`podName` (+`container`) **or** `node`+`logFile` | `tailLines`, `aroundLine`+`contextLines` (default 25, max 150), `startLine`+`endLine` (max 300 lines) |
 | `sim_list_resources` | `versionID`, `resourceType` | `namespace`, `keyword` |
-| `sim_resource_history` | `resourceType`, `name` (no `versionID`; compares all running versions) | `namespace` (omit for cluster-scoped), `section` (`all`/`spec`/`status`), `diffOnly` |
+| `sim_resource_history` | `resourceType`, `name` (no `versionID`; compares all running versions) | `namespace` (omit for cluster-scoped), `section` (`all`/`spec`/`status`), `diffOnly`, `labelPrefix` (comma-separated key prefixes; returns only added/removed/changed labels between consecutive versions, ignoring `section`/`diffOnly`) |
 | `sim_get_kubeconfig` | – | `versionID` (omit to merge all running versions) |
 
 ## Step-by-Step Triage Funnel
@@ -78,6 +78,7 @@ The `sim_*` tools are usually **deferred**: before the first call to a tool, loa
 4. **Compare a Resource Across Versions or Drop Into `kubectl`**
    - Use `sim_list_resources` to discover names for any CRD (e.g. `settings.harvesterhci.io`, `networkfilesystems.harvesterhci.io`).
    - Use `sim_resource_history` (with `section: "spec"` / `"status"` and `diffOnly: true`) to get compact unified diffs across `v1`, `v2`, `v3`.
+   - For node label drift across an upgrade (e.g. CPU models or features dropped by a new kernel), call `sim_resource_history` with `resourceType: "node"` and `labelPrefix: "cpu-model.node.kubevirt.io/,cpu-feature.node.kubevirt.io/"` instead of diffing full node YAML.
    - Use `sim_live_migration_check` (`namespace` + `vmName` or `podName`) to check a `virt-launcher` Pod's nodeSelector, required node affinity, taints, and cordon state against every Node (REST JSON: `nodeResults[].fits` / `mismatches` / `ignoredTaints`, plus `blockingOnAllNodes` and `nodeAffinity`). `not-ready`/`unreachable` taints on Nodes that report `Ready=True` are listed as ignored (simulator artifact), not as blockers.
    - For read-only lookups of one version (a field via `jsonpath`, or node labels via `labelPrefix` such as `cpu-model.node.kubevirt.io/`), prefer `sim_get`: it needs no kubeconfig or shell. To compare the same resource across versions, use `sim_resource_history`.
    - For arbitrary ad-hoc `kubectl` queries or running `harvester-support` playbooks, call `sim_get_kubeconfig` to write `~/.sim-gui/data/kubeconfigs/sim-<workspace>[-<versionID>].kubeconfig` and get the file path and available `--context` names, then run `kubectl --kubeconfig ... --context ...`.

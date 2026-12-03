@@ -194,3 +194,48 @@ func TestFormatGetResourcesMarkdown_LabelPrefixGroupsCommonLabels(t *testing.T) 
 		t.Errorf("expected common label to be listed once, got:\n%s", md)
 	}
 }
+
+func TestFormatResourceLabelHistoryMarkdown_ListsOnlyLabelChanges(t *testing.T) {
+	prefixes := []string{"cpu-model.node.kubevirt.io/", "cpu-feature.node.kubevirt.io/"}
+	v1 := map[string]string{
+		"cpu-model.node.kubevirt.io/Skylake-Server":     "true",
+		"cpu-model.node.kubevirt.io/Cascadelake-Server": "true",
+		"cpu-feature.node.kubevirt.io/hle":              "true",
+		"cpu-feature.node.kubevirt.io/rtm":              "true",
+		"kubevirt.io/schedulable":                       "true",
+		"example.io/kernel":                             "5.14",
+	}
+	v3 := map[string]string{
+		"cpu-model.node.kubevirt.io/Skylake-Server":     "true",
+		"cpu-model.node.kubevirt.io/Cascadelake-Server": "false",
+		"cpu-feature.node.kubevirt.io/avx512":           "true",
+		"kubevirt.io/schedulable":                       "false",
+		"example.io/kernel":                             "6.4",
+	}
+	md := formatResourceLabelHistoryMarkdown("ws", "node/node-1", prefixes, []service.ResourceVersionResult{
+		{VersionID: "v1", Status: "found", Labels: v1},
+		{VersionID: "v2", Status: "found", Labels: v1},
+		{VersionID: "v3", Status: "found", Labels: v3},
+		{VersionID: "v4", Status: "stopped", Error: "Container not running"},
+	})
+
+	for _, needle := range []string{
+		"- **`v1`**: 4 matching labels (baseline)",
+		"- **`v2`**: 4 matching labels, identical to `v1`",
+		"- **`v3`**: 3 matching labels, **CHANGED** vs `v2` (+1 added, -2 removed, ~1 changed)",
+		"- **`v4`**: stopped (Container not running)",
+		"## `v2` → `v3`",
+		"- Changed (1): `Cascadelake-Server`: `true` → `false`",
+		"- Removed (2): `hle`, `rtm`",
+		"- Added (1): `avx512`",
+	} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("expected markdown to contain %q, got:\n%s", needle, md)
+		}
+	}
+	for _, unwanted := range []string{"schedulable", "kernel", "```yaml"} {
+		if strings.Contains(md, unwanted) {
+			t.Errorf("labels outside the prefixes and YAML must be omitted (%q), got:\n%s", unwanted, md)
+		}
+	}
+}

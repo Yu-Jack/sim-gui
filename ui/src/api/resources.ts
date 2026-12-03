@@ -6,6 +6,8 @@ export interface ResourceHistoryResult {
   content: string;
   error?: string;
   status: 'found' | 'not_found' | 'stopped' | 'error';
+  /** metadata.labels of the found resource. */
+  labels?: Record<string, string>;
 }
 
 export const getResourceHistory = async (workspaceName: string, resource: string) => {

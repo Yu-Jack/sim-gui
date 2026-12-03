@@ -42,6 +42,7 @@ type resourceHistoryInput struct {
 	Namespace    string `json:"namespace,omitempty" jsonschema:"Resource namespace (omit for cluster-scoped resources like node or setting)"`
 	Section      string `json:"section,omitempty" jsonschema:"YAML section to return: all (default), spec, or status"`
 	DiffOnly     bool   `json:"diffOnly,omitempty" jsonschema:"If true, omit full YAML blocks and return only unified diffs between consecutive versions"`
+	LabelPrefix  string `json:"labelPrefix,omitempty" jsonschema:"Optional comma-separated label key prefixes (e.g. cpu-model.node.kubevirt.io/,cpu-feature.node.kubevirt.io/). Returns only added/removed/changed metadata.labels with these prefixes between consecutive versions instead of YAML; section and diffOnly are ignored"`
 }
 
 type liveMigrationInput struct {
@@ -246,7 +247,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_resource_history",
-		Description: "Fetch and compare a Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace.",
+		Description: "Fetch and compare a Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace. Use labelPrefix to get only the label differences (e.g. node cpu-model / cpu-feature labels that disappeared after an upgrade) instead of full YAML.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in resourceHistoryInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		resType := strings.TrimSpace(in.ResourceType)
@@ -261,9 +262,20 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 			resourceRef = fmt.Sprintf("%s/%s/%s", ns, resType, resName)
 		}
 
+		var prefixes []string
+		if lp := strings.TrimSpace(in.LabelPrefix); lp != "" {
+			var err error
+			if prefixes, err = service.ParseLabelPrefixes(lp); err != nil {
+				return nil, nil, err
+			}
+		}
+
 		results, err := h.backend.CollectResourceHistory(ctx, wsName, resourceRef)
 		if err != nil {
 			return nil, nil, err
+		}
+		if len(prefixes) > 0 {
+			return textToolResult(formatResourceLabelHistoryMarkdown(wsName, resourceRef, prefixes, results)), nil, nil
 		}
 
 		section := strings.ToLower(strings.TrimSpace(in.Section))

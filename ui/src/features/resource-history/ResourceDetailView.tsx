@@ -3,6 +3,7 @@ import { diffLines } from 'diff';
 import type { ResourceHistoryResult } from '../../api';
 import { tokenizeYamlLines, renderYamlTokens } from '../../utils/yamlHighlight';
 import { DiffView } from './DiffView';
+import { LabelDiffView } from './LabelDiffView';
 
 interface ResourceDetailViewProps {
   result: ResourceHistoryResult;
@@ -15,7 +16,7 @@ export const ResourceDetailView: React.FC<ResourceDetailViewProps> = ({
   allResults,
   index,
 }) => {
-  const [viewMode, setViewMode] = useState<'raw' | 'diff'>(
+  const [viewMode, setViewMode] = useState<'raw' | 'diff' | 'labels'>(
     allResults.length > 1 && index > 0 ? 'diff' : 'raw'
   );
   const [compareVersionId, setCompareVersionId] = useState<string>(
@@ -23,6 +24,15 @@ export const ResourceDetailView: React.FC<ResourceDetailViewProps> = ({
   );
 
   const compareResult = allResults.find((r) => r.versionID === compareVersionId);
+  const [labelPrefixInput, setLabelPrefixInput] = useState('');
+  const labelPrefixes = useMemo(
+    () =>
+      labelPrefixInput
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean),
+    [labelPrefixInput],
+  );
 
   const diffStats = useMemo(() => {
     if (!compareResult || !result.content || !compareResult.content) return null;
@@ -81,7 +91,7 @@ export const ResourceDetailView: React.FC<ResourceDetailViewProps> = ({
                 value={compareVersionId}
                 onChange={(e) => {
                   setCompareVersionId(e.target.value);
-                  setViewMode('diff');
+                  if (viewMode === 'raw') setViewMode('diff');
                 }}
                 className="text-xs border-gray-300 rounded-md shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
               >
@@ -114,14 +124,43 @@ export const ResourceDetailView: React.FC<ResourceDetailViewProps> = ({
               >
                 Diff
               </button>
+              <button
+                onClick={() => setViewMode('labels')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                  viewMode === 'labels' ? 'bg-white text-gray-900 shadow' : 'text-gray-600 hover:text-gray-900'
+                }`}
+                title="Compare only metadata.labels, optionally filtered by key prefix"
+              >
+                Labels
+              </button>
             </div>
           </div>
         )}
       </div>
 
+      {result.status === 'found' && viewMode === 'labels' && (
+        <div className="px-4 py-2 border-b bg-white flex items-center gap-2">
+          <label className="text-xs text-gray-600 whitespace-nowrap">Label prefixes:</label>
+          <input
+            type="text"
+            value={labelPrefixInput}
+            onChange={(e) => setLabelPrefixInput(e.target.value)}
+            placeholder="cpu-model.node.kubevirt.io/, cpu-feature.node.kubevirt.io/ (empty = all labels)"
+            className="flex-1 text-xs font-mono border border-gray-300 rounded-md px-2 py-1 focus:border-indigo-500 focus:ring-indigo-500"
+          />
+        </div>
+      )}
+
       <div className="p-0">
         {result.status === 'found' ? (
-          viewMode === 'diff' && compareResult ? (
+          viewMode === 'labels' ? (
+            <LabelDiffView
+              oldLabels={compareResult?.status === 'found' ? compareResult.labels : undefined}
+              newLabels={result.labels}
+              prefixes={labelPrefixes}
+              compareVersionId={compareResult?.versionID}
+            />
+          ) : viewMode === 'diff' && compareResult ? (
             <DiffView oldText={compareResult.content || ''} newText={result.content} />
           ) : (
             <pre className="p-4 bg-gray-950 text-gray-100 text-xs overflow-x-auto font-mono leading-relaxed">

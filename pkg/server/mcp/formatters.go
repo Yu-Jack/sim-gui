@@ -308,3 +308,97 @@ func writeLiveMigrationBody(b *strings.Builder, heading string, res service.Live
 		}
 	}
 }
+
+// formatResourceLabelHistoryMarkdown renders only the label changes matching
+// prefixes between consecutive found versions, so large label sets (hundreds of
+// node cpu-model / cpu-feature labels) are compared without dumping YAML.
+func formatResourceLabelHistoryMarkdown(workspace, resourceRef string, prefixes []string, results []service.ResourceVersionResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Resource Label History: `%s`\n\n", resourceRef)
+	fmt.Fprintf(&b, "- **Workspace**: `%s` | **Label prefixes**: `%s`\n\n", workspace, strings.Join(prefixes, "`, `"))
+
+	b.WriteString("## Versions\n\n")
+	type pair struct {
+		from, to string
+		diff     service.LabelDiff
+	}
+	var pairs []pair
+	var prevVer string
+	var prevLabels map[string]string
+	for _, r := range results {
+		if r.Status != "found" || r.Labels == nil {
+			fmt.Fprintf(&b, "- **`%s`**: %s (%s)\n", r.VersionID, r.Status, strings.TrimSpace(r.Error))
+			continue
+		}
+		matching := 0
+		for k := range r.Labels {
+			if service.MatchesLabelPrefix(k, prefixes) {
+				matching++
+			}
+		}
+		switch {
+		case prevVer == "":
+			fmt.Fprintf(&b, "- **`%s`**: %d matching labels (baseline)\n", r.VersionID, matching)
+		default:
+			d := service.DiffLabels(prevLabels, r.Labels, prefixes)
+			if d.Empty() {
+				fmt.Fprintf(&b, "- **`%s`**: %d matching labels, identical to `%s`\n", r.VersionID, matching, prevVer)
+			} else {
+				fmt.Fprintf(&b, "- **`%s`**: %d matching labels, **CHANGED** vs `%s` (+%d added, -%d removed, ~%d changed)\n",
+					r.VersionID, matching, prevVer, len(d.Added), len(d.Removed), len(d.Changed))
+				pairs = append(pairs, pair{from: prevVer, to: r.VersionID, diff: d})
+			}
+		}
+		prevVer = r.VersionID
+		prevLabels = r.Labels
+	}
+
+	for _, p := range pairs {
+		fmt.Fprintf(&b, "\n## `%s` → `%s`\n", p.from, p.to)
+		for _, prefix := range prefixes {
+			writeLabelDiffForPrefix(&b, prefix, p.diff)
+		}
+	}
+	return b.String()
+}
+
+// writeLabelDiffForPrefix prints one prefix's changes with the prefix stripped
+// from keys; values are omitted when they are the common "true".
+func writeLabelDiffForPrefix(b *strings.Builder, prefix string, d service.LabelDiff) {
+	entry := func(e service.LabelEntry) string {
+		k := strings.TrimPrefix(e.Key, prefix)
+		if e.Value == "true" {
+			return "`" + k + "`"
+		}
+		return fmt.Sprintf("`%s=%s`", k, e.Value)
+	}
+	var removed, added, changed []string
+	for _, e := range d.Removed {
+		if strings.HasPrefix(e.Key, prefix) {
+			removed = append(removed, entry(e))
+		}
+	}
+	for _, e := range d.Added {
+		if strings.HasPrefix(e.Key, prefix) {
+			added = append(added, entry(e))
+		}
+	}
+	for _, c := range d.Changed {
+		if strings.HasPrefix(c.Key, prefix) {
+			changed = append(changed, fmt.Sprintf("`%s`: `%s` → `%s`", strings.TrimPrefix(c.Key, prefix), c.Old, c.New))
+		}
+	}
+	if len(removed)+len(added)+len(changed) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n**`%s`**\n\n", prefix)
+	if len(removed) > 0 {
+		fmt.Fprintf(b, "- Removed (%d): %s\n", len(removed), strings.Join(removed, ", "))
+	}
+	if len(added) > 0 {
+		fmt.Fprintf(b, "- Added (%d): %s\n", len(added), strings.Join(added, ", "))
+	}
+	if len(changed) > 0 {
+		fmt.Fprintf(b, "- Changed (%d): %s\n", len(changed), strings.Join(changed, "; "))
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
@@ -118,7 +119,7 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	// 7. Warning Events
 	if eventsRes.Err != nil && strings.TrimSpace(eventsRes.Stdout) == "" {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %s", common.FormatKubectlErr(eventsRes.Err, eventsRes.Stderr)))
-	} else if err := analyzeWarningEvents(eventsRes.Stdout, data, report); err != nil {
+	} else if err := analyzeWarningEvents(eventsRes.Stdout, bundleCreatedAt(report.BundleContext), data, report); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("events: %v", err))
 	}
 
@@ -136,6 +137,15 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 
 	common.FinalizeReport(report, data, buildOverviewSummaryText(data, common.CountFindings(report.Findings)))
 	return report, nil
+}
+
+// bundleCreatedAt returns the support bundle creation time, or zero for runtime
+// versions and bundles without usable metadata.
+func bundleCreatedAt(ctx *common.BundleContext) time.Time {
+	if ctx == nil || ctx.VersionType == string(model.VersionTypeRuntime) {
+		return time.Time{}
+	}
+	return ctx.Metadata.CreatedAt()
 }
 
 func parseHarvesterServerVersion(raw string) string {

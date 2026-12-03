@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics/common"
 )
@@ -186,7 +187,12 @@ func compareTargetVersions(a, b string) int {
 	return strings.Compare(pa.pre, pb.pre)
 }
 
-func analyzeWarningEvents(raw string, data *OverviewData, report *common.DiagnosticReport) error {
+// analyzeWarningEvents summarizes Warning events. Events whose latest timestamp is
+// after bundleCreatedAt (plus a grace period for collection time) cannot come from
+// the customer cluster: they were emitted by the simulator at startup, so they are
+// counted separately instead of drowning out the real events. A zero bundleCreatedAt
+// (runtime versions, missing metadata) disables the filter.
+func analyzeWarningEvents(raw string, bundleCreatedAt time.Time, data *OverviewData, report *common.DiagnosticReport) error {
 	var list struct {
 		Items []struct {
 			Metadata struct {
@@ -209,7 +215,10 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *common.Diagnos
 		return err
 	}
 
-	data.Summary.WarningEventsTotal = len(list.Items)
+	var cutoff time.Time
+	if !bundleCreatedAt.IsZero() {
+		cutoff = bundleCreatedAt.Add(simEventGracePeriod)
+	}
 
 	events := make([]WarningEventOverview, 0, len(list.Items))
 	for _, item := range list.Items {
@@ -219,6 +228,10 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *common.Diagnos
 		}
 		if ts == "" {
 			ts = item.Metadata.CreationTimestamp
+		}
+		if isAfter(ts, cutoff) {
+			data.Summary.SimArtifactEvents++
+			continue
 		}
 		count := item.Count
 		if count == 0 {
@@ -234,6 +247,8 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *common.Diagnos
 			LastTimestamp: ts,
 		})
 	}
+
+	data.Summary.WarningEventsTotal = len(events)
 
 	// Sort newest first
 	sort.Slice(events, func(i, j int) bool {
@@ -261,4 +276,17 @@ func analyzeWarningEvents(raw string, data *OverviewData, report *common.Diagnos
 	}
 
 	return nil
+}
+
+// isAfter reports whether an RFC3339 timestamp is strictly after cutoff.
+// Unparseable timestamps and a zero cutoff are never treated as after.
+func isAfter(ts string, cutoff time.Time) bool {
+	if cutoff.IsZero() || ts == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return false
+	}
+	return t.After(cutoff)
 }

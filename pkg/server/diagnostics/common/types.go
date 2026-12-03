@@ -53,6 +53,21 @@ type BundleMetadata struct {
 	IssueDescription     string `json:"issueDescription,omitempty" yaml:"issuedescription"`
 }
 
+// CreatedAt parses BundleCreatedAt. It returns the zero time when the metadata
+// is missing or the timestamp cannot be parsed.
+func (m *BundleMetadata) CreatedAt() time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	v := strings.TrimSpace(m.BundleCreatedAt)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15-04-05Z"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
 type BundleContext struct {
 	VersionType           string          `json:"versionType"`
 	ExtractedDir          string          `json:"extractedDir,omitempty"`

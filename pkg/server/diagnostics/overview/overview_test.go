@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 )
@@ -333,5 +334,40 @@ func TestInspectBundleContext_ExtractedAndZipFallback(t *testing.T) {
 	zipCtx.PopulateUncollectedNamespaces([]string{"default", "harvester-system", "infrastructure", "kube-public"})
 	if len(zipCtx.UncollectedNamespaces) != 2 || zipCtx.UncollectedNamespaces[0] != "infrastructure" || zipCtx.UncollectedNamespaces[1] != "kube-public" {
 		t.Fatalf("unexpected uncollected namespaces: %v", zipCtx.UncollectedNamespaces)
+	}
+}
+
+func TestAnalyzeWarningEvents_ExcludesSimulatorArtifacts(t *testing.T) {
+	raw := `{"items": [
+		{"metadata": {"namespace": "default"}, "reason": "ClusterIPNotAllocated", "message": "sim startup", "lastTimestamp": "2026-10-05T09:00:00Z", "involvedObject": {"kind": "Service", "name": "kubernetes"}},
+		{"metadata": {"namespace": "default"}, "reason": "DuringCollection", "message": "within grace", "lastTimestamp": "2026-10-01T10:10:00Z", "involvedObject": {"kind": "Pod", "name": "b"}},
+		{"metadata": {"namespace": "default"}, "reason": "FailedScheduling", "message": "real", "lastTimestamp": "2026-10-01T09:00:00Z", "involvedObject": {"kind": "Pod", "name": "a"}}
+	]}`
+	created := (&common.BundleMetadata{BundleCreatedAt: "2026-10-01T10:00:00Z"}).CreatedAt()
+
+	data := &OverviewData{}
+	report := &common.DiagnosticReport{}
+	if err := analyzeWarningEvents(raw, created, data, report); err != nil {
+		t.Fatalf("analyzeWarningEvents failed: %v", err)
+	}
+	if data.Summary.WarningEventsTotal != 2 || data.Summary.SimArtifactEvents != 1 {
+		t.Fatalf("unexpected counts: total=%d sim=%d", data.Summary.WarningEventsTotal, data.Summary.SimArtifactEvents)
+	}
+	for _, e := range data.RecentWarningEvents {
+		if e.Reason == "ClusterIPNotAllocated" {
+			t.Fatalf("simulator event should be excluded: %+v", e)
+		}
+	}
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Message, "DuringCollection") {
+		t.Fatalf("finding should reference the newest real event: %+v", report.Findings)
+	}
+
+	// Zero bundle time (runtime clusters) keeps every event.
+	data = &OverviewData{}
+	if err := analyzeWarningEvents(raw, time.Time{}, data, &common.DiagnosticReport{}); err != nil {
+		t.Fatalf("analyzeWarningEvents failed: %v", err)
+	}
+	if data.Summary.WarningEventsTotal != 3 || data.Summary.SimArtifactEvents != 0 {
+		t.Fatalf("runtime should not filter: total=%d sim=%d", data.Summary.WarningEventsTotal, data.Summary.SimArtifactEvents)
 	}
 }

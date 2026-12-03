@@ -21,7 +21,12 @@ func (ov *OverviewData) WriteMarkdown(b *strings.Builder) {
 		ov.Summary.VolumesTotal, ov.Summary.VolumesHealthy, ov.Summary.VolumesDegraded, ov.Summary.VolumesFaulted, ov.Summary.VolumesDetached)
 	fmt.Fprintf(b, "- **VirtualMachines**: %d total (%d running, %d stopped, %d abnormal)\n",
 		ov.Summary.VMsTotal, ov.Summary.VMsRunning, ov.Summary.VMsStopped, ov.Summary.VMsAbnormal)
-	fmt.Fprintf(b, "- **Warning Events**: %d\n", ov.Summary.WarningEventsTotal)
+	if ov.Summary.SimArtifactEvents > 0 {
+		fmt.Fprintf(b, "- **Warning Events**: %d (%d newer than bundle creation excluded as simulator artifacts)\n",
+			ov.Summary.WarningEventsTotal, ov.Summary.SimArtifactEvents)
+	} else {
+		fmt.Fprintf(b, "- **Warning Events**: %d\n", ov.Summary.WarningEventsTotal)
+	}
 
 	if len(ov.Nodes) > 0 {
 		b.WriteString("\n### Nodes\n\n")

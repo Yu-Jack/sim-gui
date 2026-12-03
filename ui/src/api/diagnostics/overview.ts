@@ -18,6 +18,7 @@ export interface OverviewSummary {
   vmsAbnormal: number;
   upgradesTotal: number;
   warningEventsTotal: number;
+  simArtifactEvents: number;
 }
 
 export interface NodeOverview {

@@ -123,6 +123,14 @@ export const OverviewSummaryCards: React.FC<OverviewSummaryCardsProps> = ({
         </span>
         <span className="text-xs text-gray-500">warnings</span>
       </div>
+      {summary.simArtifactEvents > 0 && (
+        <p
+          className="text-xs text-gray-500 mt-1"
+          title="Events newer than the bundle creation time were emitted by the simulator and are hidden"
+        >
+          {summary.simArtifactEvents} simulator events hidden
+        </p>
+      )}
     </button>
   </div>
 );

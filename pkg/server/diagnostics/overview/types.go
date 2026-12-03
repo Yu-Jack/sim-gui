@@ -1,8 +1,14 @@
 package overview
 
+import "time"
+
 const (
 	highRestartThreshold = 5
 	maxWarningEvents     = 30
+
+	// simEventGracePeriod tolerates real events recorded while the support bundle
+	// was still being collected after its bundleCreatedAt timestamp.
+	simEventGracePeriod = 15 * time.Minute
 )
 
 type OverviewSummary struct {
@@ -23,6 +29,9 @@ type OverviewSummary struct {
 	VMsAbnormal        int `json:"vmsAbnormal"`
 	UpgradesTotal      int `json:"upgradesTotal"`
 	WarningEventsTotal int `json:"warningEventsTotal"`
+	// SimArtifactEvents counts Warning events newer than the bundle creation time;
+	// they were emitted by the simulator itself and are excluded from WarningEventsTotal.
+	SimArtifactEvents int `json:"simArtifactEvents"`
 }
 
 type NodeOverview struct {

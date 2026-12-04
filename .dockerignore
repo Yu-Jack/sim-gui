@@ -1,3 +1,13 @@
 data/
 *.log
 .git/
+**/node_modules/
+**/dist/
+**/testdata/
+**/.env*
+**/*.kubeconfig
+**/*.zip
+**/*.tar
+**/*.tar.gz
+**/*.tar.xz
+bin/

@@ -1,0 +1,253 @@
+package simruntime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
+)
+
+func testKubernetes(t *testing.T) (*Kubernetes, *fake.Clientset, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	bundlePath := filepath.Join(dataDir, "workspaces", "example", "v1", "bundle.zip")
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(bundlePath), "extracted", "bundle"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewSimpleClientset()
+	rt, err := NewKubernetes(client, nil, KubernetesConfig{
+		Namespace: "default", ClaimName: "example-data", DataDir: dataDir,
+		NodeName: "node-1", NodeHost: "192.0.2.1", Image: "example/simulator:v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rt, client, bundlePath
+}
+
+func TestKubernetesObjectNamesAreReadableAndDistinct(t *testing.T) {
+	rt, _, _ := testKubernetes(t)
+	first := rt.objectName("Example_One-v1")
+	second := rt.objectName("example.one-v1")
+	if !strings.HasPrefix(first, "sim-gui-example-one-v1-") || first == second {
+		t.Fatalf("unexpected object names: %q, %q", first, second)
+	}
+	longName := rt.objectName(strings.Repeat("a", 100))
+	if len(longName) > 63 || len(validation.IsDNS1123Label(longName)) != 0 {
+		t.Fatalf("invalid Kubernetes name %q", longName)
+	}
+}
+
+func TestKubernetesSimulatorLifecycle(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	name := rt.objectName("example-v1")
+	deployment, err := client.AppsV1().Deployments("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	podSpec := deployment.Spec.Template.Spec
+	if podSpec.NodeName != "node-1" || podSpec.Volumes[0].PersistentVolumeClaim.ClaimName != "example-data" {
+		t.Fatalf("unexpected pod placement or volume: %+v", podSpec)
+	}
+	mounts := podSpec.Containers[0].VolumeMounts
+	if mounts[0].MountPath != "/bundle" || mounts[0].SubPath != "workspaces/example/v1/extracted/bundle" || !mounts[0].ReadOnly ||
+		mounts[1].MountPath != "/root/.sim" || mounts[1].SubPath != "workspaces/example/v1/.sim-runtime" {
+		t.Fatalf("unexpected mounts: %+v", mounts)
+	}
+	svc, err := client.CoreV1().Services("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil || svc.Spec.Type != corev1.ServiceTypeNodePort {
+		t.Fatalf("NodePort service missing: service=%+v err=%v", svc, err)
+	}
+	svc.Spec.Ports[0].NodePort = 30001
+	if _, err := client.CoreV1().Services("default").Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	host, port, err := rt.Endpoint(ctx, "example-v1")
+	if err != nil || host != "192.0.2.1" || port != "30001" {
+		t.Fatalf("unexpected endpoint %s:%s: %v", host, port, err)
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "example-pod", Labels: rt.labels("example-v1")},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "simulator", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}},
+			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+	if _, err := client.CoreV1().Pods("default").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := rt.Running(ctx, "example-v1"); err != nil || !running {
+		t.Fatalf("running=%v err=%v", running, err)
+	}
+	if err := rt.WaitReady(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	pod.Status.Conditions[0].Status = corev1.ConditionFalse
+	if _, err := client.CoreV1().Pods("default").Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := rt.Ready(ctx, "example-v1"); err != nil || ready {
+		t.Fatalf("recreated or restarting pod reported ready: ready=%v err=%v", ready, err)
+	}
+	readiness, err := rt.Readiness(ctx, []string{"example-v1"})
+	if err != nil || readiness["example-v1"] {
+		t.Fatalf("batch readiness retained stale state: %v, %v", readiness, err)
+	}
+	if err := rt.Stop(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if running, err := rt.Running(ctx, "example-v1"); err != nil || running {
+		t.Fatalf("stopped running=%v err=%v", running, err)
+	}
+	if err := client.CoreV1().Pods("default").Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, port, err := rt.Endpoint(ctx, "example-v1"); err != nil || port != "30001" {
+		t.Fatalf("NodePort changed after restart: port=%s err=%v", port, err)
+	}
+	if err := rt.Clean(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), "extracted", "bundle")); err != nil {
+		t.Fatalf("clean removed bundle: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), ".sim-runtime")); !os.IsNotExist(err) {
+		t.Fatalf("clean left simulator state: %v", err)
+	}
+}
+
+func TestValidateDataMount(t *testing.T) {
+	pod := &corev1.Pod{Spec: corev1.PodSpec{
+		Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "example-data"},
+		}}},
+		Containers: []corev1.Container{{Name: "sim-gui", VolumeMounts: []corev1.VolumeMount{{
+			Name: "data", MountPath: "/data",
+		}}}},
+	}}
+	if err := validateDataMount(pod, "sim-gui", "example-data", "/data"); err != nil {
+		t.Fatal(err)
+	}
+	pod.Spec.Containers[0].VolumeMounts[0].SubPath = "nested"
+	if err := validateDataMount(pod, "sim-gui", "example-data", "/data"); err == nil {
+		t.Fatal("expected subPath mount to be rejected")
+	}
+	pod.Spec.Containers[0].VolumeMounts[0].SubPath = ""
+	if err := validateDataMount(pod, "other", "example-data", "/data"); err == nil {
+		t.Fatal("expected another container's mount to be rejected")
+	}
+}
+
+func TestKubernetesCleanRetriesAfterDeploymentDeletion(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.AppsV1().Deployments("default").Delete(ctx, rt.objectName("example-v1"), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Clean(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), ".sim-runtime")); !os.IsNotExist(err) {
+		t.Fatalf("clean retry did not remove simulator state: %v", err)
+	}
+}
+
+func TestKubernetesStartRejectsUnownedObjects(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	if _, err := client.CoreV1().Services("default").Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: rt.objectName("example-v1")},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err == nil {
+		t.Fatal("expected ownership error")
+	}
+	if _, err := client.AppsV1().Deployments("default").Get(ctx, rt.objectName("example-v1"), metav1.GetOptions{}); err == nil {
+		t.Fatal("created deployment despite unowned service")
+	}
+}
+
+func TestKubernetesInstancesRemainIndependent(t *testing.T) {
+	ctx := context.Background()
+	rt, client, firstPath := testKubernetes(t)
+	secondPath := filepath.Join(rt.config.DataDir, "workspaces", "example", "v2", "bundle.zip")
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(secondPath), "extracted", "bundle"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v1", firstPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v2", secondPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Stop(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.AppsV1().Deployments("default").Get(ctx, rt.objectName("example-v2"), metav1.GetOptions{})
+	if err != nil || second.Spec.Replicas == nil || *second.Spec.Replicas != 1 {
+		t.Fatalf("second simulator affected by first stop: deployment=%v err=%v", second, err)
+	}
+	if err := rt.Clean(ctx, "example-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().Services("default").Get(ctx, rt.objectName("example-v2"), metav1.GetOptions{}); err != nil {
+		t.Fatalf("second simulator service affected by first clean: %v", err)
+	}
+}
+
+func TestKubernetesEndpointRejectsChangedService(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := client.CoreV1().Services("default").Get(ctx, rt.objectName("example-v1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Spec.Ports[0].NodePort = 30001
+	svc.Spec.Selector[instanceLabel] = "other"
+	if _, err := client.CoreV1().Services("default").Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rt.Endpoint(ctx, "example-v1"); err == nil {
+		t.Fatal("expected invalid service selector error")
+	}
+}
+
+func TestKubernetesStatusReportsAPIFailure(t *testing.T) {
+	rt, client, _ := testKubernetes(t)
+	client.PrependReactor("get", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("API unavailable")
+	})
+	if _, err := rt.Running(context.Background(), "example-v1"); err == nil {
+		t.Fatal("expected API error")
+	}
+}
+
+func TestKubernetesRejectsBundleOutsideWorkspace(t *testing.T) {
+	rt, _, _ := testKubernetes(t)
+	if err := rt.Start(context.Background(), "example-v1", filepath.Join(rt.config.DataDir, "other.zip")); err == nil {
+		t.Fatal("expected invalid bundle path error")
+	}
+}

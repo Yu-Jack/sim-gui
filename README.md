@@ -81,6 +81,30 @@ Once started, open `http://localhost:8080` for the web UI, or connect an MCP cli
 }
 ```
 
+For a remote deployment using `mcp-remote` (requires Node.js and `npx`), add
+the following to the `servers` object in VS Code's MCP configuration:
+
+```json
+"sim-gui-remote": {
+  "type": "stdio",
+  "command": "npx",
+  "args": [
+    "-y",
+    "mcp-remote",
+    "https://sim-gui.internal/mcp"
+  ],
+  "env": {
+    "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+  }
+}
+```
+
+Replace the URL with your deployment's address. The environment variable
+disables TLS certificate verification for this process and permits
+man-in-the-middle attacks; use it only for trusted internal testing. Prefer a
+trusted certificate matching the hostname and omit the variable. The sim-gui
+server has no built-in authentication, so do not expose it to untrusted networks.
+
 ### Standalone CLI
 
 The `sim-cli` commands `create`, `list`, `delete`, and `export` operate directly

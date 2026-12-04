@@ -2,9 +2,12 @@
 
 IMAGE_PLATFORM ?= linux/amd64
 REGISTRY ?=
+TAG ?= dev
+PUSH ?= false
+IMAGE_OUTPUT = $(if $(filter true,$(PUSH)),--push,--load)
 IMAGE_PREFIX = $(if $(REGISTRY),$(patsubst %/,%,$(REGISTRY))/)
-SERVER_IMAGE ?= $(IMAGE_PREFIX)sim-gui:dev
-SIMULATOR_IMAGE ?= $(IMAGE_PREFIX)sim-gui-simulator:dev
+SERVER_IMAGE ?= $(IMAGE_PREFIX)sim-gui:$(TAG)
+SIMULATOR_IMAGE ?= $(IMAGE_PREFIX)sim-gui-simulator:$(TAG)
 
 .PHONY: build verify start tags docker-build docker-build-server docker-build-simulator
 
@@ -23,7 +26,7 @@ tags:
 docker-build: docker-build-server docker-build-simulator
 
 docker-build-server:
-	docker buildx build --platform "$(IMAGE_PLATFORM)" --load -t "$(SERVER_IMAGE)" -f Dockerfile .
+	docker buildx build --platform "$(IMAGE_PLATFORM)" $(IMAGE_OUTPUT) -t "$(SERVER_IMAGE)" -f Dockerfile .
 
 docker-build-simulator:
-	docker buildx build --platform "$(IMAGE_PLATFORM)" --load -t "$(SIMULATOR_IMAGE)" -f Dockerfile.simulator .
+	docker buildx build --platform "$(IMAGE_PLATFORM)" $(IMAGE_OUTPUT) -t "$(SIMULATOR_IMAGE)" -f Dockerfile.simulator .

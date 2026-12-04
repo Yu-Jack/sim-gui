@@ -110,18 +110,17 @@ make docker-build
 ```
 
 The default image names are `sim-gui:dev` and `sim-gui-simulator:dev`. Set
-`REGISTRY` to add a registry and namespace prefix, then push the images
-separately to a registry accessible by the cluster:
+`REGISTRY` to add a registry and namespace prefix and `TAG` to override `dev`,
+and `PUSH=true` to push directly to a registry accessible by the cluster:
 
 ```bash
-make docker-build REGISTRY=registry.example.com/namespace
-docker push registry.example.com/namespace/sim-gui:dev
-docker push registry.example.com/namespace/sim-gui-simulator:dev
+make docker-build REGISTRY=registry.example.com/namespace TAG=example PUSH=true
 ```
 
 Use `make docker-build-server` or `make docker-build-simulator` to build one
 image. Override `IMAGE_PLATFORM`, `SERVER_IMAGE` or `SIMULATOR_IMAGE` as needed.
-The `--load` option loads a single-platform image into local Docker.
+By default, `--load` loads a single-platform image into local Docker.
+With `PUSH=true`, `--push` publishes images instead of loading them locally.
 
 The simulator image extends `rancher/support-bundle-kit:master-head`; the build
 argument `KUBECTL_VERSION` can override the default `v1.33.9` in either image.

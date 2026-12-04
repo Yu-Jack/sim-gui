@@ -25,6 +25,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces", h.handleListWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", h.handleCreateWorkspace)
 	mux.HandleFunc("POST /api/workspaces/import", h.handleImportBundles)
+	mux.HandleFunc("POST /api/workspaces/import/upload", h.handleImportUpload)
 	mux.HandleFunc("GET /api/workspaces/{name}", h.handleGetWorkspace)
 	mux.HandleFunc("DELETE /api/workspaces/{name}", h.handleDeleteWorkspace)
 	mux.HandleFunc("PUT /api/workspaces/{name}", h.handleRenameWorkspace)

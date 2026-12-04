@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	serverAddr string
-	dataDir    string
-	dev        bool
+	serverAddr    string
+	dataDir       string
+	dev           bool
+	serverRuntime string
 )
 
 func defaultDataDir() string {
@@ -46,6 +47,7 @@ func init() {
 	serverCmd.Flags().StringVar(&serverAddr, "addr", "127.0.0.1:8080", "address to listen on")
 	serverCmd.Flags().StringVar(&dataDir, "data-dir", defaultDataDir(), "directory to store data")
 	serverCmd.Flags().BoolVar(&dev, "dev", false, "enable dev mode (do not serve static files)")
+	serverCmd.Flags().StringVar(&serverRuntime, "runtime", "docker", "simulator runtime: docker or kubernetes")
 	rootCmd.AddCommand(serverCmd)
 }
 
@@ -57,6 +59,6 @@ var serverCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return server.Run(serverAddr, resolvedDir, dev)
+		return server.Run(serverAddr, resolvedDir, dev, serverRuntime)
 	},
 }

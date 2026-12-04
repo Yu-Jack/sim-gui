@@ -38,7 +38,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 }
 
 func (h *Handler) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
-	workspaces, err := h.Store.ListWorkspaces()
+	workspaces, err := h.ListWorkspaces()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -137,9 +137,13 @@ func (h *Handler) handleRenameWorkspace(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	ws, err := h.Store.GetWorkspace(name)
+	ws, err := h.WorkspaceView(r.Context(), name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		status := http.StatusInternalServerError
+		if os.IsNotExist(err) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	json.NewEncoder(w).Encode(ws)
@@ -147,6 +151,8 @@ func (h *Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	unlock := h.LockWorkspace(name)
+	defer unlock()
 
 	// Get workspace to iterate through versions
 	ws, err := h.Store.GetWorkspace(name)
@@ -196,7 +202,14 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	h.ClearExecCache()
 	var results []service.CleanVersionResult
 	for _, ws := range workspaces {
-		for _, version := range ws.Versions {
+		unlock := h.LockWorkspace(ws.Name)
+		current, err := h.Store.GetWorkspace(ws.Name)
+		if err != nil {
+			results = append(results, service.CleanVersionResult{VersionID: ws.Name, Error: err})
+			unlock()
+			continue
+		}
+		for _, version := range current.Versions {
 			if version.Type == model.VersionTypeRuntime {
 				continue
 			}
@@ -211,6 +224,7 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 				Error:     err,
 			})
 		}
+		unlock()
 	}
 
 	errors := service.FormatCleanResults(results)
@@ -225,6 +239,8 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	unlock := h.LockWorkspace(name)
+	defer unlock()
 	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -244,9 +260,11 @@ func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) 
 		}
 
 		// Cleanup code-server directory
-		codeServerContainer := "sim-cli-code-server"
-		targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, v.ID)
-		if _, _, err := h.Docker.ExecContainer(codeServerContainer, []string{"rm", "-rf", targetDir}, nil); err != nil {
+		if err := h.RemoveCodeServerDirectory(r.Context(), name, v.ID); err != nil {
+			if h.Kubernetes != nil {
+				http.Error(w, fmt.Sprintf("Failed to cleanup code-server directory: %v", err), http.StatusInternalServerError)
+				return
+			}
 			fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
 		}
 	}

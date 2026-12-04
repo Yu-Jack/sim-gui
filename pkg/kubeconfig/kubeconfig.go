@@ -2,6 +2,7 @@ package kubeconfig
 
 import (
 	"fmt"
+	"net"
 	"os"
 
 	"k8s.io/client-go/tools/clientcmd"
@@ -40,9 +41,12 @@ func ConfigureKubeConfig(contents []byte, name, endpoint, port string) (*api.Con
 	if err != nil {
 		return nil, fmt.Errorf("failed to load kubeconfig: %w", err)
 	}
+	if config.Clusters["default"] == nil || config.AuthInfos["default"] == nil || config.Contexts["default"] == nil {
+		return nil, fmt.Errorf("kubeconfig must contain the default cluster, user and context")
+	}
 
 	// rename user to admin@name
-	config.Clusters["default"].Server = fmt.Sprintf("https://%s:%s", endpoint, port)
+	config.Clusters["default"].Server = "https://" + net.JoinHostPort(endpoint, port)
 	newAuthInfoName := fmt.Sprintf("admin@%s", name)
 	config.AuthInfos[newAuthInfoName] = config.AuthInfos["default"]
 	delete(config.AuthInfos, "default")

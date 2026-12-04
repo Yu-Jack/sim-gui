@@ -53,6 +53,12 @@ API and UI server.`,
 		return fmt.Errorf("no sub-command specified")
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		if verbose {
+			logrus.SetLevel(logrus.DebugLevel)
+		}
+		if cmd.Name() == "server" {
+			return nil
+		}
 		// initialise docker client
 		ctx := context.TODO()
 		config.Ctx = ctx
@@ -61,9 +67,6 @@ API and UI server.`,
 			return fmt.Errorf("error initialising new docker client: %v", err)
 		}
 		config.DockerClient = *dockerClient
-		if verbose {
-			logrus.SetLevel(logrus.DebugLevel)
-		}
 		return nil
 	},
 }

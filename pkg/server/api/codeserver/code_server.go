@@ -94,6 +94,10 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	if h.Kubernetes != nil {
+		h.handleStartKubernetesCodeServer(w, r, name, versionID)
+		return
+	}
 
 	// Find bundle file
 	versionPath := filepath.Join(h.DataDir, "workspaces", name, versionID)
@@ -240,14 +244,18 @@ func (h *Handler) handleOpenCodeServerFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	containers, err := h.Docker.FindRunningContainer(codeServerInstance)
-	if err != nil || len(containers) == 0 {
+	running, err := h.CodeServerRunning(r.Context())
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to check code-server: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if !running {
 		http.Error(w, "code-server container is not running", http.StatusConflict)
 		return
 	}
 
 	baseDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
-	stdout, _, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, []string{
+	stdout, _, err := h.ExecCodeServerContext(r.Context(), []string{
 		"sh", "-c", resolveFilePathScript, "_", baseDir, cleanRel,
 	}, nil)
 	resolvedPath := strings.TrimSpace(stdout)
@@ -261,7 +269,7 @@ func (h *Handler) handleOpenCodeServerFile(w http.ResponseWriter, r *http.Reques
 		lineArg = fmt.Sprintf("%d", req.Line)
 	}
 
-	_, stderr, err := h.Docker.ExecContainerContext(r.Context(), codeServerInstance, []string{
+	_, stderr, err := h.ExecCodeServerContext(r.Context(), []string{
 		"sh", "-c", openViaRemoteCLIScript, "_", resolvedPath, lineArg,
 	}, nil)
 	if err != nil {

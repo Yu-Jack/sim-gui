@@ -24,7 +24,7 @@ import (
 //go:embed all:static
 var content embed.FS
 
-func Run(addr string, dataDir string, dev bool) error {
+func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 	store, err := jsonstore.NewJSONStore(filepath.Join(dataDir, "data.json"))
 	if err != nil {
 		return err
@@ -37,7 +37,7 @@ func Run(addr string, dataDir string, dev bool) error {
 	defer upd.Stop()
 	log.Println("Update checker started (checks every 1 hour)")
 
-	svc, err := service.New(store, dataDir, upd)
+	svc, err := service.NewWithRuntime(store, dataDir, upd, runtimeName)
 	if err != nil {
 		return err
 	}

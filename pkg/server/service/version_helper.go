@@ -41,7 +41,7 @@ func versionCacheScope(workspaceName, versionID string) string {
 }
 
 func (s *Service) InvalidateVersionCache(workspaceName, versionID string) {
-	if s.ExecCache != nil {
+	if s.ExecCache != nil && s.Kubernetes == nil {
 		s.ExecCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
 	}
 }
@@ -138,6 +138,17 @@ func (s *Service) GetLatestAvailableExecutorContext(ctx context.Context, workspa
 }
 
 func (s *Service) GetCodeServerExecutorContext(ctx context.Context) executor.Executor {
+	if s.Kubernetes != nil {
+		running, err := s.Kubernetes.CodeServerRunning(ctx)
+		if err != nil {
+			fmt.Printf("Failed to check code-server: %v\n", err)
+			return nil
+		}
+		if !running {
+			return nil
+		}
+		return executor.WithContext(ctx, &simruntime.CodeServerExecutor{Runtime: s.Kubernetes})
+	}
 	if s.Docker == nil {
 		return nil
 	}
@@ -181,21 +192,25 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	unlock := s.LockWorkspace(workspaceName)
 	version, err := s.GetVersion(workspaceName, versionID)
 	if err != nil {
+		unlock()
 		return err
 	}
 	if version.Type == model.VersionTypeRuntime {
+		unlock()
 		return nil
 	}
 	if s.Runtime == nil {
+		unlock()
 		return fmt.Errorf("simulator runtime is not initialized")
 	}
 
 	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
 
 	finishStart := func() error {
-		if version.Ready {
+		if version.Ready && s.Kubernetes == nil {
 			return nil
 		}
 		if waitReady {
@@ -210,7 +225,9 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 
 	s.InvalidateVersionCache(workspaceName, versionID)
 	if err := s.Runtime.Start(ctx, instanceName, version.BundlePath); err != nil {
+		unlock()
 		return err
 	}
+	unlock()
 	return finishStart()
 }

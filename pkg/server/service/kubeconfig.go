@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/Yu-Jack/sim-gui/pkg/kubeconfig"
@@ -63,11 +64,10 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 			return nil, nil, fmt.Errorf("get simulator %s endpoint: %w", instanceName, err)
 		}
 
-		config, err := kubeconfig.ConfigureKubeConfig(content, instanceName, endpoint, port)
+		config, err := s.ConfigureSimulatorKubeconfig(content, instanceName, endpoint, port)
 		if err != nil {
-			continue
+			return nil, nil, fmt.Errorf("configure simulator %s kubeconfig: %w", instanceName, err)
 		}
-
 		kubeconfigs = append(kubeconfigs, config)
 		contexts = append(contexts, instanceName)
 	}
@@ -82,4 +82,36 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 		return nil, nil, err
 	}
 	return data, contexts, nil
+}
+
+// ConfigureSimulatorKubeconfig keeps the simulator CA and original TLS name
+// for Kubernetes NodePort access. Docker retains its existing configuration.
+func (s *Service) ConfigureSimulatorKubeconfig(content []byte, name, endpoint, port string) (*api.Config, error) {
+	config, err := kubeconfig.ConfigureKubeConfig(content, name, endpoint, port)
+	if err != nil {
+		return nil, err
+	}
+	if s.Kubernetes == nil {
+		return config, nil
+	}
+	original, err := clientcmd.Load(content)
+	if err != nil {
+		return nil, fmt.Errorf("load simulator kubeconfig: %w", err)
+	}
+	cluster := original.Clusters["default"]
+	if cluster == nil || cluster.InsecureSkipTLSVerify || len(cluster.CertificateAuthorityData) == 0 {
+		return nil, fmt.Errorf("simulator kubeconfig does not provide a trusted certificate authority")
+	}
+	serverName := cluster.TLSServerName
+	if serverName == "" {
+		serverURL, err := url.Parse(cluster.Server)
+		if err != nil || serverURL.Hostname() == "" {
+			return nil, fmt.Errorf("simulator kubeconfig contains an invalid server address")
+		}
+		serverName = serverURL.Hostname()
+	}
+	config.Clusters[name].InsecureSkipTLSVerify = false
+	config.Clusters[name].CertificateAuthorityData = cluster.CertificateAuthorityData
+	config.Clusters[name].TLSServerName = serverName
+	return config, nil
 }

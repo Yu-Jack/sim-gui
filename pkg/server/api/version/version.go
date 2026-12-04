@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Yu-Jack/sim-gui/pkg/kubeconfig"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -129,6 +128,8 @@ func (h *Handler) handleStartSimulator(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
+	unlock := h.LockWorkspace(name)
+	defer unlock()
 
 	ws, err := h.Store.GetWorkspace(name)
 	if err == nil {
@@ -154,6 +155,8 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
+	unlock := h.LockWorkspace(name)
+	defer unlock()
 
 	ws, err := h.Store.GetWorkspace(name)
 	if err == nil {
@@ -241,6 +244,13 @@ func (h *Handler) handleGetSimulatorStatus(w http.ResponseWriter, r *http.Reques
 			break
 		}
 	}
+	if h.Kubernetes != nil {
+		ready, err = h.Kubernetes.Ready(r.Context(), instanceName)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 
 	status := struct {
 		Running bool `json:"running"`
@@ -317,7 +327,7 @@ func (h *Handler) handleGetKubeconfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	config, err := kubeconfig.ConfigureKubeConfig(content, instanceName, endpoint, port)
+	config, err := h.ConfigureSimulatorKubeconfig(content, instanceName, endpoint, port)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -370,18 +380,20 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Cleanup code-server directory
+	if err := h.RemoveCodeServerDirectory(r.Context(), name, versionID); err != nil {
+		if h.Kubernetes != nil {
+			http.Error(w, fmt.Sprintf("Failed to cleanup code-server directory: %v", err), http.StatusInternalServerError)
+			return
+		}
+		fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
+	}
+
 	// Remove files
 	versionPath := filepath.Join(h.DataDir, "workspaces", name, versionID)
 	if err := os.RemoveAll(versionPath); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to remove files: %v", err), http.StatusInternalServerError)
 		return
-	}
-
-	// Cleanup code-server directory
-	codeServerContainer := "sim-cli-code-server"
-	targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
-	if _, _, err := h.Docker.ExecContainer(codeServerContainer, []string{"rm", "-rf", targetDir}, nil); err != nil {
-		fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
 	}
 
 	// Atomically remove version by ID from latest workspace state

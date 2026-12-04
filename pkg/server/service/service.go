@@ -21,15 +21,18 @@ const DefaultExecCacheMaxMB = 128
 // Service holds transport-neutral runtime dependencies and core business operations
 // shared by both REST API handlers (pkg/server/api/*) and MCP tools (pkg/server/mcp).
 type Service struct {
-	Store     store.Storage
-	DataDir   string
-	Docker    *docker.Client
-	Runtime   simruntime.Runtime
-	Updater   *updater.Updater
-	ExecCache *executor.ExecCache
+	Store            store.Storage
+	DataDir          string
+	Docker           *docker.Client
+	Runtime          simruntime.Runtime
+	Kubernetes       *simruntime.Kubernetes
+	CodeServerSecret string
+	Updater          *updater.Updater
+	ExecCache        *executor.ExecCache
 
-	wsLockMu sync.Mutex
-	wsLocks  map[string]*sync.Mutex
+	wsLockMu     sync.Mutex
+	wsLocks      map[string]*sync.Mutex
+	codeServerMu sync.Mutex
 }
 
 // LockWorkspace serializes multi-step workspace operations (such as version ID
@@ -74,6 +77,28 @@ func New(st store.Storage, dataDir string, upd *updater.Updater) (*Service, erro
 	}, nil
 }
 
+func NewWithRuntime(st store.Storage, dataDir string, upd *updater.Updater, runtimeName string) (*Service, error) {
+	switch runtimeName {
+	case "docker":
+		return New(st, dataDir, upd)
+	case "kubernetes":
+		secret := strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_SECRET"))
+		if secret == "" {
+			return nil, fmt.Errorf("SIM_GUI_CODE_SERVER_SECRET is required in Kubernetes mode")
+		}
+		rt, err := simruntime.NewInCluster(context.Background(), dataDir)
+		if err != nil {
+			return nil, err
+		}
+		return &Service{
+			Store: st, DataDir: dataDir, Runtime: rt, Kubernetes: rt,
+			CodeServerSecret: secret, Updater: upd,
+		}, nil
+	default:
+		return nil, fmt.Errorf("unknown simulator runtime %q (expected docker or kubernetes)", runtimeName)
+	}
+}
+
 func ParseExecCacheMaxBytes() int64 {
 	raw := strings.TrimSpace(os.Getenv("SIM_GUI_CACHE_MAX_MB"))
 	if raw == "" {
@@ -87,7 +112,53 @@ func ParseExecCacheMaxBytes() int64 {
 }
 
 func (s *Service) ListWorkspaces() ([]model.Workspace, error) {
-	return s.Store.ListWorkspaces()
+	workspaces, err := s.Store.ListWorkspaces()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.currentReadiness(context.Background(), workspaces); err != nil {
+		return nil, err
+	}
+	return workspaces, nil
+}
+
+func (s *Service) WorkspaceView(ctx context.Context, name string) (*model.Workspace, error) {
+	ws, err := s.Store.GetWorkspace(name)
+	if err != nil {
+		return nil, err
+	}
+	workspaces := []model.Workspace{*ws}
+	if err := s.currentReadiness(ctx, workspaces); err != nil {
+		return nil, err
+	}
+	return &workspaces[0], nil
+}
+
+func (s *Service) currentReadiness(ctx context.Context, workspaces []model.Workspace) error {
+	if s.Kubernetes == nil {
+		return nil
+	}
+	var names []string
+	for _, ws := range workspaces {
+		for _, v := range ws.Versions {
+			if v.Type != model.VersionTypeRuntime {
+				names = append(names, fmt.Sprintf("%s-%s", ws.Name, v.ID))
+			}
+		}
+	}
+	ready, err := s.Kubernetes.Readiness(ctx, names)
+	if err != nil {
+		return err
+	}
+	for wi := range workspaces {
+		for vi := range workspaces[wi].Versions {
+			v := &workspaces[wi].Versions[vi]
+			if v.Type != model.VersionTypeRuntime {
+				v.Ready = ready[fmt.Sprintf("%s-%s", workspaces[wi].Name, v.ID)]
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) GetDataDir() string {

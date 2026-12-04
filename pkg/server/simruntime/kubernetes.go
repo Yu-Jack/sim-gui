@@ -159,6 +159,8 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 		}
 	}
 	one := int32(1)
+	uid, gid := int64(os.Geteuid()), int64(os.Getegid())
+	root := int64(0)
 	desired := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: objectName, Namespace: k.config.Namespace, Labels: labels, Annotations: annotations},
 		Spec: appsv1.DeploymentSpec{
@@ -170,8 +172,27 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 				Spec: corev1.PodSpec{
 					NodeName:                     k.config.NodeName,
 					AutomountServiceAccountToken: boolPtr(false),
+					InitContainers: []corev1.Container{{
+						Name: "prepare-state", Image: k.config.Image,
+						Command: []string{"chown", "-R", fmt.Sprintf("%d:%d", uid, gid), "/state"},
+						SecurityContext: &corev1.SecurityContext{
+							RunAsUser: &root, RunAsGroup: &root,
+							AllowPrivilegeEscalation: boolPtr(false),
+							ReadOnlyRootFilesystem:   boolPtr(true),
+							Capabilities: &corev1.Capabilities{
+								Drop: []corev1.Capability{"ALL"},
+								Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
+							},
+						},
+						VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/state", SubPath: stateSubPath}},
+					}},
 					Containers: []corev1.Container{{
 						Name: "simulator", Image: k.config.Image,
+						Env: []corev1.EnvVar{{Name: "HOME", Value: "/root"}},
+						SecurityContext: &corev1.SecurityContext{
+							RunAsUser: &uid, RunAsGroup: &gid,
+							AllowPrivilegeEscalation: boolPtr(false),
+						},
 						Command: []string{"/bin/sh", "-c", `mkdir -p /tmp/sim-gui; : > /tmp/sim-gui/simulator.log; tail -n +1 -F /tmp/sim-gui/simulator.log & exec support-bundle-kit simulator reset --bundle-path /bundle >> /tmp/sim-gui/simulator.log 2>&1`},
 						Ports:   []corev1.ContainerPort{{Name: "api", ContainerPort: 6443}},
 						ReadinessProbe: &corev1.Probe{
@@ -181,11 +202,15 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 						VolumeMounts: []corev1.VolumeMount{
 							{Name: "data", MountPath: "/bundle", SubPath: bundleSubPath, ReadOnly: true},
 							{Name: "data", MountPath: "/root/.sim", SubPath: stateSubPath},
+							{Name: "home", MountPath: "/root"},
 						},
 					}},
-					Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: k.config.ClaimName},
-					}}},
+					Volumes: []corev1.Volume{
+						{Name: "data", VolumeSource: corev1.VolumeSource{
+							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: k.config.ClaimName},
+						}},
+						{Name: "home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+					},
 				},
 			},
 		},

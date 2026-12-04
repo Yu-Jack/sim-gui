@@ -103,6 +103,13 @@ the bundle and regenerates its credentials, so download a fresh kubeconfig after
 a stop/start or Pod recreation; changes made directly to the simulator API are
 not guaranteed to survive.
 
+Simulator processes run with the server's UID and GID so their state can be
+removed by the server. A root init container prepares ownership of existing
+state. When cleaning older root-owned state, the server may create a temporary
+root cleanup Pod scoped to that version's state directory. The namespace must
+allow these containers, and the server's service account needs permission to
+create and delete Pods.
+
 Build both images locally (defaults to `linux/amd64`):
 
 ```bash

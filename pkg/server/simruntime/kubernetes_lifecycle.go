@@ -237,7 +237,23 @@ func (k *Kubernetes) Clean(ctx context.Context, name string) error {
 		}
 		statePath := filepath.Join(k.config.DataDir, "workspaces", parts[1], parts[2], ".sim-runtime")
 		if err := os.RemoveAll(statePath); err != nil {
-			return fmt.Errorf("remove simulator state: %w", err)
+			if !os.IsPermission(err) {
+				return fmt.Errorf("remove simulator state: %w", err)
+			}
+			info, statErr := os.Lstat(statePath)
+			if statErr != nil {
+				return fmt.Errorf("inspect simulator state after removal failed (%v): %w", err, statErr)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("simulator state is not a directory after removal failed: %w", err)
+			}
+			stateSubPath := filepath.ToSlash(filepath.Join("workspaces", parts[1], parts[2], ".sim-runtime"))
+			if repairErr := k.cleanLegacyState(ctx, stateSubPath); repairErr != nil {
+				return fmt.Errorf("remove simulator state: %w; legacy cleanup: %w", err, repairErr)
+			}
+			if err := os.RemoveAll(statePath); err != nil {
+				return fmt.Errorf("remove simulator state after legacy cleanup: %w", err)
+			}
 		}
 	}
 	if !serviceExists {

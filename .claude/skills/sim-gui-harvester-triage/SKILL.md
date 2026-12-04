@@ -33,7 +33,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - Start a version (MCP `sim_start_version`): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/start"`
 
 > Always use `curl -sG --data-urlencode` for `query`, `namespace`, and `vmName` in fallback mode to avoid shell/URL encoding bugs.
-> REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON (each found version also includes a parsed `labels` map); the `section` / `diffOnly` / `labelPrefix` options exist only on the MCP tool.
+> REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON (each found version also includes a parsed `labels` map). A simulator status lookup failure is reported as `error`, not `stopped`; the `section` / `diffOnly` / `labelPrefix` options exist only on the MCP tool.
 
 ## MCP Tool Parameter Quick Reference
 

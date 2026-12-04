@@ -11,6 +11,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/docker"
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 	"github.com/Yu-Jack/sim-gui/pkg/server/store"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
@@ -23,7 +24,7 @@ type Service struct {
 	Store     store.Storage
 	DataDir   string
 	Docker    *docker.Client
-	Cleaner   *docker.Cleaner
+	Runtime   simruntime.Runtime
 	Updater   *updater.Updater
 	ExecCache *executor.ExecCache
 
@@ -67,7 +68,7 @@ func New(st store.Storage, dataDir string, upd *updater.Updater) (*Service, erro
 		Store:     st,
 		DataDir:   dataDir,
 		Docker:    cli,
-		Cleaner:   docker.NewCleaner(cli),
+		Runtime:   simruntime.NewDocker(cli),
 		Updater:   upd,
 		ExecCache: executor.NewExecCache(ParseExecCacheMaxBytes()),
 	}, nil

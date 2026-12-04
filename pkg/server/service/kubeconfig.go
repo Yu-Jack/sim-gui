@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -44,19 +45,22 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 			continue
 		}
 
-		containers, err := s.Docker.FindRunningContainer(instanceName)
-		if err != nil || len(containers) == 0 {
+		running, err := s.Runtime.Running(context.Background(), instanceName)
+		if err != nil {
+			return nil, nil, fmt.Errorf("check simulator %s: %w", instanceName, err)
+		}
+		if !running {
 			continue
 		}
 
-		content, err := s.Docker.ReadFile(instanceName, "/root/.sim/admin.kubeconfig")
+		content, err := s.Runtime.ReadFile(context.Background(), instanceName, "/root/.sim/admin.kubeconfig")
 		if err != nil {
-			continue
+			return nil, nil, fmt.Errorf("read simulator %s kubeconfig: %w", instanceName, err)
 		}
 
-		endpoint, port, err := s.Docker.QueryExposedMapping(instanceName)
+		endpoint, port, err := s.Runtime.Endpoint(context.Background(), instanceName)
 		if err != nil {
-			continue
+			return nil, nil, fmt.Errorf("get simulator %s endpoint: %w", instanceName, err)
 		}
 
 		config, err := kubeconfig.ConfigureKubeConfig(content, instanceName, endpoint, port)

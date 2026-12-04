@@ -142,7 +142,7 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 
 	instanceName := fmt.Sprintf("%s-%s", name, versionID)
 
-	if err := h.Docker.StopContainer(instanceName); err != nil {
+	if err := h.Runtime.Stop(r.Context(), instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to stop container: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -168,20 +168,20 @@ func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request
 	instanceName := fmt.Sprintf("%s-%s", name, versionID)
 
 	// Check if container is running
-	containers, err := h.Docker.FindRunningContainer(instanceName)
+	running, err := h.Runtime.Running(r.Context(), instanceName)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to check container status: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	if len(containers) > 0 {
+	if running {
 		http.Error(w, "Cannot clean image while simulator is running. Please stop the simulator first.", http.StatusBadRequest)
 		return
 	}
 
 	// Use cleaner to clean and reset ready state
 	h.InvalidateVersionCache(name, versionID)
-	if err := h.Cleaner.CleanInstance(instanceName); err != nil {
+	if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to clean version: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -228,7 +228,7 @@ func (h *Handler) handleGetSimulatorStatus(w http.ResponseWriter, r *http.Reques
 
 	instanceName := fmt.Sprintf("%s-%s", name, versionID)
 
-	containers, err := h.Docker.FindRunningContainer(instanceName)
+	running, err := h.Runtime.Running(r.Context(), instanceName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -246,7 +246,7 @@ func (h *Handler) handleGetSimulatorStatus(w http.ResponseWriter, r *http.Reques
 		Running bool `json:"running"`
 		Ready   bool `json:"ready"`
 	}{
-		Running: len(containers) > 0,
+		Running: running,
 		Ready:   ready,
 	}
 
@@ -292,26 +292,26 @@ func (h *Handler) handleGetKubeconfig(w http.ResponseWriter, r *http.Request) {
 	instanceName := fmt.Sprintf("%s-%s", name, versionID)
 
 	// Check if running
-	containers, err := h.Docker.FindRunningContainer(instanceName)
+	running, err := h.Runtime.Running(r.Context(), instanceName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	if len(containers) == 0 {
+	if !running {
 		http.Error(w, "Simulator not running", http.StatusConflict)
 		return
 	}
 
 	// Read kubeconfig
-	content, err := h.Docker.ReadFile(instanceName, "/root/.sim/admin.kubeconfig")
+	content, err := h.Runtime.ReadFile(r.Context(), instanceName, "/root/.sim/admin.kubeconfig")
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to read kubeconfig: %v", err), http.StatusInternalServerError)
 		return
 	}
 
 	// Update endpoint
-	endpoint, port, err := h.Docker.QueryExposedMapping(instanceName)
+	endpoint, port, err := h.Runtime.Endpoint(r.Context(), instanceName)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to query exposed mapping: %v", err), http.StatusInternalServerError)
 		return
@@ -361,8 +361,16 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Remove files
 	h.InvalidateVersionCache(name, versionID)
+	if targetVersion.Type != model.VersionTypeRuntime {
+		instanceName := fmt.Sprintf("%s-%s", name, versionID)
+		if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {
+			http.Error(w, fmt.Sprintf("Failed to clean simulator %s: %v", instanceName, err), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	// Remove files
 	versionPath := filepath.Join(h.DataDir, "workspaces", name, versionID)
 	if err := os.RemoveAll(versionPath); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to remove files: %v", err), http.StatusInternalServerError)
@@ -374,20 +382,6 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
 	if _, _, err := h.Docker.ExecContainer(codeServerContainer, []string{"rm", "-rf", targetDir}, nil); err != nil {
 		fmt.Printf("Failed to cleanup code-server directory: %v\n", err)
-	}
-
-	if targetVersion.Type != model.VersionTypeRuntime {
-		// Remove container and image if exists
-		instanceName := fmt.Sprintf("%s-%s", name, versionID)
-
-		// Remove container first
-		if err := h.Docker.RemoveContainer(instanceName); err != nil {
-			// Log error but continue to cleanup images and files
-			fmt.Printf("Failed to remove container %s: %v\n", instanceName, err)
-		}
-
-		// Remove images
-		_ = h.Docker.RemoveImages(instanceName)
 	}
 
 	// Atomically remove version by ID from latest workspace state
@@ -414,8 +408,10 @@ func (h *Handler) handleExportWorkspaceKubeconfig(w http.ResponseWriter, r *http
 	if err != nil {
 		if strings.Contains(err.Error(), "no running versions") {
 			http.Error(w, err.Error(), http.StatusConflict)
-		} else {
+		} else if os.IsNotExist(err) || strings.Contains(err.Error(), "no versions found") {
 			http.Error(w, err.Error(), http.StatusNotFound)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}

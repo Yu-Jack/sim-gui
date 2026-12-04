@@ -33,8 +33,16 @@ func (s *Service) CollectResourceHistory(ctx context.Context, name, resource str
 		}
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
-			containers, err := s.Docker.FindRunningContainer(instanceName)
-			if err != nil || len(containers) == 0 {
+			running, err := s.Runtime.Running(ctx, instanceName)
+			if err != nil {
+				results = append(results, ResourceVersionResult{
+					VersionID: v.ID,
+					Status:    "error",
+					Error:     err.Error(),
+				})
+				continue
+			}
+			if !running {
 				results = append(results, ResourceVersionResult{
 					VersionID: v.ID,
 					Status:    "stopped",

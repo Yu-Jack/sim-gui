@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/url"
@@ -219,9 +220,11 @@ func (c *Client) RemoveContainer(instanceName string) error {
 	return nil
 }
 
-// WaitForLogMessage tails the container logs and waits for a specific message.
-func (c *Client) WaitForLogMessage(instanceName, message string) error {
-	containers, err := c.FindRunningContainer(instanceName)
+// WaitForLogMessageContext tails the container logs and waits for a specific message.
+func (c *Client) WaitForLogMessageContext(ctx context.Context, instanceName, message string) error {
+	containers, err := c.APIClient.ContainerList(ctx, container.ListOptions{
+		Filters: exactContainerNameFilter(instanceName),
+	})
 	if err != nil {
 		return fmt.Errorf("error listing containers matching name %s: %w", instanceName, err)
 	}
@@ -230,7 +233,7 @@ func (c *Client) WaitForLogMessage(instanceName, message string) error {
 	}
 
 	options := container.LogsOptions{ShowStdout: true, ShowStderr: true, Follow: true}
-	out, err := c.APIClient.ContainerLogs(c.ctx, containers[0].ID, options)
+	out, err := c.APIClient.ContainerLogs(ctx, containers[0].ID, options)
 	if err != nil {
 		return fmt.Errorf("error getting container logs: %w", err)
 	}
@@ -243,7 +246,13 @@ func (c *Client) WaitForLogMessage(instanceName, message string) error {
 			return nil
 		}
 	}
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("container %s logs ended before readiness message", instanceName)
 }
 
 // RunCodeServer starts a code-server container

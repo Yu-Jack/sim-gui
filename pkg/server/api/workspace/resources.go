@@ -150,8 +150,12 @@ func (h *Handler) handleGetResources(w http.ResponseWriter, r *http.Request) {
 
 		if v.Type != model.VersionTypeRuntime {
 			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
-			containers, err := h.Docker.FindRunningContainer(instanceName)
-			if err != nil || len(containers) == 0 {
+			running, err := h.Runtime.Running(r.Context(), instanceName)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("Failed to check simulator %s: %v", instanceName, err), http.StatusInternalServerError)
+				return
+			}
+			if !running {
 				continue
 			}
 		}

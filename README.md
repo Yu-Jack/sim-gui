@@ -88,6 +88,10 @@ or its workspace and version state. They may still list or affect containers
 managed by the server, so avoid using them to manage server-owned instances.
 The `server` command starts the API and UI server.
 
+The server's support-bundle simulator operations use a runtime interface. The
+currently implemented runtime is Docker; Kubernetes deployment is not yet
+available. The standalone CLI continues to use Docker directly.
+
 ## Development
 
 For development setup and contributing guidelines, please see [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 )
 
 // CleanVersionResult represents the result of cleaning a single version.
@@ -106,7 +107,10 @@ func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, version
 	} else {
 		// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
 		instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
-		containerExec := executor.NewContainerExecutor(s.Docker, instanceName)
+		if s.Runtime == nil {
+			return nil, fmt.Errorf("simulator runtime is not initialized")
+		}
+		containerExec := &simruntime.Executor{Runtime: s.Runtime, Name: instanceName}
 		if s.ExecCache != nil {
 			exec = executor.NewCachedExecutor(containerExec, s.ExecCache, versionCacheScope(workspaceName, versionID))
 		} else {
@@ -147,18 +151,21 @@ func (s *Service) GetCodeServerExecutorContext(ctx context.Context) executor.Exe
 
 // IsVersionRunning reports whether a version's simulator container is currently running.
 func (s *Service) IsVersionRunning(workspaceName string, v model.Version) bool {
-	if v.Type == model.VersionTypeRuntime || s.Docker == nil {
+	if v.Type == model.VersionTypeRuntime || s.Runtime == nil {
 		return false
 	}
 	instanceName := fmt.Sprintf("%s-%s", workspaceName, v.ID)
-	containers, err := s.Docker.FindRunningContainer(instanceName)
-	return err == nil && len(containers) > 0
+	running, err := s.Runtime.Running(context.Background(), instanceName)
+	if err != nil {
+		fmt.Printf("Failed to check simulator %s: %v\n", instanceName, err)
+	}
+	return err == nil && running
 }
 
 // MonitorReadyState watches simulator logs asynchronously and marks the version ready once loaded.
 func (s *Service) MonitorReadyState(workspaceName, versionID, instanceName string) {
 	go func() {
-		if err := s.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err == nil {
+		if err := s.Runtime.WaitReady(context.Background(), instanceName); err == nil {
 			if markErr := s.MarkVersionReady(workspaceName, versionID); markErr != nil {
 				fmt.Printf("Failed to mark version ready: %v\n", markErr)
 			}
@@ -181,23 +188,18 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 	if version.Type == model.VersionTypeRuntime {
 		return nil
 	}
-	if s.Docker == nil {
-		return fmt.Errorf("docker client is not initialized")
+	if s.Runtime == nil {
+		return fmt.Errorf("simulator runtime is not initialized")
 	}
 
 	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
-
-	containers, err := s.Docker.FindContainer(instanceName)
-	if err != nil {
-		return err
-	}
 
 	finishStart := func() error {
 		if version.Ready {
 			return nil
 		}
 		if waitReady {
-			if err := s.Docker.WaitForLogMessage(instanceName, "All resources loaded successfully"); err != nil {
+			if err := s.Runtime.WaitReady(ctx, instanceName); err != nil {
 				return fmt.Errorf("waiting for simulator ready: %w", err)
 			}
 			return s.MarkVersionReady(workspaceName, versionID)
@@ -206,26 +208,9 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 		return nil
 	}
 
-	if len(containers) > 0 {
-		container := containers[0]
-		if container.State == "running" {
-			return finishStart()
-		}
-		s.InvalidateVersionCache(workspaceName, versionID)
-		if err := s.Docker.StartContainer(container.ID); err != nil {
-			return fmt.Errorf("failed to start existing container: %w", err)
-		}
-		return finishStart()
-	}
-
 	s.InvalidateVersionCache(workspaceName, versionID)
-	baseImage := "rancher/support-bundle-kit:master-head"
-	if err := s.Docker.CreateImage(instanceName, version.BundlePath, baseImage); err != nil {
-		return fmt.Errorf("failed to create image: %w", err)
+	if err := s.Runtime.Start(ctx, instanceName, version.BundlePath); err != nil {
+		return err
 	}
-	if err := s.Docker.RunContainer(instanceName, version.BundlePath); err != nil {
-		return fmt.Errorf("failed to run container: %w", err)
-	}
-
 	return finishStart()
 }

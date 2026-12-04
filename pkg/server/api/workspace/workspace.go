@@ -159,8 +159,11 @@ func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.R
 	h.InvalidateWorkspaceCache(name)
 	var results []service.CleanVersionResult
 	for _, version := range ws.Versions {
+		if version.Type == model.VersionTypeRuntime {
+			continue
+		}
 		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
-		err := h.Cleaner.CleanInstance(instanceName)
+		err := h.Runtime.Clean(r.Context(), instanceName)
 		if err == nil {
 			// Reset ready state after successful clean
 			err = h.ResetVersionReadyState(name, version.ID)
@@ -194,8 +197,11 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	var results []service.CleanVersionResult
 	for _, ws := range workspaces {
 		for _, version := range ws.Versions {
+			if version.Type == model.VersionTypeRuntime {
+				continue
+			}
 			instanceName := fmt.Sprintf("%s-%s", ws.Name, version.ID)
-			err := h.Cleaner.CleanInstance(instanceName)
+			err := h.Runtime.Clean(r.Context(), instanceName)
 			if err == nil {
 				// Reset ready state after successful clean
 				err = h.ResetVersionReadyState(ws.Name, version.ID)
@@ -230,13 +236,12 @@ func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) 
 	for _, v := range ws.Versions {
 		instanceName := fmt.Sprintf("%s-%s", name, v.ID)
 
-		// Remove container
-		if err := h.Docker.RemoveContainer(instanceName); err != nil {
-			fmt.Printf("Failed to remove container %s: %v\n", instanceName, err)
+		if v.Type != model.VersionTypeRuntime {
+			if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {
+				http.Error(w, fmt.Sprintf("Failed to clean simulator %s: %v", instanceName, err), http.StatusInternalServerError)
+				return
+			}
 		}
-
-		// Remove images
-		_ = h.Docker.RemoveImages(instanceName)
 
 		// Cleanup code-server directory
 		codeServerContainer := "sim-cli-code-server"

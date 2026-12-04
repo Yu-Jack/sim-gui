@@ -38,7 +38,7 @@ func (c *Client) FindImages(instanceName string) ([]image.Summary, error) {
 func (c *Client) RemoveImages(instanceName string) error {
 	images, err := c.FindImages(instanceName)
 	if err != nil {
-		return nil
+		return fmt.Errorf("error listing images for %s: %w", instanceName, err)
 	}
 
 	for _, v := range images {

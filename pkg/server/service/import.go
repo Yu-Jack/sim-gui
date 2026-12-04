@@ -106,7 +106,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		return nil, fmt.Errorf("at least one file or directory path is required")
 	}
 
-	resolvedFiles, err := expandImportPaths(req.Paths)
+	resolvedFiles, err := ExpandImportPaths(req.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +298,8 @@ func isSupportedImportFile(filename string) bool {
 	return isKubeconfigExt(filename)
 }
 
-func expandImportPaths(paths []string) ([]string, error) {
+// ExpandImportPaths resolves supported files from local paths and directories.
+func ExpandImportPaths(paths []string) ([]string, error) {
 	seen := make(map[string]struct{})
 	var files []string
 

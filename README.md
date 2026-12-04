@@ -105,6 +105,41 @@ man-in-the-middle attacks; use it only for trusted internal testing. Prefer a
 trusted certificate matching the hostname and omit the variable. The sim-gui
 server has no built-in authentication, so do not expose it to untrusted networks.
 
+#### Import local bundles into a remote server
+
+The HTTP MCP server reads `sim_import_bundles.paths` on the **server**, not on
+the MCP client. To import files from your computer into Kubernetes, build the
+local bridge and configure it instead of `mcp-remote`:
+
+```bash
+mkdir -p bin
+go build -o bin/sim-cli .
+```
+
+```json
+"sim-gui-remote": {
+  "type": "stdio",
+  "command": "/absolute/path/to/sim-cli",
+  "args": ["mcp-bridge", "--url", "https://sim-gui.internal"]
+}
+```
+
+Restart the MCP connection after updating the configuration. The bridge
+forwards the remote tools, while `sim_import_bundles` streams local files or
+directories to the server. It supports multiple bundles, split parts,
+chronological ordering, `workspace`, `autoStart`, and `waitReady`. The request
+limit is 4 GiB total; uploaded files are temporarily staged in the server data
+directory, so allow enough PVC space for staging and extraction. Staging files
+are removed on completion or request failure; an abrupt server termination can
+leave them behind. Large uploads may also require longer ingress request
+timeouts. If an import fails, earlier versions may already exist; check the
+workspace before retrying.
+
+Use a trusted HTTPS certificate. For trusted internal testing with a
+self-signed certificate only, add `--insecure` to the bridge arguments; this
+disables certificate verification and permits man-in-the-middle attacks. The
+server must be upgraded to a version supporting the upload endpoint.
+
 ### Standalone CLI
 
 The `sim-cli` commands `create`, `list`, `delete`, and `export` operate directly

@@ -18,7 +18,7 @@ import (
 type emptyInput struct{}
 
 type importBundlesInput struct {
-	Paths     []string `json:"paths" jsonschema:"One or more local file or directory paths (.zip support bundles, split .zip.001/.zip.aa parts, or .kubeconfig/.yaml files). Split parts are grouped automatically and bundles are ordered chronologically into v1, v2, v3."`
+	Paths     []string `json:"paths" jsonschema:"One or more file or directory paths on the server, or on the client when using the local MCP bridge (.zip support bundles, split parts, or .kubeconfig/.yaml files). Split parts are grouped automatically and bundles are ordered chronologically into v1, v2, v3."`
 	Workspace string   `json:"workspace,omitempty" jsonschema:"Optional workspace name. If omitted, derived automatically from support bundle filenames. If the workspace already exists, new versions are appended."`
 	AutoStart *bool    `json:"autoStart,omitempty" jsonschema:"Automatically start simulator containers after importing (default: true)."`
 	WaitReady bool     `json:"waitReady,omitempty" jsonschema:"If true and autoStart is enabled, block until each simulator finishes loading resources."`
@@ -120,7 +120,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_import_bundles",
-		Description: "[Setup, writes] Import one or more local Harvester support bundle files (including split .zip.001/.zip.aa parts), directories, or kubeconfigs into a sim-gui workspace. Automatically groups split parts, sorts bundles chronologically into v1/v2/v3, derives a workspace name when omitted, appends to existing workspaces, and starts simulators by default. Use only when the bundle is not already listed by sim_list_workspaces.",
+		Description: "[Setup, writes] Import Harvester support bundles or kubeconfigs from paths on the server. For files on a remote MCP client's computer, connect using the sim-cli mcp-bridge, which uploads the files. Groups split parts, sorts bundles chronologically, derives the workspace name when omitted, appends versions, and starts simulators by default.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in importBundlesInput) (*sdkmcp.CallToolResult, any, error) {
 		res, err := h.backend.ImportBundles(ctx, service.ImportBundlesRequest{
 			Paths:     in.Paths,
@@ -132,32 +132,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 			return nil, nil, err
 		}
 
-		var b strings.Builder
-		action := "Appended to existing"
-		if res.CreatedWorkspace {
-			action = "Created"
-		}
-		fmt.Fprintf(&b, "# Import Complete\n\n- **Workspace**: `%s` (%s)\n- **Imported Versions**: %d\n\n", res.Workspace, action, len(res.Versions))
-		b.WriteString("| Version | Type | Bundle | Timestamp | Parts | Simulator |\n")
-		b.WriteString("|---|---|---|---|---|---|\n")
-		for _, v := range res.Versions {
-			ts := v.Timestamp
-			if ts == "" {
-				ts = "-"
-			} else if v.TimestampSource != "" {
-				ts = fmt.Sprintf("%s (%s)", ts, v.TimestampSource)
-			}
-			simStatus := "not started"
-			if v.StartError != "" {
-				simStatus = "start error: " + v.StartError
-			} else if v.Ready {
-				simStatus = "ready"
-			} else if v.Started {
-				simStatus = "starting"
-			}
-			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s | %d | %s |\n", v.VersionID, v.Type, v.BundleName, ts, len(v.SourceFiles), simStatus)
-		}
-		return textToolResult(b.String()), nil, nil
+		return textToolResult(FormatImportResult(res)), nil, nil
 	})
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
@@ -391,6 +366,36 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		}
 		return textToolResult(b.String()), nil, nil
 	})
+}
+
+// FormatImportResult formats a bundle import consistently for MCP clients.
+func FormatImportResult(res *service.ImportBundlesResult) string {
+	var b strings.Builder
+	action := "Appended to existing"
+	if res.CreatedWorkspace {
+		action = "Created"
+	}
+	fmt.Fprintf(&b, "# Import Complete\n\n- **Workspace**: `%s` (%s)\n- **Imported Versions**: %d\n\n", res.Workspace, action, len(res.Versions))
+	b.WriteString("| Version | Type | Bundle | Timestamp | Parts | Simulator |\n")
+	b.WriteString("|---|---|---|---|---|---|\n")
+	for _, v := range res.Versions {
+		ts := v.Timestamp
+		if ts == "" {
+			ts = "-"
+		} else if v.TimestampSource != "" {
+			ts = fmt.Sprintf("%s (%s)", ts, v.TimestampSource)
+		}
+		simStatus := "not started"
+		if v.StartError != "" {
+			simStatus = "start error: " + v.StartError
+		} else if v.Ready {
+			simStatus = "ready"
+		} else if v.Started {
+			simStatus = "starting"
+		}
+		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s | %d | %s |\n", v.VersionID, v.Type, v.BundleName, ts, len(v.SourceFiles), simStatus)
+	}
+	return b.String()
 }
 
 func sanitizeFileToken(s string) string {

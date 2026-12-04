@@ -60,6 +60,11 @@ Each tool description starts with its layer: `[Setup]` (workspace/simulator mana
 | `sim_resource_history` | `resourceType`, `name` (no `versionID`; compares all running versions) | `namespace` (omit for cluster-scoped), `section` (`all`/`spec`/`status`), `diffOnly`, `labelPrefix` (comma-separated key prefixes; returns only added/removed/changed labels between consecutive versions, ignoring `section`/`diffOnly`) |
 | `sim_get_kubeconfig` | – | `versionID` (omit to merge all running versions) |
 
+`sim_import_bundles` paths refer to the MCP server's filesystem unless connected
+through `sim-cli mcp-bridge`, in which case they refer to the client computer.
+On an upload/import failure, check the workspace before retrying: earlier
+versions may already have been imported.
+
 ## Step-by-Step Triage Funnel
 
 1. **Identify Workspace & Version**

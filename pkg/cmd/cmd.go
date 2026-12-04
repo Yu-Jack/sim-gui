@@ -56,7 +56,7 @@ API and UI server.`,
 		if verbose {
 			logrus.SetLevel(logrus.DebugLevel)
 		}
-		if cmd.Name() == "server" {
+		if cmd.Name() == "server" || cmd.Name() == "mcp-bridge" {
 			return nil
 		}
 		// initialise docker client
@@ -123,7 +123,7 @@ name of the simulator instance`,
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }

@@ -1,0 +1,310 @@
+package mcpbridge
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/workspace"
+	servermcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func testBundle(t *testing.T, path, text string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	writer := zip.NewWriter(&data)
+	part, err := writer.Create("metadata.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
+		if err := os.WriteFile(path, data.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return data.Bytes()
+}
+
+func testServer(t *testing.T) (*httptest.Server, *service.Service) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := jsonstore.NewJSONStore(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &service.Service{Store: store, DataDir: dir}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", servermcp.NewHandler(svc))
+	workspace.NewHandler(svc).RegisterRoutes(mux)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server, svc
+}
+
+func TestBridgeImportsLocalFilesAndForwardsTools(t *testing.T) {
+	server, svc := testServer(t)
+	ctx := context.Background()
+	proxy, remote, err := connect(ctx, server.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	a, b := sdkmcp.NewInMemoryTransports()
+	serverSession, err := proxy.Connect(ctx, a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	dir := t.TempDir()
+	testBundle(t, filepath.Join(dir, "bundle_2026-01-10T12-00-00Z.zip"), "bundleName: later\n")
+	split := testBundle(t, "", "bundleName: earlier\n")
+	base := filepath.Join(dir, "bundle_2026-01-10T08-00-00Z.zip")
+	if err := os.WriteFile(base+".001", split[:len(split)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base+".002", split[len(split)/2:], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "sim_import_bundles",
+		Arguments: map[string]any{"paths": []string{dir}, "workspace": "example", "autoStart": false},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("import: result=%+v err=%v", result, err)
+	}
+	text := result.Content[0].(*sdkmcp.TextContent).Text
+	if !strings.Contains(text, "2026-01-10T08:00:00Z") || !strings.Contains(text, "| 2 |") {
+		t.Fatalf("missing sorted split bundle in result: %s", text)
+	}
+	ws, err := svc.Store.GetWorkspace("example")
+	if err != nil || len(ws.Versions) != 2 || !strings.Contains(ws.Versions[0].SupportBundleName, "08-00-00") {
+		t.Fatalf("unexpected workspace: %+v, %v", ws, err)
+	}
+	result, err = session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "sim_import_bundles",
+		Arguments: map[string]any{"paths": []string{filepath.Join(dir, "bundle_2026-01-10T12-00-00Z.zip")}, "workspace": "example", "autoStart": false},
+	})
+	if err != nil || result.IsError || !strings.Contains(result.Content[0].(*sdkmcp.TextContent).Text, "`v3`") {
+		t.Fatalf("append import: %+v, %v", result, err)
+	}
+	result, err = session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "sim_list_workspaces", Arguments: map[string]any{}})
+	if err != nil || result.IsError || !strings.Contains(result.Content[0].(*sdkmcp.TextContent).Text, "example") {
+		t.Fatalf("forwarded call: %+v, %v", result, err)
+	}
+	entries, err := filepath.Glob(filepath.Join(svc.DataDir, ".import-upload-*"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("temporary files remain: %v, %v", entries, err)
+	}
+
+	result, err = session.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "sim_import_bundles", Arguments: map[string]any{"paths": []string{filepath.Join(dir, "missing.zip")}},
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("missing file must be a tool error: %+v, %v", result, err)
+	}
+}
+
+func TestUploadFailureCleansTemporaryFiles(t *testing.T) {
+	server, svc := testServer(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bad.zip")
+	if err := os.WriteFile(path, []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noStart := false
+	_, err = upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Paths: []string{path}, Workspace: "example", AutoStart: &noStart,
+	})
+	if err == nil || !strings.Contains(err.Error(), "failed to import") {
+		t.Fatalf("expected import error, got %v", err)
+	}
+	entries, err := filepath.Glob(filepath.Join(svc.DataDir, ".import-upload-*"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("temporary files remain: %v, %v", entries, err)
+	}
+	ws, err := svc.Store.GetWorkspace("example")
+	if err != nil || len(ws.Versions) != 0 {
+		data, _ := json.Marshal(ws)
+		t.Fatalf("unexpected partial version: %s, %v", data, err)
+	}
+}
+
+func TestUploadPreservesDirectoryGroupingAndTimestamps(t *testing.T) {
+	server, svc := testServer(t)
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	var dirs []string
+	for i, stamp := range []string{"2026-01-10T12:00:00Z", "2026-01-10T08:00:00Z"} {
+		dir := filepath.Join(root, string(rune('a'+i)))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "bundle.zip")
+		testBundle(t, path, "bundleName: example\n")
+		mtime, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, dir)
+	}
+	noStart := false
+	result, err := upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Paths: dirs, Workspace: "example", AutoStart: &noStart,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Versions) != 2 || result.Versions[0].Timestamp != "2026-01-10T08:00:00Z" ||
+		result.Versions[1].Timestamp != "2026-01-10T12:00:00Z" {
+		t.Fatalf("unexpected versions: %+v", result.Versions)
+	}
+	if result.Versions[0].SourceFiles[0] != "bundle.zip" {
+		t.Fatalf("server staging path exposed: %+v", result.Versions[0].SourceFiles)
+	}
+	ws, err := svc.Store.GetWorkspace("example")
+	if err != nil || len(ws.Versions) != 2 {
+		t.Fatalf("unexpected workspace: %+v, %v", ws, err)
+	}
+}
+
+type fakeRuntime struct {
+	started string
+	err     error
+}
+
+func (r *fakeRuntime) Start(_ context.Context, name, _ string) error {
+	r.started = name
+	return r.err
+}
+func (*fakeRuntime) Running(context.Context, string) (bool, error) { return true, nil }
+func (*fakeRuntime) Stop(context.Context, string) error            { return nil }
+func (*fakeRuntime) Clean(context.Context, string) error           { return nil }
+func (*fakeRuntime) Exec(context.Context, string, []string, []string) (string, string, error) {
+	return "", "", nil
+}
+func (*fakeRuntime) ReadFile(context.Context, string, string) ([]byte, error) { return nil, nil }
+func (*fakeRuntime) Endpoint(context.Context, string) (string, string, error) {
+	return "", "", nil
+}
+func (*fakeRuntime) WaitReady(context.Context, string) error { return nil }
+
+func TestUploadStartsSimulatorWhenRequested(t *testing.T) {
+	server, svc := testServer(t)
+	runtime := &fakeRuntime{}
+	svc.Runtime = runtime
+	base, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bundle.zip")
+	testBundle(t, path, "bundleName: example\n")
+	result, err := upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Paths: []string{path}, Workspace: "example", WaitReady: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.started != "example-v1" || len(result.Versions) != 1 || !result.Versions[0].Ready {
+		t.Fatalf("simulator did not start and become ready: %q, %+v", runtime.started, result.Versions)
+	}
+	runtime.err = errors.New("simulator start failed")
+	result, err = upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Paths: []string{path}, Workspace: "example",
+	})
+	if err != nil || len(result.Versions) != 1 || result.Versions[0].StartError != "simulator start failed" {
+		t.Fatalf("start error not surfaced: %+v, %v", result, err)
+	}
+}
+
+func TestBridgeTLSVerification(t *testing.T) {
+	server, _ := testServer(t)
+	tlsServer := httptest.NewTLSServer(server.Config.Handler)
+	defer tlsServer.Close()
+	if _, session, err := connect(context.Background(), tlsServer.URL, false); err == nil {
+		session.Close()
+		t.Fatal("expected untrusted certificate to be rejected")
+	}
+	_, session, err := connect(context.Background(), tlsServer.URL, true)
+	if err != nil {
+		t.Fatalf("explicit insecure connection failed: %v", err)
+	}
+	session.Close()
+}
+
+func TestBridgeStdioHelper(t *testing.T) {
+	serverURL := os.Getenv("SIM_GUI_BRIDGE_TEST_URL")
+	if serverURL == "" {
+		return
+	}
+	if err := Run(context.Background(), serverURL, false); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestBridgeStdioImport(t *testing.T) {
+	server, svc := testServer(t)
+	command := exec.Command(os.Args[0], "-test.run=^TestBridgeStdioHelper$")
+	command.Env = append(os.Environ(), "SIM_GUI_BRIDGE_TEST_URL="+server.URL)
+	command.Stderr = os.Stderr
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), &sdkmcp.CommandTransport{Command: command}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	path := filepath.Join(t.TempDir(), "bundle.zip")
+	testBundle(t, path, "bundleName: example\n")
+	result, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "sim_import_bundles",
+		Arguments: map[string]any{"paths": []string{path}, "workspace": "example", "autoStart": false},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("stdio import: %+v, %v", result, err)
+	}
+	ws, err := svc.Store.GetWorkspace("example")
+	if err != nil || len(ws.Versions) != 1 {
+		t.Fatalf("unexpected workspace: %+v, %v", ws, err)
+	}
+}

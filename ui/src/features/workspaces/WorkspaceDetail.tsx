@@ -12,6 +12,7 @@ import type {
 import { UploadArea } from './UploadArea';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
+import { buildKubeconfigCurlCommand } from '../../utils/kubeconfig';
 import { VersionList } from './VersionList';
 import { ResourceHistory } from '../resource-history';
 import NodeExplorer from '../node-explorer';
@@ -191,7 +192,8 @@ export const WorkspaceDetail: React.FC = () => {
 
   const handleCopyK9sCommand = () => {
     if (!name) return;
-    const command = `curl -s -o /tmp/sim-${name}.kubeconfig ${getApiOrigin()}${getWorkspaceKubeconfigUrl(name)} && k9s --kubeconfig /tmp/sim-${name}.kubeconfig`;
+    const kubeconfigPath = `/tmp/sim-${name}.kubeconfig`;
+    const command = `${buildKubeconfigCurlCommand(getApiOrigin(), getWorkspaceKubeconfigUrl(name), kubeconfigPath)} && k9s --kubeconfig ${kubeconfigPath}`;
     navigator.clipboard.writeText(command);
     showSuccess('Copied k9s command to clipboard!');
     setShowCopyMenu(false);
@@ -199,7 +201,8 @@ export const WorkspaceDetail: React.FC = () => {
 
   const handleCopyExportCommand = () => {
     if (!name) return;
-    const command = `curl -s -o /tmp/sim-${name}.kubeconfig ${getApiOrigin()}${getWorkspaceKubeconfigUrl(name)} && export KUBECONFIG=/tmp/sim-${name}.kubeconfig`;
+    const kubeconfigPath = `/tmp/sim-${name}.kubeconfig`;
+    const command = `${buildKubeconfigCurlCommand(getApiOrigin(), getWorkspaceKubeconfigUrl(name), kubeconfigPath)} && export KUBECONFIG=${kubeconfigPath}`;
     navigator.clipboard.writeText(command);
     showSuccess('Copied export command to clipboard!');
     setShowCopyMenu(false);
@@ -306,6 +309,11 @@ export const WorkspaceDetail: React.FC = () => {
                   {showCopyMenu && (
                     <div className="absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
                       <div className="py-1" role="menu">
+                        {getApiOrigin().startsWith('https://') && (
+                          <p className="px-4 py-2 text-xs text-amber-700">
+                            Copied commands use -k to skip TLS certificate verification.
+                          </p>
+                        )}
                         <button
                           onClick={handleCopyK9sCommand}
                           className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"

@@ -4,6 +4,7 @@ import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVe
 import type { Workspace } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { buildKubeconfigCurlCommand } from '../../utils/kubeconfig';
 
 interface VersionListProps {
   workspace: Workspace;
@@ -107,7 +108,7 @@ export const VersionList: React.FC<VersionListProps> = ({
 
   const handleCopyK9sCommand = (versionID: string) => {
     const kubeconfigPath = `/tmp/sim-${workspace.name}-${versionID}.kubeconfig`;
-    const cmd = `curl -s -o ${kubeconfigPath} ${getApiOrigin()}${getKubeconfigUrl(workspace.name, versionID)} && k9s --kubeconfig ${kubeconfigPath}`;
+    const cmd = `${buildKubeconfigCurlCommand(getApiOrigin(), getKubeconfigUrl(workspace.name, versionID), kubeconfigPath)} && k9s --kubeconfig ${kubeconfigPath}`;
     navigator.clipboard.writeText(cmd);
     showSuccess('Copied k9s command to clipboard!');
     setOpenCopyMenu(null);
@@ -115,7 +116,7 @@ export const VersionList: React.FC<VersionListProps> = ({
 
   const handleCopyExportCommand = (versionID: string) => {
     const kubeconfigPath = `/tmp/sim-${workspace.name}-${versionID}.kubeconfig`;
-    const cmd = `curl -s -o ${kubeconfigPath} ${getApiOrigin()}${getKubeconfigUrl(workspace.name, versionID)} && export KUBECONFIG=${kubeconfigPath}`;
+    const cmd = `${buildKubeconfigCurlCommand(getApiOrigin(), getKubeconfigUrl(workspace.name, versionID), kubeconfigPath)} && export KUBECONFIG=${kubeconfigPath}`;
     navigator.clipboard.writeText(cmd);
     showSuccess('Copied export command to clipboard!');
     setOpenCopyMenu(null);
@@ -223,6 +224,11 @@ export const VersionList: React.FC<VersionListProps> = ({
                     {openCopyMenu === version.id && isRunning && (
                       <div className="absolute left-0 mt-2 w-52 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
                         <div className="py-1" role="menu">
+                          {getApiOrigin().startsWith('https://') && (
+                            <p className="px-4 py-2 text-xs text-amber-700">
+                              Copied commands use -k to skip TLS certificate verification.
+                            </p>
+                          )}
                           <button
                             onClick={() => handleCopyK9sCommand(version.id)}
                             className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"

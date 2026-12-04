@@ -1,8 +1,21 @@
 {
   "mcpServers": {
-    "sim-gui": {
+    "sim-gui-local-docker": {
       "type": "http",
       "url": "http://localhost:8080/mcp"
+    },
+    "sim-gui-remote-k8s": {
+      "type": "stdio",
+      "command": "sh",
+      "args": [
+        "-c",
+        "if [ -n \"$CLAUDE_PROJECT_DIR\" ]; then cd \"$CLAUDE_PROJECT_DIR\" || exit 1; fi; exec ./bin/sim-cli \"$@\"",
+        "--",
+        "mcp-bridge",
+        "--url",
+        "https://sim-gui.internal",
+        "--insecure"
+      ]
     }
   }
 }

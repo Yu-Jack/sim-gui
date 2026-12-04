@@ -235,6 +235,22 @@ func TestKubernetesEndpointRejectsChangedService(t *testing.T) {
 	}
 }
 
+func TestKubernetesCodeServerRequiresPassword(t *testing.T) {
+	ctx := context.Background()
+	rt, client, _ := testKubernetes(t)
+	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil {
+		t.Fatal("expected missing secret error")
+	}
+	if _, err := client.CoreV1().Secrets("default").Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "editor-password"}, Data: map[string][]byte{"password": {}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil {
+		t.Fatal("expected empty password error")
+	}
+}
+
 func TestKubernetesStatusReportsAPIFailure(t *testing.T) {
 	rt, client, _ := testKubernetes(t)
 	client.PrependReactor("get", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {

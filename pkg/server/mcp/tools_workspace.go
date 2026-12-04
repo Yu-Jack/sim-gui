@@ -181,7 +181,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 
 	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
 		Name:        "sim_get_kubeconfig",
-		Description: "[Setup, read-only] Write the workspace (or single version) kubeconfig to a local file (~/.sim-gui/data/kubeconfigs/sim-<workspace>.kubeconfig) and return its path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context. Only needed for interactive kubectl/k9s by a human; for lookups prefer sim_get.",
+		Description: "[Setup, read-only] Write the workspace (or single version) kubeconfig to a file under the sim-gui server data directory and return its server-side path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context. In Kubernetes the file is inside the server Pod; use the REST kubeconfig download for a client machine. For lookups prefer sim_get.",
 	}, func(_ context.Context, _ *sdkmcp.CallToolRequest, in kubeconfigInput) (*sdkmcp.CallToolResult, any, error) {
 		wsName := strings.TrimSpace(in.Workspace)
 		verID := strings.TrimSpace(in.VersionID)

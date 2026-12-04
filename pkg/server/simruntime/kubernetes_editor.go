@@ -135,7 +135,14 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 	}); err != nil {
 		return "", fmt.Errorf("wait for code-server: %w", err)
 	}
-	return "http://" + net.JoinHostPort(k.config.NodeHost, strconv.Itoa(int(svc.Spec.Ports[0].NodePort))), nil
+	return k.codeServerURL(svc.Spec.Ports[0].NodePort), nil
+}
+
+func (k *Kubernetes) codeServerURL(port int32) string {
+	if k.config.EditorBasePath != "" {
+		return k.config.EditorBasePath
+	}
+	return "http://" + net.JoinHostPort(k.config.NodeHost, strconv.Itoa(int(port)))
 }
 
 func int64Ptr(v int64) *int64 { return &v }

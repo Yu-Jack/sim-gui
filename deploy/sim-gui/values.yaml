@@ -22,7 +22,7 @@ service:
   port: 8080
 
 ingress:
-  enabled: false
+  enabled: true
   className: traefik
   host: sim-gui.internal
   annotations:

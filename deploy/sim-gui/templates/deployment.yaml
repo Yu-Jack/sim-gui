@@ -36,6 +36,10 @@ spec:
               value: {{ printf "%s:%s" (required "simulatorImage.repository is required" .Values.simulatorImage.repository) (required "simulatorImage.tag is required" .Values.simulatorImage.tag) | quote }}
             - name: SIM_GUI_CODE_SERVER_SECRET
               value: {{ required "codeServer.existingSecret is required" .Values.codeServer.existingSecret | quote }}
+            {{- if .Values.ingress.enabled }}
+            - name: SIM_GUI_CODE_SERVER_BASE_PATH
+              value: /editor/
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

@@ -31,6 +31,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - List resource names (MCP `sim_list_resources`; `namespace` and `resourceType` are both **required** in REST, the optional filters are `keyword` and `version`): `curl -sG "http://localhost:8080/api/workspaces/<ws>/resources" --data-urlencode "namespace=<ns>" --data-urlencode "resourceType=<type>" --data-urlencode "version=<ver>"`
    - Resource YAML of one version: `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/resource-yaml" --data-urlencode "type=<type>" --data-urlencode "name=<name>" --data-urlencode "namespace=<ns>"`
    - Start a version (MCP `sim_start_version`): `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/start"`
+   - Start Node Explorer: `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/code-server"`. The JSON `url` may be a relative `/editor/` path with Ingress; resolve it against the sim-gui origin. This starts the editor and prepares its workspace.
 
 > Always use `curl -sG --data-urlencode` for `query`, `namespace`, and `vmName` in fallback mode to avoid shell/URL encoding bugs.
 > REST `resource-history` only accepts `{"resource":"<ns>/<type>/<name>"}` (or `<type>/<name>` for cluster-scoped) and returns JSON (each found version also includes a parsed `labels` map). A simulator status lookup failure is reported as `error`, not `stopped`; the `section` / `diffOnly` / `labelPrefix` options exist only on the MCP tool.

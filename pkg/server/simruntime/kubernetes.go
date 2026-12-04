@@ -28,12 +28,13 @@ const (
 // KubernetesConfig describes a single in-cluster installation. DataDir must
 // be mounted at the root of ClaimName in the sim-gui Pod.
 type KubernetesConfig struct {
-	Namespace string
-	ClaimName string
-	DataDir   string
-	NodeName  string
-	NodeHost  string
-	Image     string
+	Namespace      string
+	ClaimName      string
+	DataDir        string
+	NodeName       string
+	NodeHost       string
+	Image          string
+	EditorBasePath string
 }
 
 type Kubernetes struct {
@@ -51,6 +52,9 @@ func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config 
 	}
 	if !filepath.IsAbs(config.DataDir) {
 		return nil, fmt.Errorf("data directory must be an absolute path")
+	}
+	if config.EditorBasePath != "" && config.EditorBasePath != "/editor/" {
+		return nil, fmt.Errorf("editor base path must be /editor/ when configured")
 	}
 	config.DataDir = filepath.Clean(config.DataDir)
 	return &Kubernetes{client: client, rest: restConfig, config: config}, nil

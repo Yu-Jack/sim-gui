@@ -1,0 +1,42 @@
+{{- if .Values.ingress.enabled }}
+{{- $name := printf "%s-editor" (include "sim-gui.name" .) }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /editor
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+  annotations:
+    {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
+    {{- $middleware := printf "%s-%s@kubernetescrd" .Release.Namespace $name }}
+    {{- $existing := index $annotations "traefik.ingress.kubernetes.io/router.middlewares" | default "" }}
+    {{- if $existing }}
+    {{- $middleware = printf "%s,%s" $existing $middleware }}
+    {{- end }}
+    {{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.middlewares" $middleware }}
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  ingressClassName: {{ required "ingress.className is required" .Values.ingress.className | quote }}
+  rules:
+    - host: {{ required "ingress.host is required" .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /editor
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sim-gui.editorService" . }}
+                port:
+                  number: 8080
+{{- end }}

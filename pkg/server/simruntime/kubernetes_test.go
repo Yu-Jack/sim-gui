@@ -360,6 +360,22 @@ func TestKubernetesCodeServerRequiresPassword(t *testing.T) {
 	}
 }
 
+func TestKubernetesCodeServerURL(t *testing.T) {
+	rt, _, _ := testKubernetes(t)
+	if got := rt.codeServerURL(30001); got != "http://192.0.2.1:30001" {
+		t.Fatalf("unexpected default code-server URL: %q", got)
+	}
+	rt.config.EditorBasePath = "/editor/"
+	if got := rt.codeServerURL(30001); got != "/editor/" {
+		t.Fatalf("unexpected proxied code-server URL: %q", got)
+	}
+	config := rt.config
+	config.EditorBasePath = "//example.com/"
+	if _, err := NewKubernetes(rt.client, nil, config); err == nil {
+		t.Fatal("expected invalid editor base path to be rejected")
+	}
+}
+
 func TestKubernetesStatusReportsAPIFailure(t *testing.T) {
 	rt, client, _ := testKubernetes(t)
 	client.PrependReactor("get", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {

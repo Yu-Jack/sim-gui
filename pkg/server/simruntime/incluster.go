@@ -69,6 +69,7 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	rt, err := NewKubernetes(client, config, KubernetesConfig{
 		Namespace: namespace, ClaimName: claimName, DataDir: dataDir,
 		NodeName: pod.Spec.NodeName, NodeHost: nodeHost, Image: image,
+		EditorBasePath: strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
 	})
 	if err != nil {
 		return nil, err

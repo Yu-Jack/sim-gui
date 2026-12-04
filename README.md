@@ -137,20 +137,23 @@ The [Helm chart](deploy/sim-gui/) creates the PVC, service account, namespaced
 RBAC, ClusterIP Service and server Deployment. Configure the image repositories,
 tags, Longhorn storage class and size in [values.yaml](deploy/sim-gui/values.yaml)
 or supply overrides when installing. Set `nodeHost` to an IP address or DNS name
-reachable by users for simulator and editor NodePorts.
+reachable by users for simulator NodePorts and, without Ingress, the editor.
 
-Create a namespace and a Secret containing a non-empty `password` key for
+The release namespace is selected by Helm's `--namespace` option, not by
+`values.yaml`; the suggested namespace is `sim-gui`. Set `NAMESPACE` to use a
+different one. Create it and a Secret containing a non-empty `password` key for
 code-server. Keep the password file private and outside the repository:
 
 ```bash
-kubectl create namespace NAMESPACE
-kubectl -n NAMESPACE create secret generic sim-gui-editor \
+NAMESPACE=sim-gui
+kubectl create namespace "$NAMESPACE"
+kubectl -n "$NAMESPACE" create secret generic sim-gui-editor \
   --from-file=password=/path/to/password-file
-helm upgrade --install sim-gui ./deploy/sim-gui -n NAMESPACE \
+helm upgrade --install sim-gui ./deploy/sim-gui --namespace "$NAMESPACE" --create-namespace \
   --set-string nodeHost=NODE_ADDRESS \
   --set-string image.repository=REGISTRY/sim-gui \
   --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator
-kubectl -n NAMESPACE rollout status deployment/sim-gui
+kubectl -n "$NAMESPACE" rollout status deployment/sim-gui
 ```
 
 The Secret must contain the `password` key; set `codeServer.existingSecret` if
@@ -160,7 +163,7 @@ workspace data. Delete the PVC manually only when the data is no longer needed.
 To expose the UI through Traefik, enable the Ingress:
 
 ```bash
-helm upgrade --install sim-gui ./deploy/sim-gui -n NAMESPACE \
+helm upgrade --install sim-gui ./deploy/sim-gui --namespace "$NAMESPACE" --create-namespace \
   --set-string nodeHost=NODE_ADDRESS \
   --set-string image.repository=REGISTRY/sim-gui \
   --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator \
@@ -168,13 +171,15 @@ helm upgrade --install sim-gui ./deploy/sim-gui -n NAMESPACE \
 ```
 
 The defaults use Traefik's `websecure` entrypoint and `sim-gui.internal`.
-Configure `ingress.className`, `ingress.host`, and `ingress.annotations` for
-your controller. The hostname must resolve to the Ingress controller. HTTPS
-requires the controller's entrypoint to enable TLS and use a default certificate.
-Browsers will warn if the certificate is untrusted or does not match the hostname.
-HTTPS covers the UI only; the editor still uses its separate HTTP NodePort.
+When Ingress is enabled, Node Explorer uses `/editor/` on the same origin as
+the UI. The chart creates a Traefik Middleware to strip this prefix; the
+Traefik Kubernetes CRD provider must be enabled. Configure `ingress.className`,
+`ingress.host`, and `ingress.annotations` for your controller. The hostname
+must resolve to the Ingress controller. HTTPS requires the controller's
+entrypoint to enable TLS and use a default certificate. Browsers will warn if
+the certificate is untrusted or does not match the hostname.
 
-For initial access use `kubectl -n NAMESPACE port-forward service/sim-gui 8080:8080`, then open
+For initial access use `kubectl -n "$NAMESPACE" port-forward service/sim-gui 8080:8080`, then open
 `http://localhost:8080`. The server image defaults to
 `server --addr=0.0.0.0:8080 --data-dir=/data --runtime=kubernetes`. If its
 container name differs from `sim-gui`, set `SIM_GUI_CONTAINER_NAME` accordingly.
@@ -190,9 +195,9 @@ real-world bundles need further validation. Pod recreation on the same node is
 managed by Deployments, but automatic recovery after a node failure is not
 guaranteed: an RWO volume may remain attached to the old node before the server
 starts and reconciles simulator placement.
-The editor uses password-protected **HTTP**, and the sim-gui server has no
-built-in authentication; expose them only on a trusted network. OAuth and image
-publishing are not included.
+Without Ingress, the editor uses password-protected **HTTP** via NodePort.
+The sim-gui server has no built-in authentication; expose it only on a trusted
+network. OAuth and image publishing are not included.
 
 ## Development
 

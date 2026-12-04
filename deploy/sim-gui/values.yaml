@@ -1,0 +1,29 @@
+image:
+  repository: sim-gui
+  tag: dev
+  pullPolicy: IfNotPresent
+
+simulatorImage:
+  repository: sim-gui-simulator
+  tag: dev
+
+# Address reachable by clients for simulator and code-server NodePorts.
+nodeHost: ""
+
+codeServer:
+  existingSecret: sim-gui-editor
+
+persistence:
+  storageClass: harvester-longhorn
+  size: 20Gi
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: traefik
+  host: sim-gui.internal
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure

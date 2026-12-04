@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sim-gui.name" . }}
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sim-gui.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sim-gui.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "sim-gui.name" . }}
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: sim-gui
+          image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: SIM_GUI_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: SIM_GUI_PVC_NAME
+              value: {{ printf "%s-data" (include "sim-gui.name" .) | quote }}
+            - name: SIM_GUI_NODE_HOST
+              value: {{ required "nodeHost must be set to a client-reachable node address" .Values.nodeHost | quote }}
+            - name: SIM_GUI_SIMULATOR_IMAGE
+              value: {{ printf "%s:%s" (required "simulatorImage.repository is required" .Values.simulatorImage.repository) (required "simulatorImage.tag is required" .Values.simulatorImage.tag) | quote }}
+            - name: SIM_GUI_CODE_SERVER_SECRET
+              value: {{ required "codeServer.existingSecret is required" .Values.codeServer.existingSecret | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sim-gui.name" . }}-data

@@ -103,124 +103,72 @@ the bundle and regenerates its credentials, so download a fresh kubeconfig after
 a stop/start or Pod recreation; changes made directly to the simulator API are
 not guaranteed to survive.
 
-Build both images for your cluster architecture, then push them to a registry
-accessible by the cluster (replace the image names and platform as needed):
+Build both images locally (defaults to `linux/amd64`):
 
 ```bash
-docker buildx build --platform linux/amd64 -f Dockerfile -t REGISTRY/sim-gui:TAG --push .
-docker buildx build --platform linux/amd64 -f Dockerfile.simulator -t REGISTRY/sim-gui-simulator:TAG --push .
+make docker-build
 ```
+
+The default image names are `sim-gui:dev` and `sim-gui-simulator:dev`. Set
+`REGISTRY` to add a registry and namespace prefix, then push the images
+separately to a registry accessible by the cluster:
+
+```bash
+make docker-build REGISTRY=registry.example.com/namespace
+docker push registry.example.com/namespace/sim-gui:dev
+docker push registry.example.com/namespace/sim-gui-simulator:dev
+```
+
+Use `make docker-build-server` or `make docker-build-simulator` to build one
+image. Override `IMAGE_PLATFORM`, `SERVER_IMAGE` or `SIMULATOR_IMAGE` as needed.
+The `--load` option loads a single-platform image into local Docker.
 
 The simulator image extends `rancher/support-bundle-kit:master-head`; the build
 argument `KUBECTL_VERSION` can override the default `v1.33.9` in either image.
 Pin and maintain image versions appropriate for your environment.
 
-Create a namespace and a Secret containing a non-empty `password` key for
-code-server. For example, use `kubectl -n NAMESPACE create secret generic
-sim-gui-editor --from-file=password=/path/to/password-file`; keep this file
-private and outside the repository. The following example creates the PVC,
-service account, minimum namespaced RBAC and server Deployment. Replace image
-names, `NODE_ADDRESS` and, if necessary, the Longhorn storage class and size.
-`NODE_ADDRESS` must be reachable by users for simulator and editor NodePorts.
+The [Helm chart](deploy/sim-gui/) creates the PVC, service account, namespaced
+RBAC, ClusterIP Service and server Deployment. Configure the image repositories,
+tags, Longhorn storage class and size in [values.yaml](deploy/sim-gui/values.yaml)
+or supply overrides when installing. Set `nodeHost` to an IP address or DNS name
+reachable by users for simulator and editor NodePorts.
 
-```yaml
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: sim-gui-data
-spec:
-  accessModes: [ReadWriteOnce]
-  storageClassName: longhorn
-  resources:
-    requests:
-      storage: 20Gi
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: sim-gui
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: sim-gui
-rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["get", "list", "create", "update", "delete"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create"]
-  - apiGroups: [""]
-    resources: ["services"]
-    verbs: ["get", "create", "delete"]
-  - apiGroups: [""]
-    resources: ["persistentvolumeclaims", "secrets"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: sim-gui
-subjects:
-  - kind: ServiceAccount
-    name: sim-gui
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: sim-gui
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: sim-gui
-spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: sim-gui
-  template:
-    metadata:
-      labels:
-        app: sim-gui
-    spec:
-      serviceAccountName: sim-gui
-      securityContext:
-        fsGroup: 1000
-      containers:
-        - name: sim-gui
-          image: REGISTRY/sim-gui:TAG
-          env:
-            - name: SIM_GUI_POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: SIM_GUI_PVC_NAME
-              value: sim-gui-data
-            - name: SIM_GUI_NODE_HOST
-              value: NODE_ADDRESS
-            - name: SIM_GUI_SIMULATOR_IMAGE
-              value: REGISTRY/sim-gui-simulator:TAG
-            - name: SIM_GUI_CODE_SERVER_SECRET
-              value: sim-gui-editor
-          ports:
-            - containerPort: 8080
-          volumeMounts:
-            - name: data
-              mountPath: /data
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: sim-gui-data
+Create a namespace and a Secret containing a non-empty `password` key for
+code-server. Keep the password file private and outside the repository:
+
+```bash
+kubectl create namespace NAMESPACE
+kubectl -n NAMESPACE create secret generic sim-gui-editor \
+  --from-file=password=/path/to/password-file
+helm upgrade --install sim-gui ./deploy/sim-gui -n NAMESPACE \
+  --set-string nodeHost=NODE_ADDRESS \
+  --set-string image.repository=REGISTRY/sim-gui \
+  --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator
+kubectl -n NAMESPACE rollout status deployment/sim-gui
 ```
 
-Apply the manifest in the same namespace as the Secret. For initial access use
-`kubectl -n NAMESPACE port-forward deployment/sim-gui 8080:8080`, then open
+The Secret must contain the `password` key; set `codeServer.existingSecret` if
+using a different name. The chart retains its PVC when uninstalled to protect
+workspace data. Delete the PVC manually only when the data is no longer needed.
+
+To expose the UI through Traefik, enable the Ingress:
+
+```bash
+helm upgrade --install sim-gui ./deploy/sim-gui -n NAMESPACE \
+  --set-string nodeHost=NODE_ADDRESS \
+  --set-string image.repository=REGISTRY/sim-gui \
+  --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator \
+  --set ingress.enabled=true
+```
+
+The defaults use Traefik's `websecure` entrypoint and `sim-gui.internal`.
+Configure `ingress.className`, `ingress.host`, and `ingress.annotations` for
+your controller. The hostname must resolve to the Ingress controller. HTTPS
+requires the controller's entrypoint to enable TLS and use a default certificate.
+Browsers will warn if the certificate is untrusted or does not match the hostname.
+HTTPS covers the UI only; the editor still uses its separate HTTP NodePort.
+
+For initial access use `kubectl -n NAMESPACE port-forward service/sim-gui 8080:8080`, then open
 `http://localhost:8080`. The server image defaults to
 `server --addr=0.0.0.0:8080 --data-dir=/data --runtime=kubernetes`. If its
 container name differs from `sim-gui`, set `SIM_GUI_CONTAINER_NAME` accordingly.
@@ -237,8 +185,8 @@ managed by Deployments, but automatic recovery after a node failure is not
 guaranteed: an RWO volume may remain attached to the old node before the server
 starts and reconciles simulator placement.
 The editor uses password-protected **HTTP**, and the sim-gui server has no
-built-in authentication; expose them only on a trusted network. HTTPS Ingress,
-OAuth, Helm and image publishing are not included.
+built-in authentication; expose them only on a trusted network. OAuth and image
+publishing are not included.
 
 ## Development
 

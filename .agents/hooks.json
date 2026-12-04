@@ -1,0 +1,32 @@
+{
+  "safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/agy_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "turn-verify": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/agy_verify.py snapshot",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/agy_verify.py verify",
+        "timeout": 1800
+      }
+    ]
+  }
+}

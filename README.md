@@ -150,113 +150,12 @@ The `server` command starts the API and UI server.
 
 ### Kubernetes runtime
 
-The Kubernetes runtime is intended for a **single** sim-gui server replica
-running inside the cluster. It creates a separate Deployment and NodePort Service
-for each workspace version and a shared code-server Deployment. No Docker socket
-or per-bundle image build is needed. The server, simulators and editor share a
-Longhorn `ReadWriteOnce` PVC and are scheduled on the server Pod's node.
-Workspace metadata (`data.json`), bundles and simulator state persist on the PVC.
-Stopping a simulator retains its NodePort; cleaning it removes its Deployment,
-Service and simulator state but preserves the bundle. Simulator startup reloads
-the bundle and regenerates its credentials, so download a fresh kubeconfig after
-a stop/start or Pod recreation; changes made directly to the simulator API are
-not guaranteed to survive.
+The Kubernetes runtime uses a single server replica and a shared Longhorn RWO
+PVC for the server, simulators, and editor. Each simulator has a NodePort; no
+Docker socket or per-bundle image build is needed.
 
-Simulator processes run with the server's UID and GID so their state can be
-removed by the server. A root init container prepares ownership of existing
-state. When cleaning older root-owned state, the server may create a temporary
-root cleanup Pod scoped to that version's state directory. The namespace must
-allow these containers, and the server's service account needs permission to
-create and delete Pods.
-
-Build both images locally (defaults to `linux/amd64`):
-
-```bash
-make docker-build
-```
-
-The default image names are `sim-gui:dev` and `sim-gui-simulator:dev`. Set
-`REGISTRY` to add a registry and namespace prefix and `TAG` to override `dev`,
-and `PUSH=true` to push directly to a registry accessible by the cluster:
-
-```bash
-make docker-build REGISTRY=registry.example.com/namespace TAG=example PUSH=true
-```
-
-Use `make docker-build-server` or `make docker-build-simulator` to build one
-image. Override `IMAGE_PLATFORM`, `SERVER_IMAGE` or `SIMULATOR_IMAGE` as needed.
-By default, `--load` loads a single-platform image into local Docker.
-With `PUSH=true`, `--push` publishes images instead of loading them locally.
-
-The simulator image extends `rancher/support-bundle-kit:master-head`; the build
-argument `KUBECTL_VERSION` can override the default `v1.33.9` in either image.
-Pin and maintain image versions appropriate for your environment.
-
-The [Helm chart](deploy/sim-gui/) creates the PVC, service account, namespaced
-RBAC, ClusterIP Service and server Deployment. Configure the image repositories,
-tags, Longhorn storage class and size in [values.yaml](deploy/sim-gui/values.yaml)
-or supply overrides when installing. Set `nodeHost` to an IP address or DNS name
-reachable by users for simulator NodePorts and, without Ingress, the editor.
-
-The release namespace is selected by Helm's `--namespace` option, not by
-`values.yaml`; the suggested namespace is `sim-gui`. Set `NAMESPACE` to use a
-different one. Create it and a Secret containing a non-empty `password` key for
-code-server. Keep the password file private and outside the repository:
-
-```bash
-NAMESPACE=sim-gui
-kubectl create namespace "$NAMESPACE"
-kubectl -n "$NAMESPACE" create secret generic sim-gui-editor \
-  --from-file=password=/path/to/password-file
-helm upgrade --install sim-gui ./deploy/sim-gui --namespace "$NAMESPACE" --create-namespace \
-  --set-string nodeHost=NODE_ADDRESS \
-  --set-string image.repository=REGISTRY/sim-gui \
-  --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator
-kubectl -n "$NAMESPACE" rollout status deployment/sim-gui
-```
-
-The Secret must contain the `password` key; set `codeServer.existingSecret` if
-using a different name. The chart retains its PVC when uninstalled to protect
-workspace data. Delete the PVC manually only when the data is no longer needed.
-
-To expose the UI through Traefik, enable the Ingress:
-
-```bash
-helm upgrade --install sim-gui ./deploy/sim-gui --namespace "$NAMESPACE" --create-namespace \
-  --set-string nodeHost=NODE_ADDRESS \
-  --set-string image.repository=REGISTRY/sim-gui \
-  --set-string simulatorImage.repository=REGISTRY/sim-gui-simulator \
-  --set ingress.enabled=true
-```
-
-The defaults use Traefik's `websecure` entrypoint and `sim-gui.internal`.
-When Ingress is enabled, Node Explorer uses `/editor/` on the same origin as
-the UI. The chart creates a Traefik Middleware to strip this prefix; the
-Traefik Kubernetes CRD provider must be enabled. Configure `ingress.className`,
-`ingress.host`, and `ingress.annotations` for your controller. The hostname
-must resolve to the Ingress controller. HTTPS requires the controller's
-entrypoint to enable TLS and use a default certificate. Browsers will warn if
-the certificate is untrusted or does not match the hostname.
-
-For initial access use `kubectl -n "$NAMESPACE" port-forward service/sim-gui 8080:8080`, then open
-`http://localhost:8080`. The server image defaults to
-`server --addr=0.0.0.0:8080 --data-dir=/data --runtime=kubernetes`. If its
-container name differs from `sim-gui`, set `SIM_GUI_CONTAINER_NAME` accordingly.
-The PVC root must be mounted read-write at `--data-dir`; it must allow UID/GID
-1000 to write. Import paths passed to MCP refer to the server filesystem; use
-the UI upload for files on your computer. The kubeconfig download uses the
-configured node address and each simulator's NodePort; `sim_get_kubeconfig`
-instead writes a file inside the server Pod.
-
-**Limitations:** The Kubernetes runtime has been smoke-tested with a synthetic
-bundle on one Harvester/Longhorn cluster; other cluster configurations and
-real-world bundles need further validation. Pod recreation on the same node is
-managed by Deployments, but automatic recovery after a node failure is not
-guaranteed: an RWO volume may remain attached to the old node before the server
-starts and reconciles simulator placement.
-Without Ingress, the editor uses password-protected **HTTP** via NodePort.
-The sim-gui server has no built-in authentication; expose it only on a trusted
-network. OAuth and image publishing are not included.
+See the [deployment guide](deploy/README.md) for prerequisites, image
+build/push, Helm installation and upgrades, access, and operational limitations.
 
 ## Development
 

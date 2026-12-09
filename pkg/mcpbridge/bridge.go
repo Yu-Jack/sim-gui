@@ -17,7 +17,19 @@ import (
 
 // Run connects to a sim-gui server and serves its tools over stdio.
 func Run(ctx context.Context, rawURL string, insecure bool) error {
-	server, session, err := connect(ctx, rawURL, insecure)
+	return RunWithHeaders(ctx, rawURL, insecure, "")
+}
+
+// RunWithHeaders connects to a sim-gui server using headers read from headerFile.
+func RunWithHeaders(ctx context.Context, rawURL string, insecure bool, headerFile string) error {
+	headers, err := readHeaderFile(headerFile)
+	if err != nil {
+		return fmt.Errorf("read header file: %w", err)
+	}
+	if err := validateHeaderTransport(rawURL, headers); err != nil {
+		return err
+	}
+	server, session, err := connectWithHeaders(ctx, rawURL, insecure, headers)
 	if err != nil {
 		return err
 	}
@@ -25,7 +37,22 @@ func Run(ctx context.Context, rawURL string, insecure bool) error {
 	return server.Run(ctx, &sdkmcp.StdioTransport{})
 }
 
+func validateHeaderTransport(rawURL string, headers http.Header) error {
+	if len(headers) == 0 {
+		return nil
+	}
+	endpoint, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(endpoint.Scheme, "https") {
+		return fmt.Errorf("--header-file requires HTTPS")
+	}
+	return nil
+}
+
 func connect(ctx context.Context, rawURL string, insecure bool) (*sdkmcp.Server, *sdkmcp.ClientSession, error) {
+	return connectWithHeaders(ctx, rawURL, insecure, nil)
+}
+
+func connectWithHeaders(ctx context.Context, rawURL string, insecure bool, headers http.Header) (*sdkmcp.Server, *sdkmcp.ClientSession, error) {
 	base, err := url.Parse(rawURL)
 	if err != nil || base == nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" ||
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" {
@@ -33,9 +60,14 @@ func connect(ctx context.Context, rawURL string, insecure bool) (*sdkmcp.Server,
 	}
 	base.Path = strings.TrimRight(base.Path, "/")
 	base.RawPath = ""
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
 	if insecure {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Explicit opt-in for internal test certificates.
+		baseTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // Explicit opt-in for internal test certificates.
+	}
+	transport := &headerTransport{
+		base:    baseTransport,
+		origin:  base,
+		headers: headers,
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -91,6 +123,33 @@ func connect(ctx context.Context, rawURL string, insecure bool) (*sdkmcp.Server,
 		cursor = list.NextCursor
 	}
 	return server, session, nil
+}
+
+type headerTransport struct {
+	base    http.RoundTripper
+	origin  *url.URL
+	headers http.Header
+}
+
+func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !sameOrigin(req.URL, t.origin) || len(t.headers) == 0 {
+		return t.base.RoundTrip(req)
+	}
+	cloned := req.Clone(req.Context())
+	cloned.Header = req.Header.Clone()
+	for name, values := range t.headers {
+		cloned.Header.Del(name)
+		for _, value := range values {
+			cloned.Header.Add(name, value)
+		}
+	}
+	return t.base.RoundTrip(cloned)
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return a != nil && b != nil &&
+		strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Host, b.Host)
 }
 
 func toolError(err error) *sdkmcp.CallToolResult {

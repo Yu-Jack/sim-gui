@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +49,14 @@ func testBundle(t *testing.T, path, text string) []byte {
 
 func testServer(t *testing.T) (*httptest.Server, *service.Service) {
 	t.Helper()
+	handler, svc := testHandler(t)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return server, svc
+}
+
+func testHandler(t *testing.T) (http.Handler, *service.Service) {
+	t.Helper()
 	dir := t.TempDir()
 	store, err := jsonstore.NewJSONStore(filepath.Join(dir, "data.json"))
 	if err != nil {
@@ -57,9 +66,7 @@ func testServer(t *testing.T) (*httptest.Server, *service.Service) {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", servermcp.NewHandler(svc))
 	workspace.NewHandler(svc).RegisterRoutes(mux)
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	return server, svc
+	return mux, svc
 }
 
 func TestBridgeImportsLocalFilesAndForwardsTools(t *testing.T) {
@@ -129,6 +136,141 @@ func TestBridgeImportsLocalFilesAndForwardsTools(t *testing.T) {
 	})
 	if err != nil || !result.IsError {
 		t.Fatalf("missing file must be a tool error: %+v, %v", result, err)
+	}
+}
+
+func TestBridgeForwardsHeaderFileHeadersToMCPAndUpload(t *testing.T) {
+	handler, svc := testHandler(t)
+	var mu sync.Mutex
+	seen := make(map[string]bool)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "session=example-token" ||
+			r.Header.Get("X-Example-Client") != "bridge-test" {
+			http.Error(w, "missing expected headers", http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		seen[r.URL.Path] = true
+		mu.Unlock()
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	headerFile := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(headerFile, []byte("# bridge authentication\nCookie: session=example-token\nX-Example-Client: bridge-test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	headers, err := readHeaderFile(headerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, remote, err := connectWithHeaders(context.Background(), server.URL, false, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	a, b := sdkmcp.NewInMemoryTransports()
+	serverSession, err := proxy.Connect(context.Background(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	path := filepath.Join(t.TempDir(), "bundle.zip")
+	testBundle(t, path, "bundleName: example\n")
+	result, err := session.CallTool(context.Background(), &sdkmcp.CallToolParams{
+		Name:      "sim_import_bundles",
+		Arguments: map[string]any{"paths": []string{path}, "workspace": "example", "autoStart": false},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("import with headers: result=%+v err=%v", result, err)
+	}
+	if ws, err := svc.Store.GetWorkspace("example"); err != nil || len(ws.Versions) != 1 {
+		t.Fatalf("upload did not import the bundle: %+v, %v", ws, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !seen["/mcp"] || !seen["/api/workspaces/import/upload"] {
+		t.Fatalf("headers were not sent to MCP and upload endpoints: %+v", seen)
+	}
+}
+
+func TestReadHeaderFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(path, []byte("# credentials\n\nCookie: session=example-token\r\nX-Example-Value: value:with-colon\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	headers, err := readHeaderFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := headers.Get("Cookie"); got != "session=example-token" {
+		t.Fatalf("Cookie header = %q", got)
+	}
+	if got := headers.Get("X-Example-Value"); got != "value:with-colon" {
+		t.Fatalf("custom header = %q", got)
+	}
+}
+
+func TestReadHeaderFileRejectsInvalidInput(t *testing.T) {
+	for name, content := range map[string]string{
+		"missing-colon": "invalid header\n",
+		"invalid-name":  "Bad Header: value\n",
+		"invalid-value": "X-Example: valid\rInjected: value\n",
+		"empty":         "# no headers\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "headers.txt")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readHeaderFile(path); err == nil {
+				t.Fatal("expected invalid header file to be rejected")
+			}
+		})
+	}
+}
+
+func TestRunRejectsHeaderFileOverHTTP(t *testing.T) {
+	headerFile := filepath.Join(t.TempDir(), "headers.txt")
+	if err := os.WriteFile(headerFile, []byte("Cookie: session=example-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := RunWithHeaders(context.Background(), "http://example.invalid", false, headerFile)
+	if err == nil || !strings.Contains(err.Error(), "requires HTTPS") {
+		t.Fatalf("expected HTTPS requirement error, got %v", err)
+	}
+}
+
+func TestBridgeWithHeadersAndInsecureTLS(t *testing.T) {
+	handler, _ := testHandler(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "session=example-token" {
+			http.Error(w, "missing expected cookie", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	headers := http.Header{"Cookie": []string{"session=example-token"}}
+	if err := validateHeaderTransport(server.URL, headers); err != nil {
+		t.Fatal(err)
+	}
+	_, session, err := connectWithHeaders(context.Background(), server.URL, true, headers)
+	if err != nil {
+		t.Fatalf("connect with headers and insecure TLS: %v", err)
+	}
+	defer session.Close()
+	if _, err := session.ListTools(context.Background(), nil); err != nil {
+		t.Fatalf("list tools with headers: %v", err)
 	}
 }
 

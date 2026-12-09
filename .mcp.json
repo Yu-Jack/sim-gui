@@ -14,7 +14,9 @@
         "mcp-bridge",
         "--url",
         "https://sim-gui.192.168.122.100.sslip.io",
-        "--insecure"
+        "--insecure",
+        "--header-file",
+        "./tmp/mcp-header.txt"
       ]
     },
     "sim-gui-remote-by-pass-oauth": {
@@ -23,7 +25,10 @@
       "args": [
         "-y",
         "mcp-remote",
-        "https://sim-gui.192.168.122.100.sslip.io/mcp"
+        "https://sim-gui.192.168.122.100.sslip.io/mcp",
+        "--header-file",
+        "./tmp/mcp-header.txt",
+        "--no-oauth"
       ],
       "env": {
         "NODE_TLS_REJECT_UNAUTHORIZED": "0"

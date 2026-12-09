@@ -105,12 +105,13 @@ man-in-the-middle attacks; use it only for trusted internal testing. Prefer a
 trusted certificate matching the hostname and omit the variable. The default
 local authentication mode accepts requests without login, so do not expose it
 to untrusted networks.
-If GitHub OAuth is enabled for Kubernetes Ingress, remote MCP and the bridge
-do not yet support authentication and receive HTTP 401 by default. An explicit
-Helm option can expose `/mcp` without OAuth; anyone who can reach it can use
-the MCP tools in a separate shared `local` scope. See the
-[Kubernetes deployment guide](deploy/README.md) for the security implications
-and remaining bridge limitations.
+If GitHub OAuth is enabled for Kubernetes Ingress, MCP clients do not
+automatically reuse the browser's login session. For a temporary cookie-based
+setup, pass the oauth2-proxy session cookie as an HTTP header; this is not the
+standard MCP OAuth flow. The bridge supports a local header file as described
+below. An explicit Helm option can expose `/mcp` without OAuth; anyone who can
+reach it can use the MCP tools in a separate shared `local` scope. See the
+[Kubernetes deployment guide](deploy/README.md) for the security implications.
 
 #### Import local bundles into a remote server
 
@@ -127,9 +128,21 @@ go build -o bin/sim-cli .
 "sim-gui-remote": {
   "type": "stdio",
   "command": "/absolute/path/to/sim-cli",
-  "args": ["mcp-bridge", "--url", "https://sim-gui.192.168.122.100.sslip.io"]
+  "args": [
+    "mcp-bridge",
+    "--url", "https://sim-gui.example.com",
+    "--header-file", "/absolute/path/to/sim-gui-headers.txt"
+  ]
 }
 ```
+
+The optional header file uses the same format as `mcp-remote`: one `Name: value`
+header per line, with blank lines and lines beginning with `#` ignored.
+For cookie authentication, put the `Cookie: <cookie-name>=<session-cookie>`
+header in this file. Keep it outside the repository and restrict access to the
+file (for example, `chmod 600`). The bridge sends these headers only to the
+configured server origin, for both MCP requests and local bundle uploads.
+Treat session cookies as passwords and use a trusted HTTPS certificate.
 
 Restart the MCP connection after updating the configuration. The bridge
 forwards the remote tools, while `sim_import_bundles` streams local files or
@@ -144,8 +157,10 @@ workspace before retrying.
 
 Use a trusted HTTPS certificate. For trusted internal testing with a
 self-signed certificate only, add `--insecure` to the bridge arguments; this
-disables certificate verification and permits man-in-the-middle attacks. The
-server must be upgraded to a version supporting the upload endpoint.
+disables certificate verification and permits man-in-the-middle attacks.
+`--header-file` requires HTTPS; when used with `--insecure`, credentials may
+be exposed to an impersonating server. The server must be upgraded to a
+version supporting the upload endpoint.
 
 ### Standalone CLI
 

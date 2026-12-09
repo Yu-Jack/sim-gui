@@ -262,10 +262,12 @@ maintain image versions appropriate for your environment.
 - For remote MCP imports from a client computer, use the local
   `sim-cli mcp-bridge` as described in the [MCP guide](../README.md#import-local-bundles-into-a-remote-server).
   Direct HTTP MCP import paths are on the server, not the client. When OAuth
-  is enabled, remote MCP clients and the bridge do not yet support login and
-  receive HTTP 401 by default. The optional unauthenticated MCP ingress allows
-  MCP tool calls but not bridge uploads through the protected `/api` endpoint;
-  token-based access is not included in this stage.
+  is enabled, MCP clients do not automatically reuse the browser session. For
+  temporary cookie-based access, configure the bridge's `--header-file` with
+  the oauth2-proxy session cookie; this is not standard MCP OAuth. The optional
+  unauthenticated MCP ingress allows MCP tool calls but not bridge uploads
+  through the protected `/api` endpoint; token-based access is not included
+  in this stage.
 - Download kubeconfig through the UI or REST API for use on your computer.
   `sim_get_kubeconfig` writes its file inside the server Pod.
   Simulator kubeconfigs skip server certificate verification because the

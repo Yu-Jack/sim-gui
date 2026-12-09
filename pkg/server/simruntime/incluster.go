@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -43,6 +44,10 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}
+	routes, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes dynamic client: %w", err)
+	}
 	pod, err := client.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("get sim-gui pod: %w", err)
@@ -69,7 +74,11 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	rt, err := NewKubernetes(client, config, KubernetesConfig{
 		Namespace: namespace, ClaimName: claimName, DataDir: dataDir,
 		NodeName: pod.Spec.NodeName, NodeHost: nodeHost, Image: image,
-		EditorBasePath: strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
+		EditorBasePath:        strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
+		SimulatorDomain:       strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_DOMAIN")),
+		SimulatorEntryPoint:   strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_ENTRYPOINT")),
+		SimulatorIngressClass: strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_INGRESS_CLASS")),
+		RouteClient:           routes,
 	})
 	if err != nil {
 		return nil, err

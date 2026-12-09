@@ -169,7 +169,7 @@ func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.R
 		if version.Type == model.VersionTypeRuntime {
 			continue
 		}
-		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
+		instanceName := h.InstanceName(name, version.ID)
 		err := h.Runtime.Clean(r.Context(), instanceName)
 		if err == nil {
 			// Reset ready state after successful clean
@@ -214,7 +214,7 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 			if version.Type == model.VersionTypeRuntime {
 				continue
 			}
-			instanceName := fmt.Sprintf("%s-%s", ws.Name, version.ID)
+			instanceName := h.InstanceName(ws.Name, version.ID)
 			err := h.Runtime.Clean(r.Context(), instanceName)
 			if err == nil {
 				// Reset ready state after successful clean
@@ -251,7 +251,7 @@ func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) 
 	// Cleanup all versions
 	h.InvalidateWorkspaceCache(name)
 	for _, v := range ws.Versions {
-		instanceName := fmt.Sprintf("%s-%s", name, v.ID)
+		instanceName := h.InstanceName(name, v.ID)
 
 		if v.Type != model.VersionTypeRuntime {
 			if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {

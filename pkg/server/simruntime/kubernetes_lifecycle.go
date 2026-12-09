@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -188,6 +187,17 @@ func (k *Kubernetes) Clean(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	routes := k.routes.Resource(simulatorRouteResource).Namespace(k.config.Namespace)
+	route, err := routes.Get(ctx, objectName, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("get simulator route: %w", err)
+	}
+	routeExists := err == nil
+	if routeExists {
+		if err := k.validateSimulatorRoute(route, name, route.GetAnnotations()[bundleAnnotation]); err != nil {
+			return err
+		}
+	}
 	bundleRel := ""
 	if deploymentExists {
 		bundleRel = deployment.Annotations[bundleAnnotation]
@@ -199,13 +209,20 @@ func (k *Kubernetes) Clean(ctx context.Context, name string) error {
 		}
 		bundleRel = serviceBundle
 	}
+	if routeExists {
+		routeBundle := route.GetAnnotations()[bundleAnnotation]
+		if bundleRel != "" && bundleRel != routeBundle {
+			return fmt.Errorf("simulator resources reference different bundles")
+		}
+		bundleRel = routeBundle
+	}
 	if deploymentExists {
 		policy := metav1.DeletePropagationForeground
 		if err := deployments.Delete(ctx, objectName, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete simulator deployment: %w", err)
 		}
 	}
-	if deploymentExists || serviceExists {
+	if deploymentExists || serviceExists || routeExists {
 		waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if err := wait.PollUntilContextCancel(waitCtx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
@@ -219,23 +236,24 @@ func (k *Kubernetes) Clean(ctx context.Context, name string) error {
 
 		bundleRel = filepath.FromSlash(bundleRel)
 		parts := strings.Split(bundleRel, string(os.PathSeparator))
-		if len(parts) < 4 || parts[0] != "workspaces" || parts[1] == "." || parts[1] == ".." ||
-			parts[2] == "." || parts[2] == ".." || parts[3] != "extracted" {
+		if len(parts) < 6 || parts[0] != "users" || parts[2] != "workspaces" ||
+			parts[1] == "." || parts[1] == ".." || parts[3] == "." || parts[3] == ".." ||
+			parts[4] == "." || parts[4] == ".." || parts[5] != "extracted" {
 			return fmt.Errorf("invalid simulator bundle path %q", bundleRel)
 		}
 		dataDir, err := filepath.EvalSymlinks(k.config.DataDir)
 		if err != nil {
 			return fmt.Errorf("resolve data directory: %w", err)
 		}
-		versionDir := filepath.Join(k.config.DataDir, "workspaces", parts[1], parts[2])
+		versionDir := filepath.Join(k.config.DataDir, "users", parts[1], "workspaces", parts[3], parts[4])
 		resolvedVersionDir, err := filepath.EvalSymlinks(versionDir)
 		if err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("resolve simulator version directory: %w", err)
 		}
-		if err == nil && resolvedVersionDir != filepath.Join(dataDir, "workspaces", parts[1], parts[2]) {
+		if err == nil && resolvedVersionDir != filepath.Join(dataDir, "users", parts[1], "workspaces", parts[3], parts[4]) {
 			return fmt.Errorf("simulator version directory contains a symbolic link")
 		}
-		statePath := filepath.Join(k.config.DataDir, "workspaces", parts[1], parts[2], ".sim-runtime")
+		statePath := filepath.Join(versionDir, ".sim-runtime")
 		if err := os.RemoveAll(statePath); err != nil {
 			if !os.IsPermission(err) {
 				return fmt.Errorf("remove simulator state: %w", err)
@@ -247,13 +265,18 @@ func (k *Kubernetes) Clean(ctx context.Context, name string) error {
 			if !info.IsDir() {
 				return fmt.Errorf("simulator state is not a directory after removal failed: %w", err)
 			}
-			stateSubPath := filepath.ToSlash(filepath.Join("workspaces", parts[1], parts[2], ".sim-runtime"))
+			stateSubPath := filepath.ToSlash(filepath.Join("users", parts[1], "workspaces", parts[3], parts[4], ".sim-runtime"))
 			if repairErr := k.cleanLegacyState(ctx, stateSubPath); repairErr != nil {
 				return fmt.Errorf("remove simulator state: %w; legacy cleanup: %w", err, repairErr)
 			}
 			if err := os.RemoveAll(statePath); err != nil {
 				return fmt.Errorf("remove simulator state after legacy cleanup: %w", err)
 			}
+		}
+	}
+	if routeExists {
+		if err := routes.Delete(ctx, objectName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete simulator route: %w", err)
 		}
 	}
 	if !serviceExists {
@@ -273,17 +296,17 @@ func (k *Kubernetes) Endpoint(ctx context.Context, name string) (string, string,
 	if err := k.checkOwnership(service.Labels, service.Annotations, name); err != nil {
 		return "", "", err
 	}
-	if service.Spec.Type != corev1.ServiceTypeNodePort ||
-		service.Spec.Selector[managedByLabel] != "sim-gui" ||
-		service.Spec.Selector[instanceLabel] != k.objectName(name) {
-		return "", "", fmt.Errorf("simulator service %s has an invalid type or selector", service.Name)
+	if err := k.validateSimulatorService(service, name); err != nil {
+		return "", "", err
 	}
-	for _, port := range service.Spec.Ports {
-		if port.Name == "api" && port.NodePort > 0 && port.TargetPort.IntVal == 6443 {
-			return k.config.NodeHost, strconv.Itoa(int(port.NodePort)), nil
-		}
+	route, err := k.routes.Resource(simulatorRouteResource).Namespace(k.config.Namespace).Get(ctx, k.objectName(name), metav1.GetOptions{})
+	if err != nil {
+		return "", "", fmt.Errorf("get simulator route: %w", err)
 	}
-	return "", "", fmt.Errorf("simulator service %s has no allocated NodePort", service.Name)
+	if err := k.validateSimulatorRoute(route, name, service.Annotations[bundleAnnotation]); err != nil {
+		return "", "", err
+	}
+	return k.simulatorHostname(name), "443", nil
 }
 
 func (k *Kubernetes) WaitReady(ctx context.Context, name string) error {

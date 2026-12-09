@@ -39,7 +39,10 @@ func (b *stubBackend) GetExecutorContext(_ context.Context, _, _ string) (execut
 	return nil, fmt.Errorf("not implemented")
 }
 func (b *stubBackend) GetCodeServerExecutorContext(_ context.Context) executor.Executor { return nil }
-func (b *stubBackend) InvalidateVersionCache(_, _ string)                               {}
+func (b *stubBackend) CodeServerPath(workspace, version string) string {
+	return "/home/coder/project/local/" + workspace + "/" + version
+}
+func (b *stubBackend) InvalidateVersionCache(_, _ string) {}
 func (b *stubBackend) BuildWorkspaceKubeconfig(_, _ string) ([]byte, []string, error) {
 	return nil, nil, fmt.Errorf("not implemented")
 }

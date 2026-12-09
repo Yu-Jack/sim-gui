@@ -1,0 +1,74 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+	"sync"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/api"
+	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
+)
+
+type userHandlers struct {
+	mu       sync.Mutex
+	handlers map[string]http.Handler
+	root     string
+	base     *service.Service
+	identity *identityResolver
+	runtime  string
+}
+
+func (u *userHandlers) handler(user string) (http.Handler, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if handler := u.handlers[user]; handler != nil {
+		return handler, nil
+	}
+	dir := filepath.Join(u.root, "users", user)
+	st, err := jsonstore.NewJSONStore(filepath.Join(dir, "data.json"))
+	if err != nil {
+		return nil, fmt.Errorf("load user store: %w", err)
+	}
+	svc := u.base.Scoped(st, dir, user, u.identity.mode == "oauth")
+	mux := http.NewServeMux()
+	api.NewServer(svc).RegisterRoutes(mux)
+	mux.Handle("/mcp", simmcp.NewHandler(svc))
+	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"authMode": u.identity.mode, "runtime": u.runtime,
+			"copyKubeconfigCommands": u.identity.mode == "local" && u.runtime == "docker",
+			"simulatorTLSInsecure":   u.runtime == "kubernetes",
+		}); err != nil {
+			log.Printf("write capabilities: %v", err)
+		}
+	})
+	u.handlers[user] = mux
+	return mux, nil
+}
+
+func (u *userHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	user, err := u.identity.user(r)
+	if errors.Is(err, errUnauthenticated) {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		log.Printf("identity resolution failed: %v", err)
+		http.Error(w, "identity service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	handler, err := u.handler(user)
+	if err != nil {
+		log.Printf("create user service: %v", err)
+		http.Error(w, "user service unavailable", http.StatusInternalServerError)
+		return
+	}
+	handler.ServeHTTP(w, r)
+}

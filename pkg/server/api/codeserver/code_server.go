@@ -122,14 +122,14 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 
 	instanceName := codeServerInstance
 
-	baseURL, _, err := h.Docker.RunCodeServer(instanceName)
+	baseURL, _, err := h.Docker.RunCodeServer(instanceName, h.EditorProjectDir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	// Check if directory already exists in container
-	targetDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
+	targetDir := h.CodeServerPath(name, versionID)
 	folderURL := buildCodeServerFolderURL(baseURL, targetDir)
 	if _, _, err := h.Docker.ExecContainer(instanceName, []string{"test", "-d", targetDir}, nil); err == nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -141,14 +141,14 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Prepare temp directory for extraction
-	tempRoot, err := os.MkdirTemp("", "sim-cli-extract")
+	tempRoot, err := os.MkdirTemp(h.DataDir, ".editor-extract-")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	defer os.RemoveAll(tempRoot)
 
-	extractDirName := fmt.Sprintf("%s-%s", name, versionID)
+	extractDirName := versionID
 	extractDirPath := filepath.Join(tempRoot, extractDirName)
 	if err := os.Mkdir(extractDirPath, 0755); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -193,21 +193,22 @@ func (h *Handler) handleStartCodeServer(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Ensure parent directory exists in container
-	_, _, err = h.Docker.ExecContainer(instanceName, []string{"mkdir", "-p", "/home/coder/project"}, nil)
+	targetParent := filepath.ToSlash(filepath.Dir(targetDir))
+	_, _, err = h.Docker.ExecContainer(instanceName, []string{"mkdir", "-p", targetParent}, nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to create directory: %v", err), http.StatusInternalServerError)
 		return
 	}
 
 	// Copy extracted directory to container
-	cmdCp := exec.Command("docker", "cp", extractDirPath, fmt.Sprintf("%s:/home/coder/project/", instanceName))
+	cmdCp := exec.Command("docker", "cp", extractDirPath, fmt.Sprintf("%s:%s/", instanceName, targetParent))
 	if output, err := cmdCp.CombinedOutput(); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to copy files via docker cp: %v, output: %s", err, string(output)), http.StatusInternalServerError)
 		return
 	}
 
 	// Fix permissions
-	_, _, err = h.Docker.ExecContainer(instanceName, []string{"sudo", "chown", "coder:coder", "-R", "/home/coder/project"}, nil)
+	_, _, err = h.Docker.ExecContainer(instanceName, []string{"sudo", "chown", "coder:coder", "-R", targetDir}, nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to fix permissions: %v", err), http.StatusInternalServerError)
 		return
@@ -254,7 +255,7 @@ func (h *Handler) handleOpenCodeServerFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	baseDir := fmt.Sprintf("/home/coder/project/%s-%s", name, versionID)
+	baseDir := h.CodeServerPath(name, versionID)
 	stdout, _, err := h.ExecCodeServerContext(r.Context(), []string{
 		"sh", "-c", resolveFilePathScript, "_", baseDir, cleanRel,
 	}, nil)

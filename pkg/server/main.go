@@ -9,15 +9,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/Yu-Jack/sim-gui/pkg/server/api"
-	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
-	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
 
@@ -25,11 +21,16 @@ import (
 var content embed.FS
 
 func Run(addr string, dataDir string, dev bool, runtimeName string) error {
-	store, err := jsonstore.NewJSONStore(filepath.Join(dataDir, "data.json"))
+	log.Printf("Using data directory: %s", dataDir)
+	authMode := strings.TrimSpace(os.Getenv("SIM_GUI_AUTH_MODE"))
+	if authMode == "" {
+		authMode = "local"
+	}
+	identity, err := newIdentityResolver(authMode, strings.TrimSpace(os.Getenv("SIM_GUI_OAUTH_AUTH_URL")),
+		strings.EqualFold(strings.TrimSpace(os.Getenv("SIM_GUI_ALLOW_UNAUTHENTICATED_MCP")), "true"))
 	if err != nil {
 		return err
 	}
-	log.Printf("Using data directory: %s", dataDir)
 
 	// Initialize update checker with 1 hour interval
 	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)
@@ -37,16 +38,16 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 	defer upd.Stop()
 	log.Println("Update checker started (checks every 1 hour)")
 
-	svc, err := service.NewWithRuntime(store, dataDir, upd, runtimeName)
+	svc, err := service.NewWithRuntime(nil, dataDir, upd, runtimeName)
 	if err != nil {
 		return err
 	}
 	defer svc.Close()
 
-	srv := api.NewServer(svc)
 	mux := http.NewServeMux()
-	srv.RegisterRoutes(mux)
-	mux.Handle("/mcp", simmcp.NewHandler(svc))
+	users := &userHandlers{handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity, runtime: runtimeName}
+	mux.Handle("/api/", users)
+	mux.Handle("/mcp", users)
 
 	if !dev {
 		if err := registerUIHandler(mux); err != nil {

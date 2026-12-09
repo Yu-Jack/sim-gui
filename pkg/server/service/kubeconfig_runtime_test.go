@@ -1,13 +1,12 @@
 package service
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 )
 
-func TestKubernetesSimulatorKubeconfigKeepsTLSVerification(t *testing.T) {
+func TestKubernetesSimulatorKubeconfigUsesPassthroughSNI(t *testing.T) {
 	const source = `apiVersion: v1
 kind: Config
 clusters:
@@ -27,17 +26,18 @@ contexts:
 current-context: default
 `
 	svc := &Service{Kubernetes: &simruntime.Kubernetes{}}
-	config, err := svc.ConfigureSimulatorKubeconfig([]byte(source), "example-v1", "2001:db8::1", "30001")
+	config, err := svc.ConfigureSimulatorKubeconfig([]byte(source), "example-v1", "sim-v1.example.com", "443")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	cluster := config.Clusters["example-v1"]
-	if cluster.Server != "https://[2001:db8::1]:30001" || cluster.InsecureSkipTLSVerify ||
-		string(cluster.CertificateAuthorityData) != "test" || cluster.TLSServerName != "localhost" {
+	if cluster.Server != "https://sim-v1.example.com" || !cluster.InsecureSkipTLSVerify ||
+		len(cluster.CertificateAuthorityData) != 0 || cluster.CertificateAuthority != "" || cluster.TLSServerName != "sim-v1.example.com" ||
+		config.AuthInfos["admin@example-v1"].Token != "example" {
 		t.Fatalf("unexpected cluster config: %+v", cluster)
 	}
-	invalid := strings.Replace(source, "    certificate-authority-data: dGVzdA==\n", "", 1)
-	if _, err := svc.ConfigureSimulatorKubeconfig([]byte(invalid), "example-v1", "192.0.2.1", "30001"); err == nil {
-		t.Fatal("expected error for missing certificate authority")
+	if _, err := svc.ConfigureSimulatorKubeconfig([]byte(source), "example-v1", "sim-v1.example.com", "30001"); err == nil {
+		t.Fatal("expected error for non-passthrough port")
 	}
 }

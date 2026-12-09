@@ -3,7 +3,6 @@ package version
 import (
 	"fmt"
 	"io"
-	"mime/multipart"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,17 +24,22 @@ func getNextVersionID(ws *model.Workspace) string {
 	return fmt.Sprintf("v%d", maxVersion+1)
 }
 
-func isKubeconfigFile(files []*multipart.FileHeader) bool {
+type uploadFile struct {
+	name string
+	path string
+}
+
+func isKubeconfigFile(files []uploadFile) bool {
 	if len(files) != 1 {
 		return false
 	}
-	ext := strings.ToLower(filepath.Ext(files[0].Filename))
+	ext := strings.ToLower(filepath.Ext(files[0].name))
 	return ext == ".kubeconfig" || ext == ".yaml" || ext == ".yml"
 }
 
-func processKubeconfigUpload(files []*multipart.FileHeader, versionPath, versionID string) (*model.Version, error) {
+func processKubeconfigUpload(files []uploadFile, versionPath, versionID string) (*model.Version, error) {
 	fileHeader := files[0]
-	file, err := fileHeader.Open()
+	file, err := os.Open(fileHeader.path)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +53,7 @@ func processKubeconfigUpload(files []*multipart.FileHeader, versionPath, version
 		return nil, err
 	}
 
-	bundleName := filepath.Base(fileHeader.Filename)
+	bundleName := filepath.Base(fileHeader.name)
 	bundlePath := filepath.Join(versionPath, bundleName)
 	if err := os.WriteFile(bundlePath, data, 0o600); err != nil {
 		return nil, err
@@ -66,20 +70,20 @@ func processKubeconfigUpload(files []*multipart.FileHeader, versionPath, version
 	}, nil
 }
 
-func processSupportBundleUpload(files []*multipart.FileHeader, versionPath, versionID string) (*model.Version, error) {
+func processSupportBundleUpload(files []uploadFile, versionPath, versionID string) (*model.Version, error) {
 	var bundlePath string
 	var bundleName string
 
 	if len(files) == 1 {
 		// Single file
 		fileHeader := files[0]
-		file, err := fileHeader.Open()
+		file, err := os.Open(fileHeader.path)
 		if err != nil {
 			return nil, err
 		}
 		defer file.Close()
 
-		bundleName = filepath.Base(fileHeader.Filename)
+		bundleName = filepath.Base(fileHeader.name)
 		bundlePath = filepath.Join(versionPath, bundleName)
 		destFile, err := os.Create(bundlePath)
 		if err != nil {
@@ -93,7 +97,7 @@ func processSupportBundleUpload(files []*multipart.FileHeader, versionPath, vers
 	} else {
 		// Multiple files (split bundle)
 		sort.Slice(files, func(i, j int) bool {
-			return files[i].Filename < files[j].Filename
+			return files[i].name < files[j].name
 		})
 
 		bundleName = "bundle.zip"
@@ -106,7 +110,7 @@ func processSupportBundleUpload(files []*multipart.FileHeader, versionPath, vers
 		defer destFile.Close()
 
 		for _, fileHeader := range files {
-			f, err := fileHeader.Open()
+			f, err := os.Open(fileHeader.path)
 			if err != nil {
 				return nil, err
 			}

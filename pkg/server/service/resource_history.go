@@ -32,7 +32,7 @@ func (s *Service) CollectResourceHistory(ctx context.Context, name, resource str
 			return nil, ctx.Err()
 		}
 		if v.Type != model.VersionTypeRuntime {
-			instanceName := fmt.Sprintf("%s-%s", name, v.ID)
+			instanceName := s.InstanceName(name, v.ID)
 			running, err := s.Runtime.Running(ctx, instanceName)
 			if err != nil {
 				results = append(results, ResourceVersionResult{

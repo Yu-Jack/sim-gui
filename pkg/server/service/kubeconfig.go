@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 
 	"github.com/Yu-Jack/sim-gui/pkg/kubeconfig"
@@ -30,19 +29,20 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 			continue
 		}
 
-		instanceName := fmt.Sprintf("%s-%s", name, version.ID)
+		contextName := fmt.Sprintf("%s-%s", name, version.ID)
+		instanceName := s.InstanceName(name, version.ID)
 
 		if version.Type == model.VersionTypeRuntime {
 			content, err := os.ReadFile(version.KubeconfigPath)
 			if err != nil {
 				continue
 			}
-			config, err := kubeconfig.ConfigureRuntimeKubeConfig(content, instanceName)
+			config, err := kubeconfig.ConfigureRuntimeKubeConfig(content, contextName)
 			if err != nil {
 				continue
 			}
 			kubeconfigs = append(kubeconfigs, config)
-			contexts = append(contexts, instanceName)
+			contexts = append(contexts, contextName)
 			continue
 		}
 
@@ -64,12 +64,12 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 			return nil, nil, fmt.Errorf("get simulator %s endpoint: %w", instanceName, err)
 		}
 
-		config, err := s.ConfigureSimulatorKubeconfig(content, instanceName, endpoint, port)
+		config, err := s.ConfigureSimulatorKubeconfig(content, contextName, endpoint, port)
 		if err != nil {
 			return nil, nil, fmt.Errorf("configure simulator %s kubeconfig: %w", instanceName, err)
 		}
 		kubeconfigs = append(kubeconfigs, config)
-		contexts = append(contexts, instanceName)
+		contexts = append(contexts, contextName)
 	}
 
 	if len(kubeconfigs) == 0 {
@@ -84,8 +84,7 @@ func (s *Service) BuildWorkspaceKubeconfig(name, versionIDFilter string) ([]byte
 	return data, contexts, nil
 }
 
-// ConfigureSimulatorKubeconfig keeps the simulator CA and original TLS name
-// for Kubernetes NodePort access. Docker retains its existing configuration.
+// ConfigureSimulatorKubeconfig configures SNI for Kubernetes TLS passthrough.
 func (s *Service) ConfigureSimulatorKubeconfig(content []byte, name, endpoint, port string) (*api.Config, error) {
 	config, err := kubeconfig.ConfigureKubeConfig(content, name, endpoint, port)
 	if err != nil {
@@ -94,24 +93,13 @@ func (s *Service) ConfigureSimulatorKubeconfig(content []byte, name, endpoint, p
 	if s.Kubernetes == nil {
 		return config, nil
 	}
-	original, err := clientcmd.Load(content)
-	if err != nil {
-		return nil, fmt.Errorf("load simulator kubeconfig: %w", err)
+	if port != "443" {
+		return nil, fmt.Errorf("simulator passthrough endpoint must use port 443")
 	}
-	cluster := original.Clusters["default"]
-	if cluster == nil || cluster.InsecureSkipTLSVerify || len(cluster.CertificateAuthorityData) == 0 {
-		return nil, fmt.Errorf("simulator kubeconfig does not provide a trusted certificate authority")
-	}
-	serverName := cluster.TLSServerName
-	if serverName == "" {
-		serverURL, err := url.Parse(cluster.Server)
-		if err != nil || serverURL.Hostname() == "" {
-			return nil, fmt.Errorf("simulator kubeconfig contains an invalid server address")
-		}
-		serverName = serverURL.Hostname()
-	}
-	config.Clusters[name].InsecureSkipTLSVerify = false
-	config.Clusters[name].CertificateAuthorityData = cluster.CertificateAuthorityData
-	config.Clusters[name].TLSServerName = serverName
+	config.Clusters[name].Server = "https://" + endpoint
+	config.Clusters[name].InsecureSkipTLSVerify = true
+	config.Clusters[name].CertificateAuthority = ""
+	config.Clusters[name].CertificateAuthorityData = nil
+	config.Clusters[name].TLSServerName = endpoint
 	return config, nil
 }

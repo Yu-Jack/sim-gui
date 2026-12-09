@@ -2,8 +2,10 @@ package version
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,17 +45,61 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBytes)
 
-	// Parse multipart form before acquiring workspace lock so slow network I/O
-	// does not block other operations on this workspace.
-	if err := r.ParseMultipartForm(100 << 20); err != nil { // 100 MB max memory
+	reader, err := r.MultipartReader()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
+	staging, err := os.MkdirTemp(h.DataDir, ".version-upload-")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	files := r.MultipartForm.File["file"]
+	defer func() {
+		if err := os.RemoveAll(staging); err != nil {
+			fmt.Fprintf(os.Stderr, "remove version upload staging directory: %v\n", err)
+		}
+	}()
+	var files []uploadFile
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if part.FormName() != "file" || part.FileName() == "" || len(files) >= 4096 {
+			part.Close()
+			http.Error(w, "invalid upload file", http.StatusBadRequest)
+			return
+		}
+		stagedPath := filepath.Join(staging, fmt.Sprintf("%04d", len(files)))
+		dst, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			part.Close()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, copyErr := io.Copy(dst, part)
+		closeErr := dst.Close()
+		part.Close()
+		if copyErr != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(copyErr, &tooLarge) {
+				http.Error(w, "upload exceeds size limit", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "failed to save upload: "+copyErr.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		if closeErr != nil {
+			http.Error(w, "failed to close upload: "+closeErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		files = append(files, uploadFile{name: part.FileName(), path: stagedPath})
+	}
 	if len(files) == 0 {
 		http.Error(w, "No file uploaded", http.StatusBadRequest)
 		return
@@ -131,17 +177,17 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 	unlock := h.LockWorkspace(name)
 	defer unlock()
 
-	ws, err := h.Store.GetWorkspace(name)
-	if err == nil {
-		for _, v := range ws.Versions {
-			if v.ID == versionID && v.Type == model.VersionTypeRuntime {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-		}
+	version, err := h.GetVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if version.Type == model.VersionTypeRuntime {
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 
-	instanceName := fmt.Sprintf("%s-%s", name, versionID)
+	instanceName := h.InstanceName(name, versionID)
 
 	if err := h.Runtime.Stop(r.Context(), instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to stop container: %v", err), http.StatusInternalServerError)
@@ -158,17 +204,17 @@ func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request
 	unlock := h.LockWorkspace(name)
 	defer unlock()
 
-	ws, err := h.Store.GetWorkspace(name)
-	if err == nil {
-		for _, v := range ws.Versions {
-			if v.ID == versionID && v.Type == model.VersionTypeRuntime {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-		}
+	version, err := h.GetVersion(name, versionID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if version.Type == model.VersionTypeRuntime {
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 
-	instanceName := fmt.Sprintf("%s-%s", name, versionID)
+	instanceName := h.InstanceName(name, versionID)
 
 	// Check if container is running
 	running, err := h.Runtime.Running(r.Context(), instanceName)
@@ -229,7 +275,7 @@ func (h *Handler) handleGetSimulatorStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	instanceName := fmt.Sprintf("%s-%s", name, versionID)
+	instanceName := h.InstanceName(name, versionID)
 
 	running, err := h.Runtime.Running(r.Context(), instanceName)
 	if err != nil {
@@ -299,7 +345,7 @@ func (h *Handler) handleGetKubeconfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	instanceName := fmt.Sprintf("%s-%s", name, versionID)
+	instanceName := h.InstanceName(name, versionID)
 
 	// Check if running
 	running, err := h.Runtime.Running(r.Context(), instanceName)
@@ -327,7 +373,7 @@ func (h *Handler) handleGetKubeconfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	config, err := h.ConfigureSimulatorKubeconfig(content, instanceName, endpoint, port)
+	config, err := h.ConfigureSimulatorKubeconfig(content, fmt.Sprintf("%s-%s", name, versionID), endpoint, port)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -373,7 +419,7 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 
 	h.InvalidateVersionCache(name, versionID)
 	if targetVersion.Type != model.VersionTypeRuntime {
-		instanceName := fmt.Sprintf("%s-%s", name, versionID)
+		instanceName := h.InstanceName(name, versionID)
 		if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {
 			http.Error(w, fmt.Sprintf("Failed to clean simulator %s: %v", instanceName, err), http.StatusInternalServerError)
 			return

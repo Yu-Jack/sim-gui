@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
+	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/go-connections/nat"
 )
 
@@ -256,7 +259,21 @@ func (c *Client) WaitForLogMessageContext(ctx context.Context, instanceName, mes
 }
 
 // RunCodeServer starts a code-server container
-func (c *Client) RunCodeServer(instanceName string) (string, string, error) {
+func (c *Client) RunCodeServer(instanceName, projectDir string) (string, string, error) {
+	if projectDir == "" {
+		return "", "", fmt.Errorf("editor project directory is required")
+	}
+	projectDir, err := filepath.Abs(projectDir)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve editor project directory: %w", err)
+	}
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		return "", "", fmt.Errorf("create editor project directory: %w", err)
+	}
+	projectDir, err = filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve editor project directory: %w", err)
+	}
 	// Check if container exists (running or stopped)
 	containers, err := c.FindContainer(instanceName)
 	if err != nil {
@@ -280,6 +297,7 @@ func (c *Client) RunCodeServer(instanceName string) (string, string, error) {
 			},
 		}, &container.HostConfig{
 			AutoRemove: true,
+			Mounts:     []mount.Mount{{Type: mount.TypeBind, Source: projectDir, Target: "/home/coder/project"}},
 			PortBindings: map[nat.Port][]nat.PortBinding{
 				"8080/tcp": {
 					{
@@ -299,6 +317,19 @@ func (c *Client) RunCodeServer(instanceName string) (string, string, error) {
 	} else {
 		// Container exists
 		containerID := containers[0].ID
+		existing, err := c.APIClient.ContainerInspect(c.ctx, containerID)
+		if err != nil {
+			return "", "", fmt.Errorf("inspect existing code-server container: %w", err)
+		}
+		matches := false
+		for _, mounted := range existing.Mounts {
+			if mounted.Type == mount.TypeBind && mounted.Destination == "/home/coder/project" && mounted.Source == projectDir && mounted.RW {
+				matches = true
+			}
+		}
+		if !matches {
+			return "", "", fmt.Errorf("existing code-server container uses a different project directory; remove or replace it manually")
+		}
 		if containers[0].State != "running" {
 			if err := c.StartContainer(containerID); err != nil {
 				return "", "", fmt.Errorf("error starting existing code-server container: %w", err)

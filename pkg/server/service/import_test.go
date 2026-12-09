@@ -10,6 +10,32 @@ import (
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 )
 
+func TestRestrictedImportRejectsOtherUsersAndSymlinks(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "first")
+	second := filepath.Join(root, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(second, "example.zip")
+	if err := os.WriteFile(file, []byte("example"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(first, "link.zip")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{DataDir: first, RestrictImportPaths: true}
+	for _, path := range []string{file, link, first} {
+		_, err := svc.ImportBundles(context.Background(), ImportBundlesRequest{Paths: []string{path}})
+		if err == nil {
+			t.Fatalf("accepted out-of-scope import %q", path)
+		}
+	}
+}
+
 func writeMiniBundleZip(t *testing.T, zipPath string, files map[string]string) {
 	t.Helper()
 	f, err := os.Create(zipPath)

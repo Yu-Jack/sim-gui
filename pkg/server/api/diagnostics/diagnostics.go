@@ -2,8 +2,6 @@ package diagnostics
 
 import (
 	"encoding/json"
-	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/diagnostics"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
 type Handler struct {
@@ -176,7 +175,7 @@ func (h *Handler) handleGetDiagnosticsLogs(w http.ResponseWriter, r *http.Reques
 		MaxPerFile:       parseOptionalIntQuery(r, "maxPerFile"),
 		MaxLineLength:    parseOptionalIntQuery(r, "maxLineLength"),
 		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
-		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
+		ContainerBaseDir: h.CodeServerPath(name, versionID),
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -220,7 +219,7 @@ func (h *Handler) handleGetDiagnosticsLogContent(w http.ResponseWriter, r *http.
 		TailLines:        parseOptionalIntQuery(r, "tailLines"),
 		RuntimeExec:      runtimeExec,
 		ContainerExec:    h.GetCodeServerExecutorContext(r.Context()),
-		ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", name, versionID),
+		ContainerBaseDir: h.CodeServerPath(name, versionID),
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
@@ -19,7 +20,7 @@ import (
 func testKubernetes(t *testing.T) (*Kubernetes, *fake.Clientset, string) {
 	t.Helper()
 	dataDir := t.TempDir()
-	bundlePath := filepath.Join(dataDir, "workspaces", "example", "v1", "bundle.zip")
+	bundlePath := filepath.Join(dataDir, "users", "local", "workspaces", "example", "v1", "bundle.zip")
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(bundlePath), "extracted", "bundle"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +28,8 @@ func testKubernetes(t *testing.T) (*Kubernetes, *fake.Clientset, string) {
 	rt, err := NewKubernetes(client, nil, KubernetesConfig{
 		Namespace: "default", ClaimName: "example-data", DataDir: dataDir,
 		NodeName: "node-1", NodeHost: "192.0.2.1", Image: "example/simulator:v1",
+		SimulatorDomain: "example.com", SimulatorEntryPoint: "websecure", SimulatorIngressClass: "traefik",
+		RouteClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -63,8 +66,8 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 		t.Fatalf("unexpected pod placement or volume: %+v", podSpec)
 	}
 	mounts := podSpec.Containers[0].VolumeMounts
-	if mounts[0].MountPath != "/bundle" || mounts[0].SubPath != "workspaces/example/v1/extracted/bundle" || !mounts[0].ReadOnly ||
-		mounts[1].MountPath != "/root/.sim" || mounts[1].SubPath != "workspaces/example/v1/.sim-runtime" ||
+	if mounts[0].MountPath != "/bundle" || mounts[0].SubPath != "users/local/workspaces/example/v1/extracted/bundle" || !mounts[0].ReadOnly ||
+		mounts[1].MountPath != "/root/.sim" || mounts[1].SubPath != "users/local/workspaces/example/v1/.sim-runtime" ||
 		mounts[2].Name != "home" || mounts[2].MountPath != "/root" {
 		t.Fatalf("unexpected mounts: %+v", mounts)
 	}
@@ -78,15 +81,15 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 		t.Fatalf("legacy state ownership is not prepared: %+v", podSpec.InitContainers)
 	}
 	svc, err := client.CoreV1().Services("default").Get(ctx, name, metav1.GetOptions{})
-	if err != nil || svc.Spec.Type != corev1.ServiceTypeNodePort {
-		t.Fatalf("NodePort service missing: service=%+v err=%v", svc, err)
+	if err != nil || svc.Spec.Type != corev1.ServiceTypeClusterIP {
+		t.Fatalf("ClusterIP service missing: service=%+v err=%v", svc, err)
 	}
-	svc.Spec.Ports[0].NodePort = 30001
-	if _, err := client.CoreV1().Services("default").Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
+	route, err := rt.routes.Resource(simulatorRouteResource).Namespace("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil || route.GetAnnotations()["kubernetes.io/ingress.class"] != "traefik" {
+		t.Fatalf("route missing ingress class: route=%v err=%v", route, err)
 	}
 	host, port, err := rt.Endpoint(ctx, "example-v1")
-	if err != nil || host != "192.0.2.1" || port != "30001" {
+	if err != nil || host != name+".example.com" || port != "443" {
 		t.Fatalf("unexpected endpoint %s:%s: %v", host, port, err)
 	}
 	pod := &corev1.Pod{
@@ -119,6 +122,9 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 	if err := rt.Stop(ctx, "example-v1"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := rt.routes.Resource(simulatorRouteResource).Namespace("default").Get(ctx, name, metav1.GetOptions{}); err != nil {
+		t.Fatalf("stop removed route: %v", err)
+	}
 	if running, err := rt.Running(ctx, "example-v1"); err != nil || running {
 		t.Fatalf("stopped running=%v err=%v", running, err)
 	}
@@ -128,11 +134,14 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
 		t.Fatal(err)
 	}
-	if _, port, err := rt.Endpoint(ctx, "example-v1"); err != nil || port != "30001" {
-		t.Fatalf("NodePort changed after restart: port=%s err=%v", port, err)
+	if _, port, err := rt.Endpoint(ctx, "example-v1"); err != nil || port != "443" {
+		t.Fatalf("endpoint changed after restart: port=%s err=%v", port, err)
 	}
 	if err := rt.Clean(ctx, "example-v1"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := rt.routes.Resource(simulatorRouteResource).Namespace("default").Get(ctx, name, metav1.GetOptions{}); err == nil {
+		t.Fatal("clean left route")
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), "extracted", "bundle")); err != nil {
 		t.Fatalf("clean removed bundle: %v", err)
@@ -165,7 +174,7 @@ func TestKubernetesCleanRepairsLegacyStatePermissions(t *testing.T) {
 
 	client.PrependReactor("create", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
 		pod := action.(ktesting.CreateAction).GetObject().(*corev1.Pod)
-		if pod.Spec.NodeName != "node-1" || pod.Spec.Containers[0].VolumeMounts[0].SubPath != "workspaces/example/v1/.sim-runtime" {
+		if pod.Spec.NodeName != "node-1" || pod.Spec.Containers[0].VolumeMounts[0].SubPath != "users/local/workspaces/example/v1/.sim-runtime" {
 			t.Fatalf("cleanup pod is not scoped to the simulator state: %+v", pod.Spec)
 		}
 		if err := os.Chmod(locked, 0o700); err != nil {
@@ -231,7 +240,7 @@ func TestKubernetesLegacyCleanupReportsPodFailure(t *testing.T) {
 		}}
 		return false, nil, nil
 	})
-	err := rt.cleanLegacyState(context.Background(), "workspaces/example/v1/.sim-runtime")
+	err := rt.cleanLegacyState(context.Background(), "users/local/workspaces/example/v1/.sim-runtime")
 	if err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("expected pod failure detail, got %v", err)
 	}
@@ -296,10 +305,52 @@ func TestKubernetesStartRejectsUnownedObjects(t *testing.T) {
 	}
 }
 
+func TestKubernetesRouteFailureCanBeRetried(t *testing.T) {
+	ctx := context.Background()
+	rt, _, bundlePath := testKubernetes(t)
+	routes := rt.routes.(*dynamicfake.FakeDynamicClient)
+	failed := false
+	routes.PrependReactor("create", "ingressroutetcps", func(ktesting.Action) (bool, runtime.Object, error) {
+		if !failed {
+			failed = true
+			return true, nil, errors.New("route creation failed")
+		}
+		return false, nil, nil
+	})
+	if err := rt.Start(ctx, "example-v1", bundlePath); err == nil {
+		t.Fatal("expected route creation failure")
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatalf("repeated start failed: %v", err)
+	}
+}
+
+func TestKubernetesRejectsUnownedRoute(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	route := rt.simulatorRoute("example-v1", "other")
+	route.SetLabels(nil)
+	if _, err := rt.routes.Resource(simulatorRouteResource).Namespace("default").Create(ctx, route, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err == nil {
+		t.Fatal("expected unowned route error")
+	}
+	if _, err := client.AppsV1().Deployments("default").Get(ctx, rt.objectName("example-v1"), metav1.GetOptions{}); err == nil {
+		t.Fatal("created deployment despite unowned route")
+	}
+	if err := rt.Clean(ctx, "example-v1"); err == nil {
+		t.Fatal("expected clean to reject unowned route")
+	}
+}
+
 func TestKubernetesInstancesRemainIndependent(t *testing.T) {
 	ctx := context.Background()
 	rt, client, firstPath := testKubernetes(t)
-	secondPath := filepath.Join(rt.config.DataDir, "workspaces", "example", "v2", "bundle.zip")
+	secondPath := filepath.Join(rt.config.DataDir, "users", "local", "workspaces", "example", "v2", "bundle.zip")
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(secondPath), "extracted", "bundle"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +385,6 @@ func TestKubernetesEndpointRejectsChangedService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Spec.Ports[0].NodePort = 30001
 	svc.Spec.Selector[instanceLabel] = "other"
 	if _, err := client.CoreV1().Services("default").Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

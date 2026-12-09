@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
@@ -64,7 +63,7 @@ func (h *handler) registerLogTools(mcpServer *sdkmcp.Server) {
 			MaxPerFile:       in.MaxPerFile,
 			MaxLineLength:    maxLineLen,
 			ContainerExec:    h.backend.GetCodeServerExecutorContext(ctx),
-			ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", in.Workspace, in.VersionID),
+			ContainerBaseDir: h.backend.CodeServerPath(in.Workspace, in.VersionID),
 		})
 		if err != nil {
 			return nil, nil, err
@@ -100,7 +99,7 @@ func (h *handler) registerLogTools(mcpServer *sdkmcp.Server) {
 			TailLines:        in.TailLines,
 			RuntimeExec:      runtimeExec,
 			ContainerExec:    h.backend.GetCodeServerExecutorContext(ctx),
-			ContainerBaseDir: fmt.Sprintf("/home/coder/project/%s-%s", wsName, verID),
+			ContainerBaseDir: h.backend.CodeServerPath(wsName, verID),
 		})
 		if err != nil {
 			return nil, nil, err

@@ -67,7 +67,7 @@ func TestSimulatorRuntimeStartAndExecutor(t *testing.T) {
 	if err := svc.StartVersionSimulator(context.Background(), "example", "v1", true); err != nil {
 		t.Fatal(err)
 	}
-	if rt.startName != "example-v1" || rt.bundlePath != "/example/bundle.zip" || rt.readyCalls != 1 {
+	if rt.startName != svc.InstanceName("example", "v1") || rt.bundlePath != "/example/bundle.zip" || rt.readyCalls != 1 {
 		t.Fatalf("unexpected start: %+v", rt)
 	}
 	version, err := svc.GetVersion("example", "v1")
@@ -79,8 +79,29 @@ func TestSimulatorRuntimeStartAndExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _, err := exec.Exec([]string{"kubectl", "get", "nodes"}, nil)
-	if err != nil || out != "result" || rt.execName != "example-v1" {
+	if err != nil || out != "result" || rt.execName != svc.InstanceName("example", "v1") {
 		t.Fatalf("unexpected execution: output=%q name=%q err=%v", out, rt.execName, err)
+	}
+}
+
+func TestInstanceNameSeparatesUsersAndComponents(t *testing.T) {
+	first := &Service{UserKey: "github-101"}
+	second := &Service{UserKey: "github-202"}
+	names := map[string]bool{}
+	for _, name := range []string{
+		first.InstanceName("example", "v1"),
+		second.InstanceName("example", "v1"),
+		first.InstanceName("example-v1", "v2"),
+		first.InstanceName("example", "v1-v2"),
+		first.InstanceName(strings.Repeat("a", 200), "v1"),
+	} {
+		if names[name] || len(name) > 63 {
+			t.Fatalf("duplicate or oversized instance name: %q", name)
+		}
+		names[name] = true
+	}
+	if first.InstanceName("example", "v1") != (&Service{UserKey: "github-101"}).InstanceName("example", "v1") {
+		t.Fatal("instance name is not stable")
 	}
 }
 

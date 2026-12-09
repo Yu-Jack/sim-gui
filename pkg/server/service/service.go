@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,16 +26,54 @@ const DefaultExecCacheMaxMB = 128
 type Service struct {
 	Store            store.Storage
 	DataDir          string
+	UserKey          string
 	Docker           *docker.Client
 	Runtime          simruntime.Runtime
 	Kubernetes       *simruntime.Kubernetes
 	CodeServerSecret string
+	EditorProjectDir string
 	Updater          *updater.Updater
 	ExecCache        *executor.ExecCache
 
-	wsLockMu     sync.Mutex
-	wsLocks      map[string]*sync.Mutex
-	codeServerMu sync.Mutex
+	wsLockMu            sync.Mutex
+	wsLocks             map[string]*sync.Mutex
+	RestrictImportPaths bool
+}
+
+// Scoped creates a user's independent store, locks and executor cache while
+// sharing the installation's runtime and updater.
+func (s *Service) Scoped(st store.Storage, dataDir, userKey string, restrictImportPaths bool) *Service {
+	scoped := &Service{
+		Store: st, DataDir: dataDir, UserKey: userKey, Docker: s.Docker,
+		Runtime: s.Runtime, Kubernetes: s.Kubernetes, CodeServerSecret: s.CodeServerSecret,
+		EditorProjectDir: filepath.Join(s.DataDir, "code-server-project"),
+		Updater:          s.Updater, RestrictImportPaths: restrictImportPaths,
+	}
+	if s.ExecCache != nil {
+		scoped.ExecCache = executor.NewExecCache(ParseExecCacheMaxBytes())
+	}
+	return scoped
+}
+
+// InstanceName uniquely identifies a user's workspace version in either runtime.
+func (s *Service) InstanceName(workspace, version string) string {
+	sum := sha256.Sum256([]byte(s.UserKey + "\x00" + workspace + "\x00" + version))
+	var slug strings.Builder
+	for _, r := range strings.ToLower(workspace + "-" + version) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			slug.WriteRune(r)
+		} else if slug.Len() > 0 && !strings.HasSuffix(slug.String(), "-") {
+			slug.WriteByte('-')
+		}
+		if slug.Len() >= 24 {
+			break
+		}
+	}
+	readable := strings.Trim(slug.String(), "-")
+	if readable == "" {
+		readable = "instance"
+	}
+	return "sim-" + readable + "-" + hex.EncodeToString(sum[:16])
 }
 
 // LockWorkspace serializes multi-step workspace operations (such as version ID
@@ -142,7 +183,7 @@ func (s *Service) currentReadiness(ctx context.Context, workspaces []model.Works
 	for _, ws := range workspaces {
 		for _, v := range ws.Versions {
 			if v.Type != model.VersionTypeRuntime {
-				names = append(names, fmt.Sprintf("%s-%s", ws.Name, v.ID))
+				names = append(names, s.InstanceName(ws.Name, v.ID))
 			}
 		}
 	}
@@ -154,7 +195,7 @@ func (s *Service) currentReadiness(ctx context.Context, workspaces []model.Works
 		for vi := range workspaces[wi].Versions {
 			v := &workspaces[wi].Versions[vi]
 			if v.Type != model.VersionTypeRuntime {
-				v.Ready = ready[fmt.Sprintf("%s-%s", workspaces[wi].Name, v.ID)]
+				v.Ready = ready[s.InstanceName(workspaces[wi].Name, v.ID)]
 			}
 		}
 	}

@@ -106,7 +106,7 @@ func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, version
 		exec = executor.NewRuntimeExecutor(targetVersion.KubeconfigPath)
 	} else {
 		// Default to support bundle (immutable snapshot, safe to cache read-only kubectl calls)
-		instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
+		instanceName := s.InstanceName(workspaceName, versionID)
 		if s.Runtime == nil {
 			return nil, fmt.Errorf("simulator runtime is not initialized")
 		}
@@ -165,7 +165,7 @@ func (s *Service) IsVersionRunning(workspaceName string, v model.Version) bool {
 	if v.Type == model.VersionTypeRuntime || s.Runtime == nil {
 		return false
 	}
-	instanceName := fmt.Sprintf("%s-%s", workspaceName, v.ID)
+	instanceName := s.InstanceName(workspaceName, v.ID)
 	running, err := s.Runtime.Running(context.Background(), instanceName)
 	if err != nil {
 		fmt.Printf("Failed to check simulator %s: %v\n", instanceName, err)
@@ -207,7 +207,7 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 		return fmt.Errorf("simulator runtime is not initialized")
 	}
 
-	instanceName := fmt.Sprintf("%s-%s", workspaceName, versionID)
+	instanceName := s.InstanceName(workspaceName, versionID)
 
 	finishStart := func() error {
 		if version.Ready && s.Kubernetes == nil {

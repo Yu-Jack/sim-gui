@@ -24,6 +24,7 @@ type Backend interface {
 	IsVersionRunning(workspaceName string, v model.Version) bool
 	GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error)
 	GetCodeServerExecutorContext(ctx context.Context) executor.Executor
+	CodeServerPath(workspaceName, versionID string) string
 	InvalidateVersionCache(workspaceName, versionID string)
 	BuildWorkspaceKubeconfig(workspaceName, versionIDFilter string) ([]byte, []string, error)
 	CollectResourceHistory(ctx context.Context, workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)

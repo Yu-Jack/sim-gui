@@ -14,6 +14,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -28,19 +30,24 @@ const (
 // KubernetesConfig describes a single in-cluster installation. DataDir must
 // be mounted at the root of ClaimName in the sim-gui Pod.
 type KubernetesConfig struct {
-	Namespace      string
-	ClaimName      string
-	DataDir        string
-	NodeName       string
-	NodeHost       string
-	Image          string
-	EditorBasePath string
+	Namespace             string
+	ClaimName             string
+	DataDir               string
+	NodeName              string
+	NodeHost              string
+	Image                 string
+	EditorBasePath        string
+	SimulatorDomain       string
+	SimulatorEntryPoint   string
+	SimulatorIngressClass string
+	RouteClient           dynamic.Interface
 }
 
 type Kubernetes struct {
 	client kubernetes.Interface
 	rest   *rest.Config
 	config KubernetesConfig
+	routes dynamic.Interface
 }
 
 func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config KubernetesConfig) (*Kubernetes, error) {
@@ -50,6 +57,12 @@ func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config 
 	if config.Namespace == "" || config.ClaimName == "" || config.NodeName == "" || config.NodeHost == "" || config.Image == "" {
 		return nil, fmt.Errorf("namespace, claim, node name, node host and simulator image are required")
 	}
+	if config.RouteClient == nil || config.SimulatorEntryPoint == "" ||
+		len(validation.IsDNS1123Subdomain(config.SimulatorDomain)) != 0 ||
+		len(validation.IsDNS1123Subdomain(config.SimulatorIngressClass)) != 0 ||
+		len(config.SimulatorDomain) > 189 {
+		return nil, fmt.Errorf("a route client, simulator domain, entrypoint and ingress class are required")
+	}
 	if !filepath.IsAbs(config.DataDir) {
 		return nil, fmt.Errorf("data directory must be an absolute path")
 	}
@@ -57,7 +70,7 @@ func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config 
 		return nil, fmt.Errorf("editor base path must be /editor/ when configured")
 	}
 	config.DataDir = filepath.Clean(config.DataDir)
-	return &Kubernetes{client: client, rest: restConfig, config: config}, nil
+	return &Kubernetes{client: client, rest: restConfig, config: config, routes: config.RouteClient}, nil
 }
 
 func (k *Kubernetes) objectName(name string) string {
@@ -94,11 +107,12 @@ func (k *Kubernetes) bundlePaths(bundlePath string) (string, string, error) {
 		return "", "", fmt.Errorf("resolve bundle path: %w", err)
 	}
 	parts := strings.Split(rel, string(os.PathSeparator))
-	if len(parts) != 4 || parts[0] != "workspaces" || parts[1] == "." || parts[1] == ".." ||
-		parts[2] == "." || parts[2] == ".." || parts[3] == "." || parts[3] == ".." {
+	if len(parts) != 6 || parts[0] != "users" || parts[2] != "workspaces" ||
+		parts[1] == "." || parts[1] == ".." || parts[3] == "." || parts[3] == ".." ||
+		parts[4] == "." || parts[4] == ".." || parts[5] == "." || parts[5] == ".." {
 		return "", "", fmt.Errorf("bundle path %q is not a workspace version bundle", bundlePath)
 	}
-	extracted := filepath.Join(k.config.DataDir, "workspaces", parts[1], parts[2], "extracted")
+	extracted := filepath.Join(k.config.DataDir, "users", parts[1], "workspaces", parts[3], parts[4], "extracted")
 	realDataDir, err := filepath.EvalSymlinks(k.config.DataDir)
 	if err != nil {
 		return "", "", fmt.Errorf("resolve data directory: %w", err)
@@ -107,7 +121,7 @@ func (k *Kubernetes) bundlePaths(bundlePath string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("resolve extracted bundle: %w", err)
 	}
-	expectedExtracted := filepath.Join(realDataDir, "workspaces", parts[1], parts[2], "extracted")
+	expectedExtracted := filepath.Join(realDataDir, "users", parts[1], "workspaces", parts[3], parts[4], "extracted")
 	if realExtracted != expectedExtracted {
 		return "", "", fmt.Errorf("bundle directory contains a symbolic link")
 	}
@@ -128,7 +142,7 @@ func (k *Kubernetes) bundlePaths(bundlePath string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	stateRel := filepath.Join("workspaces", parts[1], parts[2], ".sim-runtime")
+	stateRel := filepath.Join("users", parts[1], "workspaces", parts[3], parts[4], ".sim-runtime")
 	statePath := filepath.Join(k.config.DataDir, stateRel)
 	if info, err := os.Lstat(statePath); err == nil && !info.IsDir() {
 		return "", "", fmt.Errorf("simulator state path is not a directory")
@@ -161,6 +175,12 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 		if existingService.Annotations[bundleAnnotation] != bundleSubPath {
 			return fmt.Errorf("simulator service %s belongs to a different bundle", objectName)
 		}
+		if err := k.validateSimulatorService(existingService, name); err != nil {
+			return err
+		}
+	}
+	if err := k.checkSimulatorRoute(ctx, name, bundleSubPath); err != nil {
+		return err
 	}
 	one := int32(1)
 	uid, gid := int64(os.Geteuid()), int64(os.Getegid())
@@ -245,7 +265,7 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 	if apierrors.IsNotFound(serviceErr) {
 		_, err = services.Create(ctx, &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Name: objectName, Namespace: k.config.Namespace, Labels: labels, Annotations: annotations},
-			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: labels, Ports: []corev1.ServicePort{{
+			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: labels, Ports: []corev1.ServicePort{{
 				Name: "api", Port: 6443, TargetPort: intstr.FromInt32(6443), Protocol: corev1.ProtocolTCP,
 			}}},
 		}, metav1.CreateOptions{})
@@ -253,7 +273,7 @@ func (k *Kubernetes) Start(ctx context.Context, name, bundlePath string) error {
 			return fmt.Errorf("create simulator service: %w", err)
 		}
 	}
-	return nil
+	return k.ensureSimulatorRoute(ctx, name, bundleSubPath)
 }
 
 func boolPtr(v bool) *bool { return &v }

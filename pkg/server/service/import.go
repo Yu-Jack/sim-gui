@@ -97,6 +97,28 @@ var (
 	invalidWorkspaceCharsRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 )
 
+func (s *Service) validateImportPaths(paths []string) error {
+	root, err := filepath.EvalSymlinks(s.DataDir)
+	if err != nil {
+		return fmt.Errorf("resolve user data directory: %w", err)
+	}
+	for _, path := range paths {
+		expanded, err := expandUserPath(path)
+		if err != nil {
+			return fmt.Errorf("invalid import path: %w", err)
+		}
+		resolved, err := filepath.EvalSymlinks(expanded)
+		if err != nil {
+			return fmt.Errorf("resolve import path: %w", err)
+		}
+		rel, err := filepath.Rel(root, resolved)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("import path must be inside the current user's data directory")
+		}
+	}
+	return nil
+}
+
 // ImportBundles imports one or more local support bundles (including split .zip.001 / .zip.aa parts)
 // or kubeconfig files into a workspace, automatically grouping split parts, sorting chronologically
 // into v1/v2/v3..., deriving a workspace name when omitted, appending to existing workspaces, and
@@ -106,9 +128,19 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		return nil, fmt.Errorf("at least one file or directory path is required")
 	}
 
+	if s.RestrictImportPaths {
+		if err := s.validateImportPaths(req.Paths); err != nil {
+			return nil, err
+		}
+	}
 	resolvedFiles, err := ExpandImportPaths(req.Paths)
 	if err != nil {
 		return nil, err
+	}
+	if s.RestrictImportPaths {
+		if err := s.validateImportPaths(resolvedFiles); err != nil {
+			return nil, err
+		}
 	}
 	if len(resolvedFiles) == 0 {
 		return nil, fmt.Errorf("no supported bundle (.zip, .zip.001/.zip.aa) or kubeconfig files found in provided paths")

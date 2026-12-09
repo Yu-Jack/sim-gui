@@ -244,7 +244,7 @@ func TestUploadStartsSimulatorWhenRequested(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.started != "example-v1" || len(result.Versions) != 1 || !result.Versions[0].Ready {
+	if runtime.started != svc.InstanceName("example", "v1") || len(result.Versions) != 1 || !result.Versions[0].Ready {
 		t.Fatalf("simulator did not start and become ready: %q, %+v", runtime.started, result.Versions)
 	}
 	runtime.err = errors.New("simulator start failed")

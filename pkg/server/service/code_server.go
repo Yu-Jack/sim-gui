@@ -4,16 +4,24 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"sync"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 const codeServerInstance = "sim-cli-code-server"
 
+var codeServerMu sync.Mutex
+
+func (s *Service) CodeServerPath(workspaceName, versionID string) string {
+	return path.Join("/home/coder/project", s.UserKey, workspaceName, versionID)
+}
+
 func (s *Service) StartKubernetesCodeServer(ctx context.Context) (string, error) {
-	s.codeServerMu.Lock()
-	defer s.codeServerMu.Unlock()
+	codeServerMu.Lock()
+	defer codeServerMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -51,9 +59,14 @@ func (s *Service) RemoveCodeServerDirectory(ctx context.Context, workspaceName, 
 	if err := utils.ValidatePathSegment("version", versionID); err != nil {
 		return err
 	}
-	dirName := workspaceName + "-" + versionID
-	if s.Kubernetes != nil {
-		projectDir := s.Kubernetes.CodeServerProjectDir()
+	if err := utils.ValidatePathSegment("user", s.UserKey); err != nil {
+		return err
+	}
+	if s.Kubernetes != nil || s.EditorProjectDir != "" {
+		projectDir := s.EditorProjectDir
+		if s.Kubernetes != nil {
+			projectDir = s.Kubernetes.CodeServerProjectDir()
+		}
 		info, err := os.Lstat(projectDir)
 		if os.IsNotExist(err) {
 			return nil
@@ -64,11 +77,26 @@ func (s *Service) RemoveCodeServerDirectory(ctx context.Context, workspaceName, 
 		if !info.IsDir() {
 			return fmt.Errorf("code-server project path is not a directory")
 		}
-		return os.RemoveAll(filepath.Join(projectDir, dirName))
+		parent := filepath.Join(projectDir, s.UserKey, workspaceName)
+		resolved, err := filepath.EvalSymlinks(parent)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("resolve editor workspace: %w", err)
+		}
+		root, err := filepath.EvalSymlinks(projectDir)
+		if err != nil {
+			return err
+		}
+		if resolved != filepath.Join(root, s.UserKey, workspaceName) {
+			return fmt.Errorf("editor workspace contains a symbolic link")
+		}
+		return os.RemoveAll(filepath.Join(parent, versionID))
 	}
 	if s.Docker == nil {
 		return fmt.Errorf("code-server runtime is not initialized")
 	}
-	_, _, err := s.Docker.ExecContainerContext(ctx, codeServerInstance, []string{"rm", "-rf", "/home/coder/project/" + dirName}, nil)
+	_, _, err := s.Docker.ExecContainerContext(ctx, codeServerInstance, []string{"rm", "-rf", "--", s.CodeServerPath(workspaceName, versionID)}, nil)
 	return err
 }

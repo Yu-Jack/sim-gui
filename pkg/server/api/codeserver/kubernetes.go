@@ -38,8 +38,23 @@ func (h *Handler) handleStartKubernetesCodeServer(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	projectDir := h.Kubernetes.CodeServerProjectDir()
-	dirName := name + "-" + versionID
+	projectRoot := h.Kubernetes.CodeServerProjectDir()
+	projectDir := filepath.Join(projectRoot, h.UserKey, name)
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		http.Error(w, fmt.Sprintf("failed to create editor workspace: %v", err), http.StatusInternalServerError)
+		return
+	}
+	root, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(projectDir)
+	if err != nil || resolved != filepath.Join(root, h.UserKey, name) {
+		http.Error(w, "editor workspace contains a symbolic link", http.StatusInternalServerError)
+		return
+	}
+	dirName := versionID
 	targetPath := filepath.Join(projectDir, dirName)
 	info, err := os.Lstat(targetPath)
 	if err == nil && !info.IsDir() {
@@ -56,7 +71,7 @@ func (h *Handler) handleStartKubernetesCodeServer(w http.ResponseWriter, r *http
 			return
 		}
 	}
-	targetDir := "/home/coder/project/" + dirName
+	targetDir := h.CodeServerPath(name, versionID)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{
 		"url":    buildCodeServerFolderURL(baseURL, targetDir),

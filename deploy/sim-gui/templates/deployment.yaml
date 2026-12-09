@@ -24,6 +24,14 @@ spec:
           image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: SIM_GUI_AUTH_MODE
+              value: {{ ternary "oauth" "local" (.Values.oauth.enabled | default false) | quote }}
+            {{- if .Values.oauth.enabled }}
+            - name: SIM_GUI_OAUTH_AUTH_URL
+              value: {{ printf "http://%s-oauth.%s.svc:4180/oauth2/auth" (include "sim-gui.name" .) .Release.Namespace | quote }}
+            - name: SIM_GUI_ALLOW_UNAUTHENTICATED_MCP
+              value: {{ (.Values.oauth.allowUnauthenticatedMCP | default false) | quote }}
+            {{- end }}
             - name: SIM_GUI_POD_NAME
               valueFrom:
                 fieldRef:
@@ -34,6 +42,12 @@ spec:
               value: {{ required "nodeHost must be set to a client-reachable node address" .Values.nodeHost | quote }}
             - name: SIM_GUI_SIMULATOR_IMAGE
               value: {{ printf "%s:%s" (required "simulatorImage.repository is required" .Values.simulatorImage.repository) (required "simulatorImage.tag is required" .Values.simulatorImage.tag) | quote }}
+            - name: SIM_GUI_SIMULATOR_DOMAIN
+              value: {{ required "simulatorIngress.baseDomain is required" .Values.simulatorIngress.baseDomain | quote }}
+            - name: SIM_GUI_SIMULATOR_ENTRYPOINT
+              value: {{ required "simulatorIngress.entryPoint is required" .Values.simulatorIngress.entryPoint | quote }}
+            - name: SIM_GUI_SIMULATOR_INGRESS_CLASS
+              value: {{ required "simulatorIngress.ingressClass is required" .Values.simulatorIngress.ingressClass | quote }}
             - name: SIM_GUI_CODE_SERVER_SECRET
               value: {{ required "codeServer.existingSecret is required" .Values.codeServer.existingSecret | quote }}
             {{- if .Values.ingress.enabled }}

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/../.." && pwd)"
-base=(template sim-gui "$chart" --namespace sim-gui --set-string nodeHost=192.0.2.1)
+base=(template sim-gui "$chart" --namespace sim-gui --set-string nodeHost=192.0.2.1 --set-string simulatorIngress.baseDomain=example.com)
 oauth=(--set oauth.enabled=true --set oauth.allowUnauthenticatedMCP=false)
 
 document() {
@@ -44,7 +44,9 @@ editor="$(document Ingress sim-gui-editor <<< "$enabled")"
 api="$(document Ingress sim-gui-oauth-api <<< "$enabled")"
 callback="$(document Ingress sim-gui-oauth <<< "$enabled")"
 server="$(document Service sim-gui <<< "$enabled")"
+server_deployment="$(document Deployment sim-gui <<< "$enabled")"
 proxy="$(document Deployment sim-gui-oauth <<< "$enabled")"
+api_middleware="$(document Middleware sim-gui-oauth-api <<< "$enabled")"
 contains "$main" 'sim-gui-sim-gui-oauth-browser@kubernetescrd'
 contains "$main" 'traefik.ingress.kubernetes.io/router.tls: "true"'
 contains "$editor" 'sim-gui-sim-gui-oauth-browser@kubernetescrd,sim-gui-sim-gui-editor@kubernetescrd'
@@ -64,6 +66,15 @@ fi
 contains "$server" $'selector:\n    app.kubernetes.io/name: sim-gui\n'
 contains "$proxy" 'app.kubernetes.io/name: sim-gui-oauth'
 contains "$proxy" '--config=/generated/oauth2-proxy.cfg'
+contains "$proxy" '--set-xauthrequest=true'
+contains "$proxy" '--pass-access-token=true'
+contains "$api_middleware" 'X-Auth-Request-User'
+contains "$server_deployment" 'name: SIM_GUI_AUTH_MODE'
+contains "$server_deployment" 'value: "oauth"'
+contains "$server_deployment" 'name: SIM_GUI_OAUTH_AUTH_URL'
+contains "$server_deployment" 'name: SIM_GUI_SIMULATOR_DOMAIN'
+contains "$server_deployment" 'name: SIM_GUI_SIMULATOR_ENTRYPOINT'
+contains "$server_deployment" $'name: SIM_GUI_SIMULATOR_INGRESS_CLASS\n              value: "traefik"'
 contains "$proxy" 'name: "sim-gui-oauth-users"'
 contains "$proxy" 'key: oauth2-proxy.cfg'
 contains "$proxy" '/allowlist/oauth2-proxy.cfg'
@@ -84,6 +95,7 @@ fi
 unprotected="$(helm "${base[@]}" "${oauth[@]}" --set oauth.allowUnauthenticatedMCP=true)"
 unprotected_api="$(document Ingress sim-gui-oauth-api <<< "$unprotected")"
 unprotected_mcp="$(document Ingress sim-gui-oauth-mcp <<< "$unprotected")"
+contains "$(document Deployment sim-gui <<< "$unprotected")" $'name: SIM_GUI_ALLOW_UNAUTHENTICATED_MCP\n              value: "true"'
 contains "$unprotected_api" 'path: /api'
 contains "$unprotected_api" 'sim-gui-sim-gui-oauth-api@kubernetescrd'
 if grep -Fq 'path: /mcp' <<< "$unprotected_api"; then

@@ -72,6 +72,8 @@ spec:
             - --http-address=0.0.0.0:4180
             - --upstream=static://202
             - --reverse-proxy=true
+            - --set-xauthrequest=true
+            - --pass-access-token=true
             - --email-domain=*
             - {{ printf "--redirect-url=https://%s/oauth2/callback" (required "ingress.host is required" .Values.ingress.host) | quote }}
             - {{ printf "--whitelist-domain=%s" .Values.ingress.host | quote }}

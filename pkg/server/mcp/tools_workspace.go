@@ -61,8 +61,8 @@ type listResourcesInput struct {
 	Keyword      string `json:"keyword,omitempty" jsonschema:"Optional case-insensitive substring filter on resource name"`
 }
 
-func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+func (h *handler) registerWorkspaceTools(registry *toolRegistry) {
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_list_workspaces",
 		Description: "[Setup, read-only] Start here: list all sim-gui workspaces and their support bundle / runtime cluster versions with running/ready state. Use the workspace and version IDs from this list in every other sim_* tool.",
 	}, func(_ context.Context, _ *sdkmcp.CallToolRequest, _ emptyInput) (*sdkmcp.CallToolResult, any, error) {
@@ -118,7 +118,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(b.String()), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_import_bundles",
 		Description: "[Setup, writes] Import Harvester support bundles or kubeconfigs from paths on the server. For files on a remote MCP client's computer, connect using the sim-cli mcp-bridge, which uploads the files. Groups split parts, sorts bundles chronologically, derives the workspace name when omitted, appends versions, and starts simulators by default.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in importBundlesInput) (*sdkmcp.CallToolResult, any, error) {
@@ -135,7 +135,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(FormatImportResult(res)), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_start_version",
 		Description: "[Setup, writes] Start the simulator container for a specific workspace version (optionally waiting until resources finish loading). Use when sim_list_workspaces shows the version is not running.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in startVersionInput) (*sdkmcp.CallToolResult, any, error) {
@@ -154,7 +154,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(fmt.Sprintf("Simulator for `%s/%s` is %s.", wsName, verID, state)), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_get_kubeconfig",
 		Description: "[Setup, read-only] Write the workspace (or single version) kubeconfig to a file under the sim-gui server data directory and return its server-side path, available contexts, and kubectl/k9s usage commands without exposing raw credentials to the LLM context. In Kubernetes the file is inside the server Pod; use the REST kubeconfig download for a client machine. For lookups prefer sim_get.",
 	}, func(_ context.Context, _ *sdkmcp.CallToolRequest, in kubeconfigInput) (*sdkmcp.CallToolResult, any, error) {
@@ -220,7 +220,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(b.String()), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_resource_history",
 		Description: "[Drill-down, read-only] Compare one Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace. Use labelPrefix to get only the label differences (e.g. node cpu-model / cpu-feature labels that disappeared after an upgrade) instead of full YAML. Use after a report or sim_diagnostics_overview_compare points to a resource that changed between versions.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in resourceHistoryInput) (*sdkmcp.CallToolResult, any, error) {
@@ -261,7 +261,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(formatResourceHistoryMarkdown(wsName, resourceRef, section, in.DiffOnly, results)), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_live_migration_check",
 		Description: "[Diagnose] Use for Pending / FailedScheduling / ErrorUnschedulable virt-launcher Pods and failed live migrations: checks which nodes a virt-launcher Pod can be scheduled or migrated to by evaluating nodeSelector, required node affinity (matchExpressions), taints, and cordon state against every node (including constraints blocking all nodes), plus node-to-node KubeVirt label differences. Pass vmName (checks every virt-launcher Pod of the VM and shows its VMIM history) or podName (a single virt-launcher Pod).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
@@ -303,7 +303,7 @@ func (h *handler) registerWorkspaceTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(formatVMLiveMigrationMarkdown(wsName, verID, ns, vmPods, results)), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_list_resources",
 		Description: "[Drill-down, read-only] List Kubernetes resource names for any resourceType (including custom CRDs) in a workspace version. Use only to find exact object names after a diagnostics report points to a resource kind; do not use for initial triage.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listResourcesInput) (*sdkmcp.CallToolResult, any, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type stubBackend struct {
@@ -146,6 +147,106 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 	if !strings.Contains(callRec.Body.String(), "running=false") {
 		t.Errorf("expected sim_list_workspaces response to include running status, got: %s", callRec.Body.String())
 	}
+}
+
+func TestChatToolPolicy(t *testing.T) {
+	server, policy := NewServerWithChatTools(&stubBackend{})
+	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client, err := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	result, err := client.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]bool{
+		"sim_list_workspaces":              true,
+		"sim_list_vms":                     true,
+		"sim_diagnostics_overview":         true,
+		"sim_diagnostics_overview_compare": true,
+		"sim_diagnostics_vm":               true,
+		"sim_diagnostics_storage":          true,
+		"sim_diagnostics_upgrade":          true,
+		"sim_diagnostics_network":          true,
+		"sim_diagnostics_drain":            true,
+	}
+	for _, tool := range result.Tools {
+		if got := policy.Allows(tool.Name); got != want[tool.Name] {
+			t.Errorf("chat permission for %s: got %t, want %t", tool.Name, got, want[tool.Name])
+		}
+	}
+	if policy.Allows("unknown") {
+		t.Fatal("unknown tool must not be allowed")
+	}
+	selected, err := policy.Select(result.Tools)
+	if err != nil || len(selected) != len(want) {
+		t.Fatalf("select chat tools: got %d tools, error %v", len(selected), err)
+	}
+	for _, tool := range selected {
+		if !want[tool.Name] {
+			t.Errorf("unexpected chat tool %s", tool.Name)
+		}
+	}
+
+	t.Run("missing", func(t *testing.T) {
+		incomplete := make([]*sdkmcp.Tool, 0, len(result.Tools))
+		for _, tool := range result.Tools {
+			if tool.Name != selected[0].Name {
+				incomplete = append(incomplete, tool)
+			}
+		}
+		if _, err := policy.Select(incomplete); err == nil {
+			t.Fatal("missing chat tool must be rejected")
+		}
+	})
+	t.Run("duplicate does not replace missing tool", func(t *testing.T) {
+		incomplete := make([]*sdkmcp.Tool, 0, len(result.Tools))
+		for _, tool := range result.Tools {
+			if tool.Name != selected[0].Name {
+				incomplete = append(incomplete, tool)
+			}
+		}
+		incomplete = append(incomplete, selected[1])
+		if _, err := policy.Select(incomplete); err == nil {
+			t.Fatal("duplicate chat tool must be rejected")
+		}
+	})
+	t.Run("empty policy", func(t *testing.T) {
+		if _, err := (ChatToolPolicy{}).Select(result.Tools); err == nil {
+			t.Fatal("empty chat policy must be rejected")
+		}
+	})
+	t.Run("nil tool", func(t *testing.T) {
+		if _, err := policy.Select(append(selected, nil)); err == nil {
+			t.Fatal("nil tool must be rejected")
+		}
+	})
+}
+
+func TestDuplicateToolRegistrationRejected(t *testing.T) {
+	registry := &toolRegistry{
+		server:    sdkmcp.NewServer(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil),
+		names:     make(map[string]struct{}),
+		chatTools: ChatToolPolicy{names: make(map[string]struct{})},
+	}
+	handler := func(context.Context, *sdkmcp.CallToolRequest, emptyInput) (*sdkmcp.CallToolResult, any, error) {
+		return nil, nil, nil
+	}
+	addTool(registry, true, &sdkmcp.Tool{Name: "example"}, handler)
+	defer func() {
+		if recover() == nil {
+			t.Fatal("duplicate MCP tool registration must fail")
+		}
+	}()
+	addTool(registry, false, &sdkmcp.Tool{Name: "example"}, handler)
 }
 
 func TestFormatResourceHistoryMarkdown_StripsNoiseAndDeduplicates(t *testing.T) {

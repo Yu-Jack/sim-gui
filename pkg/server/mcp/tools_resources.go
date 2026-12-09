@@ -21,8 +21,8 @@ type getResourcesInput struct {
 	LabelPrefix   string `json:"labelPrefix,omitempty" jsonschema:"Optional label key prefix (e.g. cpu-model.node.kubevirt.io/); returns only matching labels per object, grouped into labels common to all objects and per-object differences. Cannot be combined with jsonpath"`
 }
 
-func (h *handler) registerResourceTools(mcpServer *sdkmcp.Server) {
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+func (h *handler) registerResourceTools(registry *toolRegistry) {
+	addTool(registry, false, &sdkmcp.Tool{
 		Name: "sim_get",
 		Description: "[Drill-down, read-only] kubectl get against one workspace version without exporting a kubeconfig. " +
 			"Returns YAML by default (truncated at 60 KB), kubectl jsonpath output, or labels filtered by key prefix " +

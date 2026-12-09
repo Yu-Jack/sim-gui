@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -41,25 +42,96 @@ type handler struct {
 	backend Backend
 }
 
+type toolRegistry struct {
+	server    *sdkmcp.Server
+	names     map[string]struct{}
+	chatTools ChatToolPolicy
+}
+
+// ChatToolPolicy contains the tools explicitly permitted for dashboard chat.
+type ChatToolPolicy struct {
+	names map[string]struct{}
+}
+
+// Allows reports whether a registered tool is permitted in dashboard chat.
+func (p ChatToolPolicy) Allows(name string) bool {
+	_, ok := p.names[name]
+	return ok
+}
+
+// Select verifies that every chat tool is present exactly once and excludes all other tools.
+func (p ChatToolPolicy) Select(tools []*sdkmcp.Tool) ([]*sdkmcp.Tool, error) {
+	if len(p.names) == 0 {
+		return nil, fmt.Errorf("no chat tools registered")
+	}
+	selected := make([]*sdkmcp.Tool, 0, len(p.names))
+	seen := make(map[string]struct{}, len(p.names))
+	for _, tool := range tools {
+		if tool == nil {
+			return nil, fmt.Errorf("nil MCP tool")
+		}
+		if !p.Allows(tool.Name) {
+			continue
+		}
+		if _, ok := seen[tool.Name]; ok {
+			return nil, fmt.Errorf("duplicate chat tool %q", tool.Name)
+		}
+		seen[tool.Name] = struct{}{}
+		selected = append(selected, tool)
+	}
+	if len(selected) != len(p.names) {
+		return nil, fmt.Errorf("expected %d chat tools, got %d", len(p.names), len(selected))
+	}
+	return selected, nil
+}
+
+// Chat access is an explicit opt-in; MCP read-only tools may still expose sensitive data.
+func addTool[In, Out any](registry *toolRegistry, chatAllowed bool, tool *sdkmcp.Tool, handler sdkmcp.ToolHandlerFor[In, Out]) {
+	if _, ok := registry.names[tool.Name]; ok {
+		panic(fmt.Sprintf("duplicate MCP tool %q", tool.Name))
+	}
+	registry.names[tool.Name] = struct{}{}
+	sdkmcp.AddTool(registry.server, tool, handler)
+	if chatAllowed {
+		registry.chatTools.names[tool.Name] = struct{}{}
+	}
+}
+
 // NewHandler creates the Streamable HTTP MCP handler wired to the given Backend.
 func NewHandler(backend Backend) http.Handler {
-	h := &handler{backend: backend}
-
-	mcpServer := sdkmcp.NewServer(&sdkmcp.Implementation{
-		Name:    "sim-gui",
-		Version: updater.CurrentVersion(),
-	}, nil)
-
-	h.registerWorkspaceTools(mcpServer)
-	h.registerDiagnosticTools(mcpServer)
-	h.registerLogTools(mcpServer)
-	h.registerResourceTools(mcpServer)
-
+	mcpServer := NewServer(backend)
 	return sdkmcp.NewStreamableHTTPHandler(func(_ *http.Request) *sdkmcp.Server {
 		return mcpServer
 	}, &sdkmcp.StreamableHTTPOptions{
 		Stateless: true,
 	})
+}
+
+// NewServer creates the MCP tool registry for the given scoped backend.
+func NewServer(backend Backend) *sdkmcp.Server {
+	server, _ := NewServerWithChatTools(backend)
+	return server
+}
+
+// NewServerWithChatTools creates the MCP registry and its chat tool policy.
+func NewServerWithChatTools(backend Backend) (*sdkmcp.Server, ChatToolPolicy) {
+	h := &handler{backend: backend}
+
+	registry := &toolRegistry{
+		server: sdkmcp.NewServer(&sdkmcp.Implementation{
+			Name:    "sim-gui",
+			Version: updater.CurrentVersion(),
+		}, nil),
+		names:     make(map[string]struct{}),
+		chatTools: ChatToolPolicy{names: make(map[string]struct{})},
+	}
+
+	h.registerWorkspaceTools(registry)
+	h.registerDiagnosticTools(registry)
+	h.registerLogTools(registry)
+	h.registerResourceTools(registry)
+
+	return registry.server, registry.chatTools
 }
 
 func (h *handler) runDiagnostic(ctx context.Context, workspace, versionID, format string, refresh bool, run diagnosticRunner) (*sdkmcp.CallToolResult, any, error) {

@@ -41,8 +41,8 @@ type drainInput struct {
 	Refresh   bool   `json:"refresh,omitempty" jsonschema:"If true, invalidate cached kubectl outputs for this version before running"`
 }
 
-func (h *handler) registerDiagnosticTools(mcpServer *sdkmcp.Server) {
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+func (h *handler) registerDiagnosticTools(registry *toolRegistry) {
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_list_vms",
 		Description: "[Drill-down, read-only] List namespaces containing VirtualMachines and their VM names for a workspace version. Use to find the namespace/vmName for sim_diagnostics_vm or sim_live_migration_check.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
@@ -67,21 +67,21 @@ func (h *handler) registerDiagnosticTools(mcpServer *sdkmcp.Server) {
 		return textToolResult(string(raw)), nil, nil
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_overview",
 		Description: "[Triage] Call first for any version: Cluster Health Overview covering nodes (OS image, kernel), unhealthy pods (with last restart time), Longhorn volumes, VMs (including Stopped VMs whose runStrategy expects them to run), default CPU model support across nodes, Harvester upgrades, warning events (simulator artifacts excluded), and bundle namespace coverage. Use its findings to pick a [Diagnose] tool; do not start with [Drill-down] tools.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunOverview)
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_overview_compare",
 		Description: "[Triage] Use instead of calling sim_diagnostics_overview once per version when a workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade): runs overview on every running version (or versionIDs) and returns a side-by-side summary table, finding changes between consecutive versions (new/changed/resolved), and nodes whose status, kubelet, OS image, or kernel changed. Markdown only; use sim_diagnostics_overview for one version's full report.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in overviewCompareInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runOverviewCompare(ctx, in)
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_vm",
 		Description: "[Diagnose] Use when a specific VM will not start, is Pending/ErrorUnschedulable, is stuck migrating, or has disk/network problems: VM 360° Inspector linking VM, VMI, KubeVirt config, virt-launcher pods (with per-node scheduling analysis for Pending unscheduled pods), migrations, PVC -> Longhorn Volume chain, Multus NADs, and events. Find namespace/vmName with sim_list_vms or overview findings.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in vmInspectorInput) (*sdkmcp.CallToolResult, any, error) {
@@ -90,28 +90,28 @@ func (h *handler) registerDiagnosticTools(mcpServer *sdkmcp.Server) {
 		})
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_storage",
 		Description: "[Diagnose] Use when overview reports degraded/faulted Longhorn volumes, PVC/PV problems, or disk pressure: Storage / Longhorn Diagnostics covering Longhorn nodes, disk utilization, volumes, failed/mismatched replicas with instanceManagerName, and unbound PVCs/PVs.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunStorageDiagnostics)
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_upgrade",
 		Description: "[Diagnose] Use when a Harvester upgrade is stuck, failed, or recently ran: Upgrade Diagnostics covering Upgrade CRs, Upgrade V2 UpgradePlans, ManagedCharts non-ready resources, SUC plans, upgrade jobs, and bundle upgrade log files.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunUpgradeDiagnostics)
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_network",
 		Description: "[Diagnose] Use when VMs lose connectivity or VLAN / Multus networks misbehave: Network / VLAN Diagnostics covering ClusterNetworks, VlanConfigs, VlanStatuses (including partial node coverage), and Multus NADs.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runDiagnostic(ctx, in.Workspace, in.VersionID, in.Format, in.Refresh, diagnostics.RunNetworkDiagnostics)
 	})
 
-	sdkmcp.AddTool(mcpServer, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_drain",
 		Description: "[Diagnose] Use when a node is stuck entering maintenance mode or a drain hangs (including during upgrades): identifies cordoned/draining nodes, Last Healthy Replica VM blockers, zero-disruption PDBs, active/stuck VMIMs, and un-evicted pods.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in drainInput) (*sdkmcp.CallToolResult, any, error) {

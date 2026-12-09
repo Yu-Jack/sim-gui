@@ -10,12 +10,15 @@ your environment.
 - `kubectl` configured for the target cluster and Helm 3.
 - A Longhorn storage class (`harvester-longhorn` by default) that supports
   `ReadWriteOnce` volumes, with enough space for bundles and extraction.
-- Traefik with its Kubernetes CRD provider, Middleware CRD, and a TLS-enabled
-  `websecure` entrypoint if using the default Ingress. The Ingress hostname
+- Traefik with its Kubernetes CRD provider, Middleware and IngressRouteTCP
+  CRDs, and a TLS-enabled `websecure` entrypoint. The web Ingress hostname
   must resolve to Traefik and its certificate must match the hostname.
-- A node IP or DNS name reachable from user computers for simulator NodePorts.
-  This address is still required when using Ingress: exported kubeconfigs
-  connect to `<nodeHost>:<NodePort>`.
+- A `simulatorIngress.baseDomain` with wildcard DNS resolving simulator
+  hostnames to Traefik. Simulator connections use port 443 and TLS passthrough;
+  `simulatorIngress.entryPoint` defaults to `websecure` and
+  `simulatorIngress.ingressClass` defaults to `traefik`. Match the class to
+  the Traefik Kubernetes CRD provider's configured ingress class.
+- A node IP or DNS name for the editor NodePort when not using Ingress.
 - Permission for the server service account to manage the chart's resources,
   including Pods. The namespace must allow the root init and cleanup Pods
   used to handle simulator state ownership.
@@ -63,7 +66,9 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
    Traefik strips `/editor` before forwarding to code-server. Use a trusted
    certificate matching the hostname; browsers warn when Traefik's default
    certificate is untrusted or does not match. Set `ingress.className` and
-   `ingress.annotations` if your controller uses different settings.
+   `ingress.annotations` if your controller uses different settings. Set
+   `simulatorIngress.baseDomain` to the domain for simulator hostnames and
+   configure wildcard DNS for it.
 
 4. Optional: enable GitHub login for the Ingress. Register a GitHub OAuth App
    with the callback `https://<ingress.host>/oauth2/callback`. Before installing,
@@ -140,6 +145,10 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
    existed. This command assumes the release is already installed; for a new
    release, add the OAuth settings to the install command below.
    OAuth requires Ingress and a ClusterIP server Service.
+   The backend validates the browser session directly with oauth2-proxy and
+   obtains the immutable GitHub user ID from `api.github.com`; it never trusts
+   a client-supplied identity header. Both services require network access to
+   GitHub. Authentication mode is independent of the simulator runtime.
    The oauth2-proxy container runs as non-root with a read-only root filesystem,
    no Linux capabilities, and the `RuntimeDefault` seccomp profile. Its default
    resource requests are 50m CPU and 64Mi memory, with a 256Mi memory limit;
@@ -154,10 +163,13 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
 
    **Warning:** anyone who can reach the Ingress can use all MCP tools,
    including importing bundles, starting simulators, and retrieving
-   kubeconfigs. HTTPS encrypts traffic but does not authenticate MCP clients.
+   kubeconfigs in the shared `local` scope. Authenticated browser users have
+   separate scopes. HTTPS encrypts traffic but does not authenticate MCP clients.
    Restrict network access to trusted clients. `/api`, the web UI, and the
    editor retain OAuth authentication. The bridge's local-file uploads still
-   use `/api` and therefore do not work without API authentication.
+   use `/api` and therefore do not work without API authentication. In OAuth
+   mode, direct server-path imports are restricted to the current user's data
+   directory; use the browser upload for external files.
    Restore MCP OAuth protection with
    `--set oauth.allowUnauthenticatedMCP=false` in a Helm upgrade.
 
@@ -210,6 +222,7 @@ make docker-build REGISTRY=docker.io/jk82421 TAG=v4 PUSH=true
 helm upgrade --install sim-gui ./deploy/sim-gui \
   --namespace sim-gui --create-namespace \
   --set-string nodeHost=192.168.122.61 \
+  --set-string simulatorIngress.baseDomain=example.com \
   --set-string image.repository=jk82421/sim-gui \
   --set-string image.tag=v4 \
   --set-string simulatorImage.repository=jk82421/sim-gui-simulator \
@@ -255,14 +268,19 @@ maintain image versions appropriate for your environment.
   token-based access is not included in this stage.
 - Download kubeconfig through the UI or REST API for use on your computer.
   `sim_get_kubeconfig` writes its file inside the server Pod.
+  Simulator kubeconfigs skip server certificate verification because the
+  simulator certificate does not match its public hostname. This permits
+  server impersonation; use only on a trusted network. Client certificate
+  authentication remains enabled. Runtime-cluster kubeconfigs retain their
+  original TLS settings.
 - The PVC is retained when the chart is uninstalled. Delete it manually only
   when the stored workspace data is no longer needed.
 
 Simulator startup reloads the bundle and regenerates credentials; download a
 fresh kubeconfig after a stop/start or Pod recreation. Changes made directly
 to the simulator API are not guaranteed to survive. Stopping a simulator retains
-its NodePort; cleaning it removes its Deployment, Service, and simulator state
-but preserves the bundle. Cleaning older root-owned state may create a
+its ClusterIP Service and TCP route; cleaning removes its Deployment, Service,
+route, and simulator state but preserves the bundle. Cleaning older root-owned state may create a
 temporary root cleanup Pod scoped to that version.
 
 The Kubernetes runtime has been smoke-tested with a synthetic bundle on one
@@ -270,11 +288,21 @@ Harvester/Longhorn cluster; other configurations and real bundles need further
 validation. Recovery after node failure is not guaranteed because the RWO
 volume may remain attached to the old node.
 
-**Security:** OAuth is disabled by default and protects only requests through
-the configured Ingress. sim-gui has no built-in authentication: direct
-Service/Pod access and Kubernetes port-forwarding bypass OAuth. Restrict access
-to the cluster network and Kubernetes API to trusted users. The editor
+**Security:** OAuth is disabled by default. In OAuth mode the backend verifies
+sessions even for direct Service/Pod requests, except for the explicitly
+enabled unauthenticated MCP bypass. Restrict the cluster network and
+Kubernetes API to trusted users. The shared editor still permits users to read
+one another's files, and its open-file operation may target any active shared
+editor window; directories do not provide tenant security. The editor
 continues to require its password and can still be reached through its
-NodePort. The allowlist does not isolate users or their workspace data. Use a
-trusted TLS certificate; ignoring certificate errors permits interception even
-on an internal network.
+NodePort. Simulator TCP routes bypass website OAuth and authenticate clients
+with simulator certificates; SNI is routing, not authorization.
+
+User data is stored in `/data/users/<user-key>/`; editor files are under
+`/data/code-server-project/<user-key>/<workspace>/<version>/`. Existing
+pre-user-layout data and simulators are neither migrated nor automatically
+removed.
+
+Local Docker installations also bind-mount `<data-dir>/code-server-project`
+into the shared editor. An existing editor container with a different mount is
+left untouched and must be replaced manually before starting the new editor.

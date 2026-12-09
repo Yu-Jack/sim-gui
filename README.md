@@ -102,13 +102,15 @@ the following to the `servers` object in VS Code's MCP configuration:
 Replace the URL with your deployment's address. The environment variable
 disables TLS certificate verification for this process and permits
 man-in-the-middle attacks; use it only for trusted internal testing. Prefer a
-trusted certificate matching the hostname and omit the variable. The sim-gui
-server has no built-in authentication, so do not expose it to untrusted networks.
+trusted certificate matching the hostname and omit the variable. The default
+local authentication mode accepts requests without login, so do not expose it
+to untrusted networks.
 If GitHub OAuth is enabled for Kubernetes Ingress, remote MCP and the bridge
 do not yet support authentication and receive HTTP 401 by default. An explicit
 Helm option can expose `/mcp` without OAuth; anyone who can reach it can use
-the MCP tools. See the [Kubernetes deployment guide](deploy/README.md) for the
-security implications and remaining bridge limitations.
+the MCP tools in a separate shared `local` scope. See the
+[Kubernetes deployment guide](deploy/README.md) for the security implications
+and remaining bridge limitations.
 
 #### Import local bundles into a remote server
 
@@ -156,7 +158,8 @@ The `server` command starts the API and UI server.
 ### Kubernetes runtime
 
 The Kubernetes runtime uses a single server replica and a shared Longhorn RWO
-PVC for the server, simulators, and editor. Each simulator has a NodePort; no
+PVC for the server, simulators, and editor. Each simulator uses a ClusterIP
+Service and a Traefik TCP passthrough route; no
 Docker socket or per-bundle image build is needed.
 
 See the [deployment guide](deploy/README.md) for prerequisites, image

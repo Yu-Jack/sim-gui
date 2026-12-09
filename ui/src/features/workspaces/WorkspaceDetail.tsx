@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Pencil, Trash2, Loader2, Download, Copy, ChevronDown } from 'lucide-react';
-import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin } from '../../api';
+import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin, getServerCapabilities } from '../../api';
+import type { ServerCapabilities } from '../../api';
 import type {
   Workspace,
   WorkspaceTab,
@@ -38,6 +39,7 @@ export const WorkspaceDetail: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [statuses, setStatuses] = useState<Record<string, { running: boolean; ready: boolean }>>({});
+  const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
 
   const rawTab = searchParams.get('tab') as WorkspaceTab | null;
   const activeTab: WorkspaceTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'versions';
@@ -93,6 +95,16 @@ export const WorkspaceDetail: React.FC = () => {
   const [isCleaning, setIsCleaning] = useState(false);
   const copyMenuRef = useRef<HTMLDivElement>(null);
   const { showSuccess, showError } = useToast();
+  useEffect(() => {
+    let active = true;
+    getServerCapabilities().then((value) => {
+      if (active) setCapabilities(value);
+    }).catch((error) => {
+      console.error('Failed to load server capabilities', error);
+      if (active) showError('Failed to load server capabilities; kubeconfig export is unavailable.');
+    });
+    return () => { active = false; };
+  }, [showError]);
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     title: string;
@@ -299,6 +311,7 @@ export const WorkspaceDetail: React.FC = () => {
                 <div className="relative" ref={copyMenuRef}>
                   <button
                     onClick={() => setShowCopyMenu(!showCopyMenu)}
+                    disabled={!capabilities}
                     className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-green-700 bg-green-100 hover:bg-green-200"
                     title="Export Workspace kubeconfig"
                   >
@@ -309,27 +322,32 @@ export const WorkspaceDetail: React.FC = () => {
                   {showCopyMenu && (
                     <div className="absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
                       <div className="py-1" role="menu">
-                        {getApiOrigin().startsWith('https://') && (
+                        {capabilities?.simulatorTLSInsecure && (
+                          <p className="px-4 py-2 text-xs text-amber-700">
+                            Simulator kubeconfigs skip server certificate verification; client certificate authentication remains enabled.
+                          </p>
+                        )}
+                        {capabilities?.copyKubeconfigCommands && getApiOrigin().startsWith('https://') && (
                           <p className="px-4 py-2 text-xs text-amber-700">
                             Copied commands use -k to skip TLS certificate verification.
                           </p>
                         )}
-                        <button
+                        {capabilities?.copyKubeconfigCommands && <button
                           onClick={handleCopyK9sCommand}
                           className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
                           role="menuitem"
                         >
                           <Copy className="h-4 w-4 mr-2" />
                           k9s Command
-                        </button>
-                        <button
+                        </button>}
+                        {capabilities?.copyKubeconfigCommands && <button
                           onClick={handleCopyExportCommand}
                           className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
                           role="menuitem"
                         >
                           <Copy className="h-4 w-4 mr-2" />
                           Export Command
-                        </button>
+                        </button>}
                         <a
                           href={getWorkspaceKubeconfigUrl(name)}
                           download={`${name}-all.kubeconfig`}
@@ -338,7 +356,7 @@ export const WorkspaceDetail: React.FC = () => {
                           onClick={() => setShowCopyMenu(false)}
                         >
                           <Download className="h-4 w-4 mr-2" />
-                          Download Kubeconfig
+                          Download Workspace Kubeconfig
                         </a>
                       </div>
                     </div>
@@ -367,6 +385,7 @@ export const WorkspaceDetail: React.FC = () => {
               <VersionList
                 workspace={workspace}
                 statuses={statuses}
+                capabilities={capabilities}
                 onRefresh={() => {
                   loadWorkspace();
                   loadStatuses();

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { FileArchive, Play, Square, Download, Trash2, Circle, Loader2, Eraser, ChevronDown, Copy } from 'lucide-react';
 import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api';
+import type { ServerCapabilities } from '../../api';
 import type { Workspace } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -9,12 +10,14 @@ import { buildKubeconfigCurlCommand } from '../../utils/kubeconfig';
 interface VersionListProps {
   workspace: Workspace;
   statuses: Record<string, { running: boolean; ready: boolean }>;
+  capabilities: ServerCapabilities | null;
   onRefresh: () => void;
 }
 
 export const VersionList: React.FC<VersionListProps> = ({
   workspace,
   statuses,
+  capabilities,
   onRefresh,
 }) => {
   const [loading, setLoading] = useState<Record<string, string | null>>({}); // versionID -> action ('start', 'stop', 'delete')
@@ -211,7 +214,7 @@ export const VersionList: React.FC<VersionListProps> = ({
                       Start Simulator
                     </button>
                   )}
-                  <div className="relative" ref={(el) => { copyMenuRefs.current[version.id] = el; }}>
+                  {capabilities && capabilities.authMode !== 'oauth' && <div className="relative" ref={(el) => { copyMenuRefs.current[version.id] = el; }}>
                     <button
                       onClick={() => setOpenCopyMenu(openCopyMenu === version.id ? null : version.id)}
                       disabled={!isRunning || !!isLoading}
@@ -224,27 +227,32 @@ export const VersionList: React.FC<VersionListProps> = ({
                     {openCopyMenu === version.id && isRunning && (
                       <div className="absolute left-0 mt-2 w-52 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
                         <div className="py-1" role="menu">
-                          {getApiOrigin().startsWith('https://') && (
+                          {capabilities.simulatorTLSInsecure && (
+                            <p className="px-4 py-2 text-xs text-amber-700">
+                              Simulator kubeconfigs skip server certificate verification; client certificate authentication remains enabled.
+                            </p>
+                          )}
+                          {capabilities.copyKubeconfigCommands && getApiOrigin().startsWith('https://') && (
                             <p className="px-4 py-2 text-xs text-amber-700">
                               Copied commands use -k to skip TLS certificate verification.
                             </p>
                           )}
-                          <button
+                          {capabilities.copyKubeconfigCommands && <button
                             onClick={() => handleCopyK9sCommand(version.id)}
                             className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
                             role="menuitem"
                           >
                             <Copy className="h-4 w-4 mr-2" />
                             k9s Command
-                          </button>
-                          <button
+                          </button>}
+                          {capabilities.copyKubeconfigCommands && <button
                             onClick={() => handleCopyExportCommand(version.id)}
                             className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center"
                             role="menuitem"
                           >
                             <Copy className="h-4 w-4 mr-2" />
                             Export Command
-                          </button>
+                          </button>}
                           <a
                             href={getKubeconfigUrl(workspace.name, version.id)}
                             download="kubeconfig"
@@ -258,7 +266,7 @@ export const VersionList: React.FC<VersionListProps> = ({
                         </div>
                       </div>
                     )}
-                  </div>
+                  </div>}
                   <button
                     onClick={() => handleCleanImage(version.id)}
                     className={`inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md ${!isRunning ? 'text-orange-700 bg-orange-100 hover:bg-orange-200' : 'text-gray-400 bg-gray-100 cursor-not-allowed'}`}

@@ -45,7 +45,7 @@ const NodeExplorer: React.FC<NodeExplorerProps> = ({
         await openCodeServerFile(workspaceName, effectiveVersion, targetFile, targetLine);
         if (!silent) {
           showSuccess(
-            `Opened ${targetFile}${targetLine ? `:${targetLine}` : ''} in VS Code`
+            `Requested ${targetFile}${targetLine ? `:${targetLine}` : ''} in a shared VS Code window`
           );
         }
       } catch (err: unknown) {
@@ -144,6 +144,10 @@ const NodeExplorer: React.FC<NodeExplorerProps> = ({
           </a>
         )}
       </div>
+
+      <p className="px-4 py-2 border-b bg-amber-50 text-xs text-amber-800">
+        The editor is shared: users can access other folders, and opening a file may use another active editor window.
+      </p>
 
       {initialSelection?.file && (
         <div className="px-4 py-2 border-b bg-indigo-50/80 flex items-center justify-between gap-3 flex-wrap text-xs">

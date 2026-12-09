@@ -27,6 +27,24 @@ service:
   type: ClusterIP
   port: 8080
 
+ai:
+  enabled: false
+  provider: ollama
+  model: "gpt-oss:20b"
+  # provider: github-copilot
+  # model: "claude-sonnet-5.5"
+  image:
+    repository: "sim-gui-pi"
+    tag: "dev"
+    pullPolicy: IfNotPresent
+  ollamaURL: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
 ingress:
   enabled: true
   className: traefik

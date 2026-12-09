@@ -1,3 +1,8 @@
+{{- $ai := .Values.ai | default dict }}
+{{- $provider := $ai.provider | default "ollama" }}
+{{- if and $ai.enabled (not (has $provider (list "ollama" "github-copilot"))) }}
+{{- fail "ai.provider must be ollama or github-copilot" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,6 +29,8 @@ spec:
           image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: SIM_GUI_AI_ENABLED
+              value: {{ $ai.enabled | default false | quote }}
             - name: SIM_GUI_AUTH_MODE
               value: {{ ternary "oauth" "local" (.Values.oauth.enabled | default false) | quote }}
             {{- if .Values.oauth.enabled }}
@@ -60,7 +67,46 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+        {{- if $ai.enabled }}
+        - name: pi-agent
+          image: {{ printf "%s:%s" (required "ai.image.repository is required when AI is enabled" .Values.ai.image.repository) (required "ai.image.tag is required when AI is enabled" .Values.ai.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.ai.image.pullPolicy }}
+          env:
+            - name: PI_PROVIDER
+              value: {{ $provider | quote }}
+            {{- if eq $provider "ollama" }}
+            - name: PI_OLLAMA_URL
+              value: {{ required "ai.ollamaURL is required when AI is enabled" .Values.ai.ollamaURL | quote }}
+            {{- else }}
+            - name: PI_AUTH_PATH
+              value: /var/lib/pi-auth/credentials/auth.json
+            {{- end }}
+            - name: PI_MODEL
+              value: {{ required "ai.model is required when AI is enabled" .Values.ai.model | quote }}
+          {{- if eq $provider "github-copilot" }}
+          volumeMounts:
+            - name: pi-auth
+              mountPath: /var/lib/pi-auth
+          {{- end }}
+          resources:
+            {{- toYaml .Values.ai.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+        {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "sim-gui.name" . }}-data
+        {{- if and $ai.enabled (eq $provider "github-copilot") }}
+        - name: pi-auth
+          emptyDir:
+            medium: Memory
+        {{- end }}

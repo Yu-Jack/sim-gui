@@ -67,16 +67,23 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
 
 4. Optional: enable GitHub login for the Ingress. Register a GitHub OAuth App
    with the callback `https://<ingress.host>/oauth2/callback`. Before installing,
-   update the example files in [github-oauth-data/](sim-gui/github-oauth-data/):
+   prepare the example files in [github-oauth-data/](sim-gui/github-oauth-data/):
 
-   - `client-id`: the GitHub OAuth App client ID.
-   - `client-secret`: the GitHub OAuth App client secret.
-   - `cookie-secret`: a URL-safe base64-encoded random 32-byte value.
+   - `client-id.example`: template for the GitHub OAuth App client ID.
+   - `client-secret.example`: template for the GitHub OAuth App client secret.
+   - `cookie-secret.example`: template for a URL-safe base64-encoded random 32-byte value.
    - `oauth-users.yaml`: ConfigMap containing the allowed GitHub usernames.
 
-   Restrict the credential files before editing them:
+   Copy the credential templates to private runtime files, then restrict their
+   permissions before replacing the placeholder values:
 
    ```bash
+   cp deploy/sim-gui/github-oauth-data/client-id.example \
+     deploy/sim-gui/github-oauth-data/client-id
+   cp deploy/sim-gui/github-oauth-data/client-secret.example \
+     deploy/sim-gui/github-oauth-data/client-secret
+   cp deploy/sim-gui/github-oauth-data/cookie-secret.example \
+     deploy/sim-gui/github-oauth-data/cookie-secret
    chmod 600 deploy/sim-gui/github-oauth-data/client-id \
      deploy/sim-gui/github-oauth-data/client-secret \
      deploy/sim-gui/github-oauth-data/cookie-secret
@@ -90,10 +97,10 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
    ```
 
    The three credential files must contain only their respective values, with
-   no trailing newline. **Never stage or commit the files after adding real
-   credentials.** Git does not ignore changes to tracked files, so do not rely
-   on `.gitignore` to protect them. Avoid passing credentials as Helm values
-   or command-line literals. The chart's `.helmignore` excludes
+   no trailing newline. **Never stage or commit the runtime files after adding
+   real credentials.** Git does not ignore untracked files automatically, and
+   `.gitignore` cannot protect already tracked files. Avoid passing credentials
+   as Helm values or command-line literals. The chart's `.helmignore` excludes
    `github-oauth-data/` from Helm packages and releases; it does not prevent
    Git from staging or committing these files.
 

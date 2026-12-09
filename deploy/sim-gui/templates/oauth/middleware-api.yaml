@@ -1,0 +1,14 @@
+{{- $oauth := .Values.oauth | default dict }}
+{{- if $oauth.enabled }}
+{{- $name := printf "%s-oauth" (include "sim-gui.name" .) }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $name }}-api
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ printf "http://%s.%s.svc:4180/oauth2/auth" $name .Release.Namespace | quote }}
+    trustForwardHeader: false
+{{- end }}

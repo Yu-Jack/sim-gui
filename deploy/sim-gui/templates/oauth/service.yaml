@@ -1,0 +1,18 @@
+{{- $oauth := .Values.oauth | default dict }}
+{{- if $oauth.enabled }}
+{{- $name := printf "%s-oauth" (include "sim-gui.name" .) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sim-gui.oauthLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sim-gui.oauthLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 4180
+      targetPort: http
+{{- end }}

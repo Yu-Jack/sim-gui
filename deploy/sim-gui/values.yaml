@@ -24,6 +24,20 @@ service:
 ingress:
   enabled: true
   className: traefik
-  host: sim-gui.internal
+  host: sim-gui.192.168.122.100.sslip.io
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
+
+oauth:
+  enabled: false
+  image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+  existingSecret: sim-gui-oauth
+  existingConfigMap: sim-gui-oauth-users
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Exposes MCP tools without authentication to anyone who can reach the Ingress.
+  allowUnauthenticatedMCP: false

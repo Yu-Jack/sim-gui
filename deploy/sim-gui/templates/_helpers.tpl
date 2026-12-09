@@ -12,3 +12,31 @@
 app.kubernetes.io/name: sim-gui
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
+
+{{- define "sim-gui.oauthLabels" -}}
+app.kubernetes.io/name: sim-gui-oauth
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
+{{- end -}}
+
+{{- define "sim-gui.ingressAnnotations" -}}
+{{- $annotations := deepCopy (.context.Values.ingress.annotations | default dict) -}}
+{{- $middlewares := list -}}
+{{- if (.context.Values.oauth | default dict).enabled -}}
+{{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.tls" "true" -}}
+{{- if eq .auth "browser" -}}
+{{- $middlewares = append $middlewares (printf "%s-%s-oauth-browser@kubernetescrd" .context.Release.Namespace (include "sim-gui.name" .context)) -}}
+{{- else if eq .auth "api" -}}
+{{- $middlewares = append $middlewares (printf "%s-%s-oauth-api@kubernetescrd" .context.Release.Namespace (include "sim-gui.name" .context)) -}}
+{{- end -}}
+{{- end -}}
+{{- with index $annotations "traefik.ingress.kubernetes.io/router.middlewares" -}}
+{{- $middlewares = append $middlewares . -}}
+{{- end -}}
+{{- if .editor -}}
+{{- $middlewares = append $middlewares (printf "%s-%s-editor@kubernetescrd" .context.Release.Namespace (include "sim-gui.name" .context)) -}}
+{{- end -}}
+{{- if $middlewares -}}
+{{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.middlewares" (join "," $middlewares) -}}
+{{- end -}}
+{{- toYaml $annotations -}}
+{{- end -}}

@@ -1,0 +1,34 @@
+{{- $oauth := .Values.oauth | default dict }}
+{{- if $oauth.enabled }}
+{{- $name := printf "%s-oauth" (include "sim-gui.name" .) }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-api
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+  annotations:
+    {{- include "sim-gui.ingressAnnotations" (dict "context" . "auth" "api") | nindent 4 }}
+spec:
+  ingressClassName: {{ required "ingress.className is required" .Values.ingress.className | quote }}
+  rules:
+    - host: {{ required "ingress.host is required" .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sim-gui.name" . }}
+                port:
+                  number: {{ .Values.service.port }}
+          {{- if not (eq ($oauth.allowUnauthenticatedMCP | default false) true) }}
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sim-gui.name" . }}
+                port:
+                  number: {{ .Values.service.port }}
+          {{- end }}
+{{- end }}

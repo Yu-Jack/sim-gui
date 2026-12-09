@@ -1,0 +1,125 @@
+{{- $oauth := .Values.oauth | default dict }}
+{{- if $oauth.enabled }}
+{{- if not .Values.ingress.enabled }}
+{{- fail "oauth.enabled requires ingress.enabled" }}
+{{- end }}
+{{- if ne .Values.service.type "ClusterIP" }}
+{{- fail "oauth.enabled requires service.type ClusterIP" }}
+{{- end }}
+{{- $secret := required "oauth.existingSecret is required" $oauth.existingSecret }}
+{{- $configMap := required "oauth.existingConfigMap is required" $oauth.existingConfigMap }}
+{{- $name := printf "%s-oauth" (include "sim-gui.name" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sim-gui.oauthLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "sim-gui.oauthLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sim-gui.oauthLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: validate-allowlist
+          image: busybox:1.37.0
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              {{- required "oauth validation script is required" (.Files.Get "files/oauth/oauth-allowlist.sh") | nindent 14 }}
+            - oauth-allowlist
+            - /allowlist/oauth2-proxy.cfg
+            - /generated/oauth2-proxy.cfg
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: allowlist
+              mountPath: /allowlist
+              readOnly: true
+            - name: oauth-config
+              mountPath: /generated
+      containers:
+        - name: oauth2-proxy
+          image: {{ required "oauth.image is required" $oauth.image | quote }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          {{- with $oauth.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          args:
+            - --provider=github
+            - --config=/generated/oauth2-proxy.cfg
+            - --http-address=0.0.0.0:4180
+            - --upstream=static://202
+            - --reverse-proxy=true
+            - --email-domain=*
+            - {{ printf "--redirect-url=https://%s/oauth2/callback" (required "ingress.host is required" .Values.ingress.host) | quote }}
+            - {{ printf "--whitelist-domain=%s" .Values.ingress.host | quote }}
+            - --code-challenge-method=S256
+            - --cookie-name=__Host-sim_gui
+            - --cookie-secure=true
+            - --cookie-httponly=true
+            - --cookie-samesite=lax
+            - --cookie-expire=8h
+            - --skip-provider-button=true
+          env:
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: client-id
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: client-secret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: cookie-secret
+          ports:
+            - name: http
+              containerPort: 4180
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+          volumeMounts:
+            - name: oauth-config
+              mountPath: /generated
+              readOnly: true
+      volumes:
+        - name: allowlist
+          configMap:
+            name: {{ $configMap | quote }}
+            items:
+              - key: oauth2-proxy.cfg
+                path: oauth2-proxy.cfg
+        - name: oauth-config
+          emptyDir: {}
+{{- end }}

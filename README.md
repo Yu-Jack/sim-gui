@@ -91,7 +91,7 @@ the following to the `servers` object in VS Code's MCP configuration:
   "args": [
     "-y",
     "mcp-remote",
-    "https://sim-gui.internal/mcp"
+    "https://sim-gui.192.168.122.100.sslip.io/mcp"
   ],
   "env": {
     "NODE_TLS_REJECT_UNAUTHORIZED": "0"
@@ -104,6 +104,11 @@ disables TLS certificate verification for this process and permits
 man-in-the-middle attacks; use it only for trusted internal testing. Prefer a
 trusted certificate matching the hostname and omit the variable. The sim-gui
 server has no built-in authentication, so do not expose it to untrusted networks.
+If GitHub OAuth is enabled for Kubernetes Ingress, remote MCP and the bridge
+do not yet support authentication and receive HTTP 401 by default. An explicit
+Helm option can expose `/mcp` without OAuth; anyone who can reach it can use
+the MCP tools. See the [Kubernetes deployment guide](deploy/README.md) for the
+security implications and remaining bridge limitations.
 
 #### Import local bundles into a remote server
 
@@ -120,7 +125,7 @@ go build -o bin/sim-cli .
 "sim-gui-remote": {
   "type": "stdio",
   "command": "/absolute/path/to/sim-cli",
-  "args": ["mcp-bridge", "--url", "https://sim-gui.internal"]
+  "args": ["mcp-bridge", "--url", "https://sim-gui.192.168.122.100.sslip.io"]
 }
 ```
 

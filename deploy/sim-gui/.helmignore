@@ -1,0 +1,3 @@
+# Local OAuth credentials and allowlist must not enter packaged charts or Helm releases.
+github-oauth-data/
+tests/

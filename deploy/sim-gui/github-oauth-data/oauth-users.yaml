@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sim-gui-oauth-users
+  namespace: sim-gui
+data:
+  oauth2-proxy.cfg: |
+    github_users = [
+      "user-a",
+      "user-b",
+    ]

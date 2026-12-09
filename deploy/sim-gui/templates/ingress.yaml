@@ -5,10 +5,8 @@ metadata:
   name: {{ include "sim-gui.name" . }}
   labels:
     {{- include "sim-gui.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
   annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- include "sim-gui.ingressAnnotations" (dict "context" . "auth" "browser") | nindent 4 }}
 spec:
   ingressClassName: {{ required "ingress.className is required" .Values.ingress.className | quote }}
   rules:

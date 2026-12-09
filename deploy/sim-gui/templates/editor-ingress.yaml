@@ -18,14 +18,7 @@ metadata:
   labels:
     {{- include "sim-gui.labels" . | nindent 4 }}
   annotations:
-    {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
-    {{- $middleware := printf "%s-%s@kubernetescrd" .Release.Namespace $name }}
-    {{- $existing := index $annotations "traefik.ingress.kubernetes.io/router.middlewares" | default "" }}
-    {{- if $existing }}
-    {{- $middleware = printf "%s,%s" $existing $middleware }}
-    {{- end }}
-    {{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.middlewares" $middleware }}
-    {{- toYaml $annotations | nindent 4 }}
+    {{- include "sim-gui.ingressAnnotations" (dict "context" . "auth" "browser" "editor" true) | nindent 4 }}
 spec:
   ingressClassName: {{ required "ingress.className is required" .Values.ingress.className | quote }}
   rules:

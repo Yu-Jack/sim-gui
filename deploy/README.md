@@ -27,6 +27,141 @@ The chart uses one server replica and a shared RWO PVC. Server, simulator,
 and editor Pods are scheduled on the same node. The server and simulator
 images use UID/GID 1000 and the PVC must be writable by that UID/GID.
 
+## Optional dashboard AI assistant
+
+The Kubernetes chart can run the Pi agent as a sidecar. Build and push both
+the sim-gui image and the separate sidecar image to a registry reachable by
+the cluster:
+
+For example, build and push the sidecar for an amd64 cluster (adjust the
+platform to match your cluster):
+
+```bash
+make docker-build-ai-agent REGISTRY=registry.example.com/team TAG=v1 PUSH=true
+```
+
+Enable the assistant with Helm values (alongside the normal sim-gui image
+settings):
+
+```yaml
+ai:
+  enabled: true
+  image:
+    repository: <registry>/sim-gui-pi
+    tag: <tag>
+  ollamaURL: http://<ollama-service>:11434/v1
+  model: <tool-capable-model>
+```
+
+The Ollama endpoint must expose its OpenAI-compatible API and be reachable
+from the Pod; pull the configured model into Ollama separately. Use an
+endpoint trusted to receive user questions and diagnostic results. Plain
+HTTP is not encrypted. This first version does not configure Ollama
+authentication. Changes to model settings require a Pod restart.
+
+### GitHub Copilot
+
+Instead of Ollama, the sidecar can use one shared GitHub Copilot account.
+Set `ai.provider` to `github-copilot` and `ai.model` to a model ID supported
+by both the installed Pi version and the account. When `ai.provider` is
+omitted, the chart selects `ollama`. The sidecar needs outbound
+HTTPS access to GitHub and the Copilot API.
+
+Build and push a new sidecar image, then upgrade the release (replace the
+image tag and model ID with your choices):
+
+```bash
+make docker-build-ai-agent REGISTRY=registry.example.com/team TAG=v1 PUSH=true
+helm upgrade sim-gui ./deploy/sim-gui --namespace sim-gui --reuse-values \
+  --set-string ai.image.repository=registry.example.com/team/sim-gui-pi \
+  --set-string ai.image.tag=v1 \
+  --set-string ai.provider=github-copilot \
+  --set-string ai.model=gemini-3.8-flash
+```
+
+The example model must be available to your account; it is only an initial
+choice for starting the Pod. After rollout, a Kubernetes administrator signs
+in from their terminal (replace the kubeconfig and namespace as appropriate):
+
+```bash
+kubectl --kubeconfig ~/.kube/config-1.3.0 -n sim-gui \
+  rollout status deployment/sim-gui
+kubectl --kubeconfig ~/.kube/config-1.3.0 -n sim-gui \
+  exec -it deployment/sim-gui -c pi-agent -- \
+  env HOME=/var/lib/pi-auth \
+  PI_CODING_AGENT_DIR=/var/lib/pi-auth/credentials \
+  /app/node_modules/.bin/pi auth login github-copilot --no-browser
+```
+
+Leave the enterprise-domain prompt blank for github.com. Open the displayed
+GitHub URL, enter the device code and authorize the login. Do not send the
+code or credential in chat. During login, the Pi SDK automatically attempts
+to enable account models whose policy is unconfigured. List models supported
+by the installed Pi version and available to the account:
+
+```bash
+kubectl --kubeconfig ~/.kube/config-1.3.0 -n sim-gui \
+  exec deployment/sim-gui -c pi-agent -- \
+  env HOME=/var/lib/pi-auth \
+  PI_CODING_AGENT_DIR=/var/lib/pi-auth/credentials \
+  /app/node_modules/.bin/pi --list-models github-copilot
+```
+
+Select a different model with a Helm upgrade if needed:
+
+```bash
+helm upgrade sim-gui ./deploy/sim-gui --namespace sim-gui --reuse-values \
+  --set-string ai.model=gemini-3.8-flash
+```
+
+Replace the example ID with one from the displayed list. Model changes restart
+the Pod. Without login, dashboard chat reports an authentication error. Account
+policies, model availability and premium request charges are governed by GitHub.
+
+The sidecar stores the OAuth credential in a mode-0600 file on a memory-backed
+`emptyDir`, and Pi refreshes it on use. The volume survives a container restart
+within the same Pod, but its contents are deleted when the Pod is replaced or
+removed. Sign in again after a rollout or other Pod replacement. This is not a
+Kubernetes Secret; restrict Kubernetes API, node and Pod-exec access to trusted
+administrators. The account and its quota are shared by dashboard users; local
+auth mode does not isolate users.
+
+To remove the local credential, run:
+
+```bash
+kubectl --kubeconfig ~/.kube/config-1.3.0 -n sim-gui \
+  exec deployment/sim-gui -c pi-agent -- \
+  env HOME=/var/lib/pi-auth \
+  PI_CODING_AGENT_DIR=/var/lib/pi-auth/credentials \
+  /app/node_modules/.bin/pi auth logout github-copilot
+```
+
+Neither removing the Pod nor logging out revokes the authorization on GitHub;
+revoke it separately in GitHub account settings. A credential PVC created by
+an earlier chart may still be retained and contain credentials; review and
+remove it separately when no longer needed. To return to Ollama, set
+`ai.provider=ollama`, `ai.model` and `ai.ollamaURL` in a Helm upgrade.
+
+Questions and tool results are sent to GitHub Copilot and its model providers.
+Only use information authorized for external processing; test with fictional
+or de-identified data, not real support bundles or credentials.
+
+The chat is disabled by default and is not available in Docker runtime.
+Sessions are scoped to the logged-in user and retained only in memory;
+closing the chat, a 30-minute idle timeout, or a Pod restart clears them.
+At most four sessions per user and 64 per server are supported. The agent
+only exposes a whitelist of workspace, VM inventory and diagnostic tools;
+it cannot import bundles, start simulators, export kubeconfigs or run shell
+commands. Tool calls are limited to 12 per message and runs to three minutes.
+Conversations are limited to 30 messages and approximately 2 MiB of
+questions, answers and tool results; reaching the limit ends the session.
+
+The sidecar listens on Pod-local `127.0.0.1:8765` with no service-to-service
+authentication. Other processes sharing the Pod network can access it;
+do not place untrusted containers in the Pod. No Kubernetes Service or
+Ingress exposes the sidecar. Use OAuth mode when multiple users need
+separate data; local auth mode uses a shared `local` scope.
+
 ## One-time setup
 
 1. Select the intended cluster and sign in to your registry:
@@ -213,8 +348,8 @@ images use UID/GID 1000 and the PVC must be writable by that UID/GID.
 
 ## Build, push, and deploy
 
-After the one-time setup, build and push both images, then install or upgrade
-the release. For example, with tag `v4`:
+After the one-time setup, build and push the server, simulator, and AI agent
+images, then install or upgrade the release. For example, with tag `v4`:
 
 ```bash
 make docker-build REGISTRY=docker.io/jk82421 TAG=v4 PUSH=true
@@ -230,11 +365,12 @@ helm upgrade --install sim-gui ./deploy/sim-gui \
 ```
 
 The node IP and registry above are examples: use your own reachable node
-address and registry. Both image tags must match the images you pushed.
+address and registry. The configured image tags must match the images you pushed.
 For each later release, choose a **new tag** and update it in both commands;
 the chart defaults to `image.pullPolicy: IfNotPresent`, so reusing a tag can
 leave cached images running. Updating the configured simulator image does not
-by itself guarantee that existing simulator Pods are recreated with it.
+by itself guarantee that existing simulator Pods are recreated with it. When
+AI is enabled, also update `ai.image.repository` and `ai.image.tag`.
 
 Check the rollout and resources:
 
@@ -243,12 +379,15 @@ kubectl -n sim-gui rollout status deployment/sim-gui
 kubectl -n sim-gui get pods,pvc,svc,ingress
 ```
 
-`REGISTRY` prefixes both image names and `TAG` defaults to `dev`. With
+`REGISTRY` prefixes all three image names and `TAG` defaults to `dev`. With
 `PUSH=true`, Buildx pushes images rather than loading them locally; omit it
-to use `--load`. `IMAGE_PLATFORM` defaults to `linux/amd64`. Use
-`docker-build-server` or `docker-build-simulator` to build one image, and
-override `SERVER_IMAGE` or `SIMULATOR_IMAGE` when needed. Both Dockerfiles
-define a `KUBECTL_VERSION` build argument.
+to use `--load`. After all three builds succeed, `docker-build` lists their
+image names and tags. `IMAGE_PLATFORM` defaults to `linux/amd64`. Use
+`docker-build-server`, `docker-build-simulator`, or `docker-build-ai-agent`
+to build one image, and override `SERVER_IMAGE`, `SIMULATOR_IMAGE`, or
+`AI_AGENT_IMAGE` when needed. The server and simulator Dockerfiles define a
+`KUBECTL_VERSION` build argument. The AI agent is deployed only when
+`ai.enabled` is set, even though its image is built by `docker-build`.
 The simulator image extends `rancher/support-bundle-kit:master-head`; pin and
 maintain image versions appropriate for your environment.
 

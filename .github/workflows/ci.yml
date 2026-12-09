@@ -30,6 +30,17 @@ jobs:
       - name: Verify UI (boundaries, lint, build)
         run: scripts/verify.sh --ui-only
 
+      - name: Install Pi sidecar dependencies
+        working-directory: pi-agent
+        run: npm ci --no-audit --no-fund
+
+      - name: Test Pi sidecar
+        working-directory: pi-agent
+        run: npm test
+
+      - name: Verify Pi sidecar security context
+        run: bash deploy/sim-gui/tests/ai-security.sh
+
       - name: Embed UI assets
         run: |
           rm -rf pkg/server/static/*
@@ -43,6 +54,9 @@ jobs:
 
       - name: Verify Go backend (boundaries, build, vet, race tests, deadcode)
         run: scripts/verify.sh --backend-only
+
+      - name: Verify Go and Pi integration
+        run: SIM_GUI_PI_INTEGRATION_TEST=1 go test -race -run TestPiIntegration ./pkg/server/api/chat
 
       - name: Run Claude hook tests
         run: python3 -m unittest discover -s .claude/hooks -p 'test_*.py' -v

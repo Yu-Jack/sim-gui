@@ -6,6 +6,7 @@ export interface ServerCapabilities {
   runtime: 'docker' | 'kubernetes';
   copyKubeconfigCommands: boolean;
   simulatorTLSInsecure: boolean;
+  aiChat: boolean;
 }
 
 export const getServerCapabilities = async () => {

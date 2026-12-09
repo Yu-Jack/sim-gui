@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
@@ -46,6 +47,10 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 
 	mux := http.NewServeMux()
 	users := &userHandlers{handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity, runtime: runtimeName}
+	if runtimeName == "kubernetes" && strings.EqualFold(strings.TrimSpace(os.Getenv("SIM_GUI_AI_ENABLED")), "true") {
+		users.chat = chat.NewManager("ws://127.0.0.1:8765")
+		defer users.chat.Close()
+	}
 	mux.Handle("/api/", users)
 	mux.Handle("/mcp", users)
 

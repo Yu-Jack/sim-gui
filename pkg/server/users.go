@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
@@ -22,6 +23,7 @@ type userHandlers struct {
 	base     *service.Service
 	identity *identityResolver
 	runtime  string
+	chat     *chat.Manager
 }
 
 func (u *userHandlers) handler(user string) (http.Handler, error) {
@@ -38,11 +40,14 @@ func (u *userHandlers) handler(user string) (http.Handler, error) {
 	svc := u.base.Scoped(st, dir, user, u.identity.mode == "oauth")
 	mux := http.NewServeMux()
 	api.NewServer(svc).RegisterRoutes(mux)
+	if u.chat != nil {
+		u.chat.Register(mux, user, svc)
+	}
 	mux.Handle("/mcp", simmcp.NewHandler(svc))
 	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]any{
-			"authMode": u.identity.mode, "runtime": u.runtime,
+			"authMode": u.identity.mode, "runtime": u.runtime, "aiChat": u.chat != nil,
 			"copyKubeconfigCommands": u.identity.mode == "local" && u.runtime == "docker",
 			"simulatorTLSInsecure":   u.runtime == "kubernetes",
 		}); err != nil {

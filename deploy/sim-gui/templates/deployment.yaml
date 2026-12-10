@@ -51,7 +51,7 @@ spec:
             - name: SIM_GUI_SIMULATOR_IMAGE
               value: {{ printf "%s:%s" (required "simulatorImage.repository is required" .Values.simulatorImage.repository) (required "simulatorImage.tag is required" .Values.simulatorImage.tag) | quote }}
             - name: SIM_GUI_SIMULATOR_DOMAIN
-              value: {{ required "simulatorIngress.baseDomain is required" .Values.simulatorIngress.baseDomain | quote }}
+              value: {{ include "sim-gui.domain" . | quote }}
             - name: SIM_GUI_SIMULATOR_ENTRYPOINT
               value: {{ required "simulatorIngress.entryPoint is required" .Values.simulatorIngress.entryPoint | quote }}
             - name: SIM_GUI_SIMULATOR_INGRESS_CLASS

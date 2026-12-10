@@ -13,7 +13,7 @@ your environment.
 - Traefik with its Kubernetes CRD provider, Middleware and IngressRouteTCP
   CRDs, and a TLS-enabled `websecure` entrypoint. The web Ingress hostname
   must resolve to Traefik and its certificate must match the hostname.
-- A `simulatorIngress.baseDomain` with wildcard DNS resolving simulator
+- A `domain` with wildcard DNS resolving `sim-gui.<domain>` and simulator
   hostnames to Traefik. Simulator connections use port 443 and TLS passthrough;
   `simulatorIngress.entryPoint` defaults to `websecure` and
   `simulatorIngress.ingressClass` defaults to `traefik`. Match the class to
@@ -188,23 +188,22 @@ separate data; local auth mode uses a shared `local` scope.
    starts. If changing the password later, update the Secret and restart the
    editor Pod so it receives the new value.
 
-3. The default hostname `sim-gui.192.168.122.100.sslip.io` resolves to
-   `192.168.122.100`. Ensure that address is reachable and points to the
-   Traefik entrypoint, or set `ingress.host` to your own hostname. The defaults
-   in [values.yaml](sim-gui/values.yaml) enable Traefik Ingress at:
+3. Set `domain` in [values.yaml](sim-gui/values.yaml) to a domain with
+   wildcard DNS pointing at the Traefik entrypoint; the default
+   `192.168.122.100.sslip.io` resolves to `192.168.122.100`. Ensure that
+   address is reachable. The chart enables Traefik Ingress at:
 
-   - sim-gui: `https://sim-gui.192.168.122.100.sslip.io/`
-   - code-server: `https://sim-gui.192.168.122.100.sslip.io/editor/`
+   - sim-gui: `https://sim-gui.<domain>/`
+   - code-server: `https://sim-gui.<domain>/editor/`
 
    Traefik strips `/editor` before forwarding to code-server. Use a trusted
    certificate matching the hostname; browsers warn when Traefik's default
    certificate is untrusted or does not match. Set `ingress.className` and
-   `ingress.annotations` if your controller uses different settings. Set
-   `simulatorIngress.baseDomain` to the domain for simulator hostnames and
-   configure wildcard DNS for it.
+   `ingress.annotations` if your controller uses different settings. Simulator
+   hostnames also use `domain`, so its wildcard DNS must cover them.
 
 4. Optional: enable GitHub login for the Ingress. Register a GitHub OAuth App
-   with the callback `https://<ingress.host>/oauth2/callback`. Before installing,
+   with the callback `https://sim-gui.<domain>/oauth2/callback`. Before installing,
    prepare the example files in [github-oauth-data/](sim-gui/github-oauth-data/):
 
    - `client-id.example`: template for the GitHub OAuth App client ID.
@@ -360,7 +359,7 @@ make docker-build REGISTRY=docker.io/jk82421 TAG=v4 PUSH=true
 
 helm upgrade --install sim-gui ./deploy/sim-gui \
   --namespace sim-gui --create-namespace \
-  --set-string simulatorIngress.baseDomain=example.com \
+  --set-string domain=example.com \
   --set-string image.repository=jk82421/sim-gui \
   --set-string image.tag=v4 \
   --set-string simulatorImage.repository=jk82421/sim-gui-simulator \

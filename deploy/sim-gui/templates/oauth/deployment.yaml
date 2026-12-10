@@ -75,8 +75,8 @@ spec:
             - --set-xauthrequest=true
             - --pass-access-token=true
             - --email-domain=*
-            - {{ printf "--redirect-url=https://%s/oauth2/callback" (required "ingress.host is required" .Values.ingress.host) | quote }}
-            - {{ printf "--whitelist-domain=%s" .Values.ingress.host | quote }}
+            - {{ printf "--redirect-url=https://%s/oauth2/callback" (include "sim-gui.host" .) | quote }}
+            - {{ printf "--whitelist-domain=%s" (include "sim-gui.host" .) | quote }}
             - --code-challenge-method=S256
             - --cookie-name=__Host-sim_gui
             - --cookie-secure=true

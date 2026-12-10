@@ -1,3 +1,7 @@
+# Base domain with wildcard DNS resolving to Traefik. The web UI is served at
+# sim-gui.<domain> and simulators at <name>.<domain>.
+domain: "192.168.122.100.sslip.io"
+
 image:
   repository: sim-gui
   tag: dev
@@ -8,8 +12,6 @@ simulatorImage:
   tag: dev
 
 simulatorIngress:
-  # Wildcard DNS must resolve simulator hostnames to Traefik.
-  baseDomain: "192.168.122.100.sslip.io"
   entryPoint: websecure
   ingressClass: traefik
 
@@ -45,7 +47,6 @@ ai:
 ingress:
   enabled: true
   className: traefik
-  host: sim-gui.192.168.122.100.sslip.io
   annotations:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
 

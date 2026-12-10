@@ -1,3 +1,11 @@
+{{- define "sim-gui.domain" -}}
+{{- required "domain is required" .Values.domain -}}
+{{- end -}}
+
+{{- define "sim-gui.host" -}}
+{{- printf "sim-gui.%s" (include "sim-gui.domain" .) -}}
+{{- end -}}
+
 {{- define "sim-gui.name" -}}
 {{- .Release.Name | replace "." "-" | trunc 53 | trimSuffix "-" -}}
 {{- end -}}

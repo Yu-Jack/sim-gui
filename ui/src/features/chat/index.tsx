@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquare, Send, Square, X } from 'lucide-react';
+import { Loader2, Maximize2, MessageSquare, Minimize2, Send, Square, X } from 'lucide-react';
 import { createChatSession, deleteChatSession, getServerCapabilities, sendChatMessage } from '../../api';
 
 interface Message {
@@ -10,6 +10,7 @@ interface Message {
 export function Chat() {
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,6 +32,15 @@ export function Chat() {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [messages, status]);
 
+  useEffect(() => {
+    if (!expanded) return;
+    const collapse = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', collapse);
+    return () => window.removeEventListener('keydown', collapse);
+  }, [expanded]);
+
   useEffect(() => () => {
     controller.current?.abort();
     if (session.current) {
@@ -44,6 +54,13 @@ export function Chat() {
     const id = session.current;
     session.current = null;
     if (id) void deleteChatSession(id).catch((err: unknown) => console.error('Failed to close chat session', err));
+  }
+
+  function submitOnEnter(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // Enter sends; Shift+Enter inserts a newline. Ignore Enter that confirms IME composition.
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   }
 
   async function submit(event: React.FormEvent) {
@@ -99,26 +116,42 @@ export function Chat() {
     setBusy(false);
     setStatus('');
     setOpen(false);
+    setExpanded(false);
   }
 
   if (!enabled) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-40">
+    <div
+      className={expanded && open ? 'fixed inset-0 z-50 flex justify-end bg-black/50' : 'fixed bottom-4 right-4 z-40'}
+      onClick={expanded && open ? () => setExpanded(false) : undefined}
+    >
       {!open ? (
         <button type="button" onClick={() => setOpen(true)}
           className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-medium text-white shadow-lg hover:bg-blue-700">
           <MessageSquare size={18} /> AI Assistant
         </button>
       ) : (
-        <section aria-label="AI Assistant" className="flex h-[min(36rem,calc(100vh-2rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl">
+        <section
+          aria-label="AI Assistant"
+          onClick={(event) => event.stopPropagation()}
+          className={expanded
+            ? 'flex h-full w-full max-w-5xl flex-col bg-white shadow-2xl'
+            : 'flex h-[min(36rem,calc(100vh-2rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl'}>
           <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">AI Assistant</h2>
               <p className="text-xs text-gray-500">Read-only diagnostics · Chat is not saved</p>
             </div>
-            <button type="button" onClick={reset} aria-label="Close chat" className="rounded p-1 text-gray-500 hover:bg-gray-100">
-              <X size={18} />
-            </button>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={() => setExpanded((value) => !value)}
+                aria-label={expanded ? 'Shrink chat' : 'Expand chat'} title={expanded ? 'Shrink' : 'Expand'}
+                className="rounded p-1 text-gray-500 hover:bg-gray-100">
+                {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+              </button>
+              <button type="button" onClick={reset} aria-label="Close chat" className="rounded p-1 text-gray-500 hover:bg-gray-100">
+                <X size={18} />
+              </button>
+            </div>
           </div>
           <div ref={scroll} role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-gray-50 p-4">
             {messages.length === 0 && <p className="text-sm text-gray-500">Ask about your workspaces or a diagnostic finding.</p>}
@@ -132,8 +165,8 @@ export function Chat() {
           </div>
           <form onSubmit={submit} className="border-t border-gray-200 p-3">
             <label htmlFor="chat-input" className="sr-only">Message</label>
-            <textarea id="chat-input" value={input} onChange={(event) => setInput(event.target.value)} disabled={busy}
-              maxLength={16000} rows={2} placeholder="Ask a diagnostic question..."
+            <textarea id="chat-input" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={submitOnEnter} disabled={busy}
+              maxLength={16000} rows={2} placeholder="Ask a diagnostic question... (Enter to send, Shift+Enter for a new line)"
               className="w-full resize-none rounded-md border border-gray-300 p-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50" />
             <div className="mt-2 flex justify-end">
               {busy ? (

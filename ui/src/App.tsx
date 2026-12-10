@@ -1,8 +1,12 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { lazy } from 'react';
 import { Layout } from './components/Layout';
+import { LazyBoundary } from './components/LazyBoundary';
 import { WorkspaceList } from './features/workspaces/WorkspaceList';
-import { WorkspaceDetail } from './features/workspaces/WorkspaceDetail';
 import { Chat } from './features/chat';
+
+const WorkspaceDetail = lazy(() => import('./features/workspaces/WorkspaceDetail').then(module => ({ default: module.WorkspaceDetail })));
+const Admin = lazy(() => import('./features/admin'));
 
 function App() {
   return (
@@ -10,7 +14,8 @@ function App() {
       <Routes>
         <Route path="/" element={<><Layout /><Chat /></>}>
           <Route index element={<WorkspaceList />} />
-          <Route path="workspaces/:name" element={<WorkspaceDetail />} />
+          <Route path="workspaces/:name" element={<LazyBoundary><WorkspaceDetail /></LazyBoundary>} />
+          <Route path="admin" element={<LazyBoundary><Admin /></LazyBoundary>} />
         </Route>
       </Routes>
     </BrowserRouter>

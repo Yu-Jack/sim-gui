@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { lazy, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type {
   Version,
@@ -8,15 +8,17 @@ import type {
   ResourceHistorySelection,
   NodeExplorerSelection,
 } from '../../types';
-import { ClusterOverview } from './overview';
-import { VMInspector } from './vm-inspector';
-import { StorageDiagnostics } from './storage';
-import { UpgradeDiagnostics } from './upgrade';
-import { NetworkDiagnostics } from './network';
-import { DrainDiagnostics } from './drain';
-import { LogScanner } from './logs';
-import { LiveMigrationCheck } from '../live-migration';
+import { LazyBoundary } from '../../components/LazyBoundary';
 import { ResourceYamlDrawer, type ResourceYamlTarget } from '../../components/ResourceYamlDrawer';
+
+const ClusterOverview = lazy(() => import('./overview').then(module => ({ default: module.ClusterOverview })));
+const VMInspector = lazy(() => import('./vm-inspector').then(module => ({ default: module.VMInspector })));
+const StorageDiagnostics = lazy(() => import('./storage').then(module => ({ default: module.StorageDiagnostics })));
+const UpgradeDiagnostics = lazy(() => import('./upgrade').then(module => ({ default: module.UpgradeDiagnostics })));
+const NetworkDiagnostics = lazy(() => import('./network').then(module => ({ default: module.NetworkDiagnostics })));
+const DrainDiagnostics = lazy(() => import('./drain').then(module => ({ default: module.DrainDiagnostics })));
+const LogScanner = lazy(() => import('./logs').then(module => ({ default: module.LogScanner })));
+const LiveMigrationCheck = lazy(() => import('../live-migration').then(module => ({ default: module.LiveMigrationCheck })));
 
 const VALID_MODULES = new Set<DiagnosticModule>([
   'overview',
@@ -148,6 +150,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
 
   return (
     <div className="space-y-4">
+      <LazyBoundary key={activeModule}>
       {activeModule === 'overview' && (
         <ClusterOverview
           workspaceName={workspaceName}
@@ -252,6 +255,7 @@ export const Diagnostics: React.FC<DiagnosticsProps> = ({
           onOpenVM={(selection) => openVM('vm', selection)}
         />
       )}
+      </LazyBoundary>
 
       {yamlTarget && effectiveVersion && (
         <ResourceYamlDrawer

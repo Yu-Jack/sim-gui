@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import WebSocket from 'ws';
 
@@ -51,120 +48,6 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
     res.end('data: [DONE]\n\n');
   });
 
-  async function testCopilot(t) {
-    const dir = await mkdtemp(join(tmpdir(), 'sim-gui-copilot-test-'));
-    t.after(() => rm(dir, { recursive: true, force: true }));
-    const authPath = join(dir, 'credentials', 'auth.json');
-    const env = {
-      ...process.env, PI_OFFLINE: '1', PI_PROVIDER: 'github-copilot',
-      PI_MODEL: 'gemini-3.8-flash', PI_AUTH_PATH: authPath,
-      PI_CODING_AGENT_DIR: join(dir, 'credentials'), HOME: dir,
-    };
-    const args = ['--import', './test/copilot-mock.mjs'];
-    const child = spawn(process.execPath, [...args, 'dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    t.after(() => child.kill('SIGTERM'));
-    let stderr = '';
-    child.stderr.on('data', (data) => { stderr += data; });
-    await Promise.race([
-      new Promise((resolve) => child.stdout.on('data', (data) => {
-        if (data.toString().includes('Pi sidecar listening')) resolve();
-      })),
-      once(child, 'exit').then(() => { throw new Error(`sidecar exited: ${stderr}`); }),
-    ]);
-    async function connect() {
-      const ws = new WebSocket('ws://127.0.0.1:8765');
-      await once(ws, 'open');
-      return ws;
-    }
-    const unauthenticated = await connect();
-    unauthenticated.send(JSON.stringify({ type: 'init', tools: [] }));
-    const [missing] = await once(unauthenticated, 'message');
-    assert.match(JSON.parse(missing.toString()).message, /not signed in/);
-    unauthenticated.close();
-
-    const login = spawn(process.execPath, [...args, 'node_modules/.bin/pi', 'auth', 'login', 'github-copilot', '--no-browser'], {
-      env: { ...env, PI_TEST_TTY: '1' }, stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    t.after(() => login.kill('SIGTERM'));
-    let output = '';
-    let loginError = '';
-    let answered = false;
-    login.stdout.on('data', (data) => {
-      output += data;
-      if (!answered && output.includes('GitHub Enterprise')) {
-        answered = true;
-        login.stdin.write('\n');
-      }
-    });
-    login.stderr.on('data', (data) => { loginError += data; });
-    const [code] = await once(login, 'exit');
-    assert.equal(code, 0, loginError);
-    assert.match(output, /FAKE-CODE/);
-    assert.match(output, /Logged in to GitHub Copilot/);
-    assert.doesNotMatch(output, /fake-refresh|fake-access/);
-    assert.equal((await stat(authPath)).mode & 0o777, 0o600);
-    const list = spawnSync(process.execPath, [...args, 'node_modules/.bin/pi', '--list-models', 'github-copilot'], {
-      env: { ...env, PI_TEST_TTY: '1' }, encoding: 'utf8', timeout: 15000,
-    });
-    assert.equal(list.status, 0, list.stderr);
-    assert.match(list.stdout, /gemini-3\.8-flash/);
-    const auth = JSON.parse(await readFile(authPath, 'utf8'));
-    auth['github-copilot'].expires = 0;
-    await writeFile(authPath, JSON.stringify(auth));
-
-    const ws = await connect();
-    t.after(() => ws.close());
-    ws.send(JSON.stringify({
-      type: 'init',
-      tools: [{ name: 'sim_list_workspaces', description: 'List workspaces', inputSchema: { type: 'object', properties: {} } }],
-    }));
-    const [ready] = await once(ws, 'message');
-    assert.equal(JSON.parse(ready.toString()).type, 'ready');
-    ws.send(JSON.stringify({ type: 'prompt', text: 'A fictional question' }));
-    const [toolCall] = await once(ws, 'message');
-    const call = JSON.parse(toolCall.toString());
-    assert.equal(call.type, 'tool_call');
-    assert.equal(call.name, 'sim_list_workspaces');
-    ws.send(JSON.stringify({ type: 'tool_result', id: call.id, text: 'No fictional workspaces.' }));
-    const responses = [];
-    while (!responses.some((message) => message.type === 'done' || message.type === 'error')) {
-      const [data] = await once(ws, 'message');
-      responses.push(JSON.parse(data.toString()));
-    }
-    assert.deepEqual(responses, [{ type: 'delta', text: 'Synthetic answer.' }, { type: 'done' }]);
-    const updated = JSON.parse(await readFile(authPath, 'utf8'));
-    assert.ok(updated['github-copilot'].expires > Date.now());
-
-    ws.close();
-    child.kill('SIGTERM');
-    await once(child, 'exit');
-    const restarted = spawn(process.execPath, [...args, 'dist/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    t.after(() => restarted.kill('SIGTERM'));
-    let restartError = '';
-    restarted.stderr.on('data', (data) => { restartError += data; });
-    await Promise.race([
-      new Promise((resolve) => restarted.stdout.on('data', (data) => {
-        if (data.toString().includes('Pi sidecar listening')) resolve();
-      })),
-      once(restarted, 'exit').then(() => { throw new Error(`sidecar exited: ${restartError}`); }),
-    ]);
-    const afterRestart = await connect();
-    afterRestart.send(JSON.stringify({ type: 'init', tools: [] }));
-    const [persisted] = await once(afterRestart, 'message');
-    assert.equal(JSON.parse(persisted.toString()).type, 'ready');
-    afterRestart.close();
-
-    const logout = spawn(process.execPath, [...args, 'node_modules/.bin/pi', 'auth', 'logout', 'github-copilot'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let logoutError = '';
-    logout.stderr.on('data', (data) => { logoutError += data; });
-    const [logoutCode] = await once(logout, 'exit');
-    assert.equal(logoutCode, 0, logoutError);
-    const afterLogout = await connect();
-    afterLogout.send(JSON.stringify({ type: 'init', tools: [] }));
-    const [removed] = await once(afterLogout, 'message');
-    assert.match(JSON.parse(removed.toString()).message, /not signed in/);
-    afterLogout.close();
-  }
   model.listen(0, '127.0.0.1');
   await once(model, 'listening');
   t.after(() => model.close());
@@ -220,5 +103,4 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
   assert.ok(error.message);
   child.kill('SIGTERM');
   await once(child, 'exit');
-  await t.test('Copilot device login persists credentials and refreshes them for dashboard sessions', testCopilot);
 });

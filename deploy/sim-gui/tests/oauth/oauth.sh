@@ -2,7 +2,7 @@
 set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/../.." && pwd)"
-base=(template sim-gui "$chart" --namespace sim-gui --set-string nodeHost=192.0.2.1 --set-string simulatorIngress.baseDomain=example.com)
+base=(template sim-gui "$chart" --namespace sim-gui --set-string simulatorIngress.baseDomain=example.com)
 oauth=(--set oauth.enabled=true --set oauth.allowUnauthenticatedMCP=false)
 
 document() {

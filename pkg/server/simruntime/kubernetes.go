@@ -34,7 +34,6 @@ type KubernetesConfig struct {
 	ClaimName             string
 	DataDir               string
 	NodeName              string
-	NodeHost              string
 	Image                 string
 	EditorBasePath        string
 	SimulatorDomain       string
@@ -54,8 +53,8 @@ func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config 
 	if client == nil {
 		return nil, fmt.Errorf("kubernetes client is required")
 	}
-	if config.Namespace == "" || config.ClaimName == "" || config.NodeName == "" || config.NodeHost == "" || config.Image == "" {
-		return nil, fmt.Errorf("namespace, claim, node name, node host and simulator image are required")
+	if config.Namespace == "" || config.ClaimName == "" || config.NodeName == "" || config.Image == "" {
+		return nil, fmt.Errorf("namespace, claim, node name and simulator image are required")
 	}
 	if config.RouteClient == nil || config.SimulatorEntryPoint == "" ||
 		len(validation.IsDNS1123Subdomain(config.SimulatorDomain)) != 0 ||

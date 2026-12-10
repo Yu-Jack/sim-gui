@@ -27,7 +27,7 @@ func testKubernetes(t *testing.T) (*Kubernetes, *fake.Clientset, string) {
 	client := fake.NewSimpleClientset()
 	rt, err := NewKubernetes(client, nil, KubernetesConfig{
 		Namespace: "default", ClaimName: "example-data", DataDir: dataDir,
-		NodeName: "node-1", NodeHost: "192.0.2.1", Image: "example/simulator:v1",
+		NodeName: "node-1", Image: "example/simulator:v1", EditorBasePath: "/editor/",
 		SimulatorDomain: "example.com", SimulatorEntryPoint: "websecure", SimulatorIngressClass: "traefik",
 		RouteClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 	})
@@ -419,14 +419,25 @@ func TestKubernetesCodeServerRequiresPassword(t *testing.T) {
 	}
 }
 
-func TestKubernetesCodeServerURL(t *testing.T) {
-	rt, _, _ := testKubernetes(t)
-	if got := rt.codeServerURL(30001); got != "http://192.0.2.1:30001" {
-		t.Fatalf("unexpected default code-server URL: %q", got)
+func TestKubernetesCodeServerUsesIngressPath(t *testing.T) {
+	ctx := context.Background()
+	rt, client, _ := testKubernetes(t)
+	if _, err := client.CoreV1().Secrets("default").Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "editor-password"}, Data: map[string][]byte{"password": []byte("example")},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	rt.config.EditorBasePath = "/editor/"
-	if got := rt.codeServerURL(30001); got != "/editor/" {
-		t.Fatalf("unexpected proxied code-server URL: %q", got)
+	client.PrependReactor("get", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("stop after service creation")
+	})
+	_, _ = rt.StartCodeServer(ctx, "editor-password")
+	services, err := client.CoreV1().Services("default").List(ctx, metav1.ListOptions{})
+	if err == nil && len(services.Items) == 1 && services.Items[0].Spec.Type != corev1.ServiceTypeClusterIP {
+		t.Fatalf("editor service must not expose a NodePort: %+v", services.Items[0].Spec)
+	}
+	rt.config.EditorBasePath = ""
+	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil || !strings.Contains(err.Error(), "Ingress") {
+		t.Fatalf("editor without Ingress must be rejected: %v", err)
 	}
 	config := rt.config
 	config.EditorBasePath = "//example.com/"

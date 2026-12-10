@@ -48,8 +48,6 @@ spec:
                   fieldPath: metadata.name
             - name: SIM_GUI_PVC_NAME
               value: {{ printf "%s-data" (include "sim-gui.name" .) | quote }}
-            - name: SIM_GUI_NODE_HOST
-              value: {{ required "nodeHost must be set to a client-reachable node address" .Values.nodeHost | quote }}
             - name: SIM_GUI_SIMULATOR_IMAGE
               value: {{ printf "%s:%s" (required "simulatorImage.repository is required" .Values.simulatorImage.repository) (required "simulatorImage.tag is required" .Values.simulatorImage.tag) | quote }}
             - name: SIM_GUI_SIMULATOR_DOMAIN

@@ -7,9 +7,6 @@ simulatorImage:
   repository: sim-gui-simulator
   tag: dev
 
-# Address reachable by clients for the code-server NodePort.
-nodeHost: ""
-
 simulatorIngress:
   # Wildcard DNS must resolve simulator hostnames to Traefik.
   baseDomain: "192.168.122.100.sslip.io"

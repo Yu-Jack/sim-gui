@@ -3,7 +3,6 @@ set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/.." && pwd)"
 manifest="$(helm template sim-gui "$chart" \
-  --set-string nodeHost=192.0.2.1 \
   --set ai.enabled=true \
   --set-string ai.provider=ollama \
   --set-string ai.image.repository=example/pi-agent \
@@ -30,7 +29,6 @@ if grep -Fq 'name: pi-auth' <<< "$manifest"; then
 fi
 
 copilot="$(helm template sim-gui "$chart" \
-  --set-string nodeHost=192.0.2.1 \
   --set ai.enabled=true \
   --set-string ai.provider=github-copilot \
   --set-string ai.model=gemini-3.8-flash \
@@ -76,13 +74,13 @@ if grep -Fq 'name: pi-auth' <<< "$server"; then
   echo "Copilot credential volume must not be mounted in the server" >&2
   exit 1
 fi
-disabled="$(helm template sim-gui "$chart" --set-string nodeHost=192.0.2.1 \
+disabled="$(helm template sim-gui "$chart" \
   --set ai.enabled=false --set-string ai.provider=github-copilot)"
 if grep -Fq 'name: pi-auth' <<< "$disabled"; then
   echo "Disabled AI must not mount a Copilot credential volume" >&2
   exit 1
 fi
-if helm template sim-gui "$chart" --set-string nodeHost=192.0.2.1 \
+if helm template sim-gui "$chart" \
     --set ai.enabled=true --set-string ai.provider=unknown >/dev/null 2>&1; then
   echo "Unknown AI providers must be rejected" >&2
   exit 1

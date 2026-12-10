@@ -3,14 +3,12 @@ package simruntime
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -23,13 +21,9 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 		containerName = "sim-gui"
 	}
 	claimName := strings.TrimSpace(os.Getenv("SIM_GUI_PVC_NAME"))
-	nodeHost := strings.TrimSpace(os.Getenv("SIM_GUI_NODE_HOST"))
 	image := strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_IMAGE"))
-	if podName == "" || claimName == "" || nodeHost == "" || image == "" {
-		return nil, fmt.Errorf("SIM_GUI_POD_NAME, SIM_GUI_PVC_NAME, SIM_GUI_NODE_HOST and SIM_GUI_SIMULATOR_IMAGE are required")
-	}
-	if net.ParseIP(nodeHost) == nil && len(validation.IsDNS1123Subdomain(nodeHost)) != 0 {
-		return nil, fmt.Errorf("SIM_GUI_NODE_HOST must be an IP address or DNS name without a port")
+	if podName == "" || claimName == "" || image == "" {
+		return nil, fmt.Errorf("SIM_GUI_POD_NAME, SIM_GUI_PVC_NAME and SIM_GUI_SIMULATOR_IMAGE are required")
 	}
 	namespaceBytes, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
 	if err != nil {
@@ -73,7 +67,7 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	}
 	rt, err := NewKubernetes(client, config, KubernetesConfig{
 		Namespace: namespace, ClaimName: claimName, DataDir: dataDir,
-		NodeName: pod.Spec.NodeName, NodeHost: nodeHost, Image: image,
+		NodeName: pod.Spec.NodeName, Image: image,
 		EditorBasePath:        strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
 		SimulatorDomain:       strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_DOMAIN")),
 		SimulatorEntryPoint:   strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_ENTRYPOINT")),

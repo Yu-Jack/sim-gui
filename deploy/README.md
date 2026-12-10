@@ -18,7 +18,6 @@ your environment.
   `simulatorIngress.entryPoint` defaults to `websecure` and
   `simulatorIngress.ingressClass` defaults to `traefik`. Match the class to
   the Traefik Kubernetes CRD provider's configured ingress class.
-- A node IP or DNS name for the editor NodePort when not using Ingress.
 - Permission for the server service account to manage the chart's resources,
   including Pods. The namespace must allow the root init and cleanup Pods
   used to handle simulator state ownership.
@@ -366,7 +365,6 @@ make docker-build REGISTRY=docker.io/jk82421 TAG=v4 PUSH=true
 
 helm upgrade --install sim-gui ./deploy/sim-gui \
   --namespace sim-gui --create-namespace \
-  --set-string nodeHost=192.168.122.61 \
   --set-string simulatorIngress.baseDomain=example.com \
   --set-string image.repository=jk82421/sim-gui \
   --set-string image.tag=v4 \
@@ -406,8 +404,8 @@ maintain image versions appropriate for your environment.
 - To use port-forwarding instead of Ingress, disable it with
   `--set ingress.enabled=false`, then run
   `kubectl -n sim-gui port-forward service/sim-gui 8080:8080` and open
-  `http://localhost:8080`. Without Ingress, the editor uses a separate
-  password-protected HTTP NodePort.
+  `http://localhost:8080`. The Node Explorer editor is served through Ingress
+  at `/editor/`, so it is unavailable without Ingress.
 - For remote MCP imports from a client computer, use the local
   `sim-cli mcp-bridge` as described in the [MCP guide](../README.md#import-local-bundles-into-a-remote-server).
   Direct HTTP MCP import paths are on the server, not the client. When OAuth
@@ -445,8 +443,7 @@ enabled unauthenticated MCP bypass. Restrict the cluster network and
 Kubernetes API to trusted users. The shared editor still permits users to read
 one another's files, and its open-file operation may target any active shared
 editor window; directories do not provide tenant security. The editor
-continues to require its password and can still be reached through its
-NodePort. Simulator TCP routes bypass website OAuth and authenticate clients
+continues to require its password. Simulator TCP routes bypass website OAuth and authenticate clients
 with simulator certificates; SNI is routing, not authorization.
 
 User data is stored in `/data/users/<user-key>/`; editor files are under

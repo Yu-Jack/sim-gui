@@ -3,10 +3,8 @@ package simruntime
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -24,6 +22,9 @@ func (k *Kubernetes) CodeServerProjectDir() string {
 }
 
 func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (string, error) {
+	if k.config.EditorBasePath == "" {
+		return "", fmt.Errorf("the editor requires Ingress; enable it in the Helm release")
+	}
 	if secretName == "" {
 		return "", fmt.Errorf("code-server password secret is required")
 	}
@@ -113,7 +114,7 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 	if apierrors.IsNotFound(serviceErr) {
 		svc, serviceErr = services.Create(ctx, &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Name: objectName, Namespace: k.config.Namespace, Labels: labels, Annotations: annotations},
-			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort, Selector: labels, Ports: []corev1.ServicePort{{
+			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: labels, Ports: []corev1.ServicePort{{
 				Name: "http", Port: 8080, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP,
 			}}},
 		}, metav1.CreateOptions{})
@@ -121,12 +122,11 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 	if serviceErr != nil {
 		return "", fmt.Errorf("create code-server service: %w", serviceErr)
 	}
-	if svc.Spec.Type != corev1.ServiceTypeNodePort ||
+	if svc.Spec.Type != corev1.ServiceTypeClusterIP ||
 		svc.Spec.Selector[managedByLabel] != "sim-gui" ||
 		svc.Spec.Selector[instanceLabel] != objectName ||
-		len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Name != "http" ||
-		svc.Spec.Ports[0].NodePort == 0 || svc.Spec.Ports[0].TargetPort.IntVal != 8080 {
-		return "", fmt.Errorf("code-server service has no allocated NodePort")
+		len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Name != "http" || svc.Spec.Ports[0].TargetPort.IntVal != 8080 {
+		return "", fmt.Errorf("code-server service is invalid")
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -135,14 +135,7 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 	}); err != nil {
 		return "", fmt.Errorf("wait for code-server: %w", err)
 	}
-	return k.codeServerURL(svc.Spec.Ports[0].NodePort), nil
-}
-
-func (k *Kubernetes) codeServerURL(port int32) string {
-	if k.config.EditorBasePath != "" {
-		return k.config.EditorBasePath
-	}
-	return "http://" + net.JoinHostPort(k.config.NodeHost, strconv.Itoa(int(port)))
+	return k.config.EditorBasePath, nil
 }
 
 func int64Ptr(v int64) *int64 { return &v }

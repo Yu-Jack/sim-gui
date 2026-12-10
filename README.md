@@ -155,6 +155,14 @@ leave them behind. Large uploads may also require longer ingress request
 timeouts. If an import fails, earlier versions may already exist; check the
 workspace before retrying.
 
+Simulator startup can take substantial time for large bundles. The workspace
+shows Starting, Initializing, Ready, a confirmed start failure, or an unknown
+status. After 30 minutes it warns that startup is slow; it does not stop or
+delete the instance, and the status can still become Ready. A readiness wait
+error after a successful start is reported separately from a start failure.
+The optional cross-user administration page requires explicit OAuth
+administrator IDs; see the [deployment guide](deploy/README.md).
+
 Use a trusted HTTPS certificate. For trusted internal testing with a
 self-signed certificate only, add `--insecure` to the bridge arguments; this
 disables certificate verification and permits man-in-the-middle attacks.

@@ -284,6 +284,16 @@ separate data; local auth mode uses a shared `local` scope.
    obtains the immutable GitHub user ID from `api.github.com`; it never trusts
    a client-supplied identity header. Both services require network access to
    GitHub. Authentication mode is independent of the simulator runtime.
+   The `/admin` page is disabled by default. To grant cross-user read access,
+   configure a comma-separated list of immutable GitHub numeric user IDs with
+   `--set-string admin.githubIDs='101\,202'` on the Helm release. Only an
+   authenticated OAuth user whose ID is listed can access the administration
+   API; local mode and the unauthenticated MCP bypass cannot access it. The
+   page displays GitHub logins (when known; sim-gui saves a user's public login in `users/<id>/profile.json`, containing only the ID and login, the next time they sign in) with their IDs (and the shared `local` scope, if present), workspace names, and support-bundle simulator
+   instance counts, and each running simulator's CPU and memory. CPU and memory
+   in Kubernetes come from the cluster's metrics-server (`metrics.k8s.io`); if
+   it is missing they show as unknown. Failed runtime queries are also shown as
+   unknown. It does not count external kubeconfigs or persist metrics.
    The oauth2-proxy container runs as non-root with a read-only root filesystem,
    no Linux capabilities, and the `RuntimeDefault` seccomp profile. Its default
    resource requests are 50m CPU and 64Mi memory, with a 256Mi memory limit;

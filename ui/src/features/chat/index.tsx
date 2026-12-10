@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Maximize2, MessageSquare, Minimize2, Send, Square, X } from 'lucide-react';
+import { Loader2, Maximize2, MessageSquare, Minimize2, Send, Square, Trash2, X } from 'lucide-react';
 import { createChatSession, deleteChatSession, getServerCapabilities, sendChatMessage } from '../../api';
 
 interface Message {
@@ -7,16 +7,57 @@ interface Message {
   text: string;
 }
 
+interface SavedChat {
+  id: string;
+  messages: Message[];
+  busy: boolean;
+  updatedAt: number;
+}
+
+const STORAGE_KEY = 'sim-gui:chat';
+// The server closes idle sessions after 30 minutes, so older saved chats are stale.
+const SAVED_CHAT_TTL_MS = 30 * 60 * 1000;
+const INTERRUPTED = 'Conversation interrupted. Start a new conversation to continue.';
+
+function loadSavedChat(): SavedChat | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const saved: SavedChat = JSON.parse(raw);
+    if (typeof saved.id !== 'string' || !Array.isArray(saved.messages) || Date.now() - saved.updatedAt > SAVED_CHAT_TTL_MS) {
+      localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
+function saveChat(saved: SavedChat | null) {
+  try {
+    if (saved) localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch (err) {
+    console.error('Failed to save chat', err);
+  }
+}
+
 export function Chat() {
+  const [saved] = useState(loadSavedChat);
+  // A request that was still running when the page closed ended the server session.
+  const interrupted = saved?.busy ?? false;
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(saved?.messages ?? []);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
-  const [error, setError] = useState('');
-  const session = useRef<string | null>(null);
+  const [error, setError] = useState(interrupted ? INTERRUPTED : '');
+  const session = useRef<string | null>(interrupted ? null : saved?.id ?? null);
+  const lastActivity = useRef(saved?.updatedAt ?? 0);
+  const busySaved = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
 
@@ -41,12 +82,23 @@ export function Chat() {
     return () => window.removeEventListener('keydown', collapse);
   }, [expanded]);
 
-  useEffect(() => () => {
-    controller.current?.abort();
-    if (session.current) {
-      void deleteChatSession(session.current).catch((err: unknown) => console.error('Failed to close chat session', err));
+  useEffect(() => {
+    if (interrupted && saved) {
+      // Delete the dead session so it does not count against the per-user limit.
+      void deleteChatSession(saved.id).catch((err: unknown) => console.error('Failed to close chat session', err));
     }
-  }, []);
+  }, [interrupted, saved]);
+
+  useEffect(() => {
+    // While a reply streams, the busy marker saved at its start is enough.
+    if (busy && busySaved.current) return;
+    busySaved.current = busy;
+    const id = session.current;
+    if (id && messages.length > 0) saveChat({ id, messages, busy, updatedAt: lastActivity.current });
+    else if (!busy) saveChat(null);
+  }, [messages, busy]);
+
+  useEffect(() => () => controller.current?.abort(), []);
 
   function closeSession() {
     controller.current?.abort();
@@ -69,6 +121,7 @@ export function Chat() {
     if (!text || busy) return;
     const abort = new AbortController();
     controller.current = abort;
+    lastActivity.current = Date.now();
     setInput('');
     setError('');
     setBusy(true);
@@ -101,6 +154,7 @@ export function Chat() {
         : `${err instanceof Error ? err.message : 'Chat request failed'}. Start a new conversation to continue.`);
     } finally {
       if (controller.current === abort || controller.current === null) {
+        lastActivity.current = Date.now();
         controller.current = null;
         setStatus('');
         setBusy(false);
@@ -108,13 +162,17 @@ export function Chat() {
     }
   }
 
-  function reset() {
+  function clearConversation() {
     closeSession();
+    saveChat(null);
     setMessages([]);
     setError('');
     setInput('');
     setBusy(false);
     setStatus('');
+  }
+
+  function closeWindow() {
     setOpen(false);
     setExpanded(false);
   }
@@ -140,7 +198,7 @@ export function Chat() {
           <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">AI Assistant</h2>
-              <p className="text-xs text-gray-500">Read-only diagnostics · Chat is not saved</p>
+              <p className="text-xs text-gray-500">Read-only diagnostics · Saved in this browser for 30 minutes</p>
             </div>
             <div className="flex items-center gap-1">
               <button type="button" onClick={() => setExpanded((value) => !value)}
@@ -148,7 +206,12 @@ export function Chat() {
                 className="rounded p-1 text-gray-500 hover:bg-gray-100">
                 {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
               </button>
-              <button type="button" onClick={reset} aria-label="Close chat" className="rounded p-1 text-gray-500 hover:bg-gray-100">
+              <button type="button" onClick={clearConversation} aria-label="Clear conversation" title="Clear conversation"
+                className="rounded p-1 text-gray-500 hover:bg-gray-100">
+                <Trash2 size={18} />
+              </button>
+              <button type="button" onClick={closeWindow} aria-label="Close chat" title="Close (keeps the conversation)"
+                className="rounded p-1 text-gray-500 hover:bg-gray-100">
                 <X size={18} />
               </button>
             </div>

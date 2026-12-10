@@ -145,8 +145,12 @@ Only use information authorized for external processing; test with fictional
 or de-identified data, not real support bundles or credentials.
 
 The chat is disabled by default and is not available in Docker runtime.
-Sessions are scoped to the logged-in user and retained only in memory;
-closing the chat, a 30-minute idle timeout, or a Pod restart clears them.
+Sessions are scoped to the logged-in user and retained only in server memory;
+the Clear button, a 30-minute idle timeout, or a Pod restart ends them. Closing
+the window or refreshing the page keeps the session, and the browser's
+`localStorage` keeps the question and answer text for up to 30 minutes on that
+browser (shared browsers can show it to the next user until then). A page
+refresh during an answer interrupts it and ends the session.
 At most four sessions per user and 64 per server are supported. The agent
 only exposes a whitelist of workspace, VM inventory and diagnostic tools;
 it cannot import bundles, start simulators, export kubeconfigs or run shell

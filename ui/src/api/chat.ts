@@ -33,6 +33,7 @@ export async function sendChatMessage(
   const response = await fetch(`${API_BASE}/chat/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal,
   });
+  if (response.status === 404) throw new Error('The conversation has expired');
   await checkResponse(response);
   if (!response.body) throw new Error('Chat streaming is unavailable');
   const reader = response.body.getReader();

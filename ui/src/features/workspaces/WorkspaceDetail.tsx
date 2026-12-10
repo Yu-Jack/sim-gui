@@ -9,6 +9,7 @@ import type {
   DiagnosticModule,
   ResourceHistorySelection,
   NodeExplorerSelection,
+  SimulatorStatus,
 } from '../../types';
 import { UploadArea } from './UploadArea';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
@@ -38,7 +39,11 @@ export const WorkspaceDetail: React.FC = () => {
   const { name } = useParams<{ name: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [statuses, setStatuses] = useState<Record<string, { running: boolean; ready: boolean }>>({});
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const workspaceRequest = useRef(0);
+  const [statuses, setStatuses] = useState<Record<string, SimulatorStatus>>({});
+  const statusRequest = useRef(0);
+  const statusApplied = useRef(0);
   const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
 
   const rawTab = searchParams.get('tab') as WorkspaceTab | null;
@@ -120,17 +125,23 @@ export const WorkspaceDetail: React.FC = () => {
 
   const loadWorkspace = useCallback(async () => {
     if (!name) return;
+    const request = ++workspaceRequest.current;
     try {
       const data = await getWorkspace(name);
-      setWorkspace(data);
+      if (request === workspaceRequest.current) {
+        setWorkspace(data);
+        setWorkspaceError(null);
+      }
     } catch (error) {
       console.error('Failed to load workspace', error);
+      if (request === workspaceRequest.current) setWorkspaceError(name);
     }
   }, [name]);
 
   const loadStatuses = useCallback(async () => {
-    if (!name || !workspace) return;
-    const newStatuses: Record<string, { running: boolean; ready: boolean }> = {};
+    if (!name || !workspace || workspace.name !== name) return;
+    const request = ++statusRequest.current;
+    const newStatuses: Record<string, SimulatorStatus> = {};
     for (const version of workspace.versions) {
       try {
         const status = await getSimulatorStatus(name, version.id);
@@ -139,26 +150,36 @@ export const WorkspaceDetail: React.FC = () => {
         console.error(`Failed to load status for ${version.id}`, error);
       }
     }
-    setStatuses(newStatuses);
+    if (request > statusApplied.current) {
+      statusApplied.current = request;
+      setStatuses(newStatuses);
+    }
   }, [name, workspace]);
 
   useEffect(() => {
+    const requestCounter = workspaceRequest;
     const init = async () => {
       await loadWorkspace();
     };
     init();
+    return () => { requestCounter.current++; };
   }, [loadWorkspace]);
 
   useEffect(() => {
-    if (workspace) {
+    const requestCounter = statusRequest;
+    const appliedCounter = statusApplied;
+    if (workspace && workspace.name === name) {
       const initStatus = async () => {
         await loadStatuses();
       };
       initStatus();
       const interval = setInterval(loadStatuses, 5000); // Poll every 5 seconds
-      return () => clearInterval(interval);
+      return () => {
+        clearInterval(interval);
+        appliedCounter.current = ++requestCounter.current;
+      };
     }
-  }, [workspace, loadStatuses]);
+  }, [workspace, name, loadStatuses]);
 
   const handleCleanAll = async () => {
     if (!name) return;
@@ -231,9 +252,13 @@ export const WorkspaceDetail: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  if (!workspace || !name) return <div className="p-6 text-gray-500">Loading...</div>;
+  if (workspaceError === name) return <div role="alert" className="p-6 text-red-700">Failed to load workspace. Please refresh to retry.</div>;
+  if (!workspace || !name || workspace.name !== name) return <div className="p-6 text-gray-500">Loading...</div>;
 
-  const runningCount = Object.values(statuses).filter((s) => s.running).length;
+  const simulatorVersions = workspace.versions.filter((version) => version.type !== 'runtime');
+  const runningCount = simulatorVersions.some((version) => !statuses[version.id])
+    ? null
+    : simulatorVersions.filter((version) => statuses[version.id].running).length;
 
   return (
     <>
@@ -386,9 +411,9 @@ export const WorkspaceDetail: React.FC = () => {
                 workspace={workspace}
                 statuses={statuses}
                 capabilities={capabilities}
-                onRefresh={() => {
-                  loadWorkspace();
-                  loadStatuses();
+                onRefresh={async () => {
+                  await loadStatuses();
+                  await loadWorkspace();
                 }}
               />
             )}

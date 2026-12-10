@@ -1,4 +1,4 @@
-import type { Workspace } from '../types';
+import type { SimulatorStatus, Workspace } from '../types';
 import { httpClient } from './http';
 
 export const getWorkspaces = async () => {
@@ -48,7 +48,7 @@ export const stopSimulator = async (workspaceName: string, versionID: string) =>
 };
 
 export const getSimulatorStatus = async (workspaceName: string, versionID: string) => {
-  const response = await httpClient.get<{ running: boolean; ready: boolean }>(
+  const response = await httpClient.get<SimulatorStatus>(
     `/workspaces/${workspaceName}/versions/${versionID}/status`
   );
   return response.data;

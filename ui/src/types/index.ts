@@ -1,6 +1,7 @@
 export interface Version {
   id: string;
   name: string;
+  type?: 'support-bundle' | 'runtime';
   createdAt: string;
   path: string;
   supportBundleName: string;
@@ -11,6 +12,14 @@ export interface Workspace {
   displayName?: string;
   createdAt: string;
   versions: Version[];
+}
+
+export interface SimulatorStatus {
+  running: boolean;
+  ready: boolean;
+  active: boolean;
+  phase: 'stopped' | 'starting' | 'initializing' | 'ready' | 'failed' | 'unknown';
+  slowStartup: boolean;
 }
 
 export interface UpdateStatus {

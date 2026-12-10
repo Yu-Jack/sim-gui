@@ -1,15 +1,16 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { Plus, Folder, Pencil, Trash, Loader2, Trash2, Search, ArrowUpDown, Circle } from 'lucide-react';
 import { getWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace, cleanAllImages, getSimulatorStatus } from '../../api';
-import type { Workspace } from '../../types';
+import type { SimulatorStatus, Workspace } from '../../types';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 export const WorkspaceList: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
@@ -22,7 +23,9 @@ export const WorkspaceList: React.FC = () => {
   const [isCleaningAll, setIsCleaningAll] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [workspaceStatuses, setWorkspaceStatuses] = useState<Record<string, Record<string, { running: boolean; ready: boolean }>>>({});
+  const [workspaceStatuses, setWorkspaceStatuses] = useState<Record<string, Record<string, SimulatorStatus>>>({});
+  const statusRequest = useRef(0);
+  const statusApplied = useRef(0);
   const { showSuccess, showError } = useToast();
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -42,13 +45,16 @@ export const WorkspaceList: React.FC = () => {
       const data = await getWorkspaces();
       console.log('Loaded workspaces:', data);
       setWorkspaces(data || []);
+      setLoadError(false);
     } catch (error) {
       console.error('Failed to load workspaces', error);
+      setLoadError(true);
     }
   }, []);
 
   const loadStatuses = useCallback(async () => {
-    const newStatuses: Record<string, Record<string, { running: boolean; ready: boolean }>> = {};
+    const request = ++statusRequest.current;
+    const newStatuses: Record<string, Record<string, SimulatorStatus>> = {};
     for (const ws of workspaces) {
       newStatuses[ws.name] = {};
       for (const version of ws.versions || []) {
@@ -60,7 +66,10 @@ export const WorkspaceList: React.FC = () => {
         }
       }
     }
-    setWorkspaceStatuses(newStatuses);
+    if (request > statusApplied.current) {
+      statusApplied.current = request;
+      setWorkspaceStatuses(newStatuses);
+    }
   }, [workspaces]);
 
   useEffect(() => {
@@ -71,13 +80,18 @@ export const WorkspaceList: React.FC = () => {
   }, [loadWorkspaces]);
 
   useEffect(() => {
+    const requestCounter = statusRequest;
+    const appliedCounter = statusApplied;
     if (workspaces.length > 0) {
       const run = async () => {
         await loadStatuses();
       };
       run();
       const interval = setInterval(loadStatuses, 5000); // Poll every 5 seconds
-      return () => clearInterval(interval);
+      return () => {
+        clearInterval(interval);
+        appliedCounter.current = ++requestCounter.current;
+      };
     }
   }, [workspaces, loadStatuses]);
 
@@ -104,20 +118,24 @@ export const WorkspaceList: React.FC = () => {
   }, [workspaces, searchQuery, sortOrder]);
 
   // Calculate running simulators count for a workspace
-  const getRunningCount = useCallback((workspaceName: string) => {
-    const statuses = workspaceStatuses[workspaceName];
-    if (!statuses) return 0;
-    return Object.values(statuses).filter(s => s.running).length;
+  const getRunningCount = useCallback((workspace: Workspace): number | null => {
+    const statuses = workspaceStatuses[workspace.name];
+    const versions = workspace.versions.filter(version => version.type !== 'runtime');
+    if (versions.some(version => !statuses?.[version.id])) return null;
+    return versions.filter(version => statuses[version.id].running).length;
   }, [workspaceStatuses]);
 
   // Calculate total running simulators across all workspaces
   const totalRunningCount = useMemo(() => {
+    if (loadError) return null;
     let count = 0;
-    for (const workspaceName in workspaceStatuses) {
-      count += getRunningCount(workspaceName);
+    for (const workspace of workspaces) {
+      const current = getRunningCount(workspace);
+      if (current === null) return null;
+      count += current;
     }
     return count;
-  }, [workspaceStatuses, getRunningCount]);
+  }, [workspaces, getRunningCount, loadError]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -222,7 +240,9 @@ export const WorkspaceList: React.FC = () => {
       <div className="flex justify-between items-center">
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-semibold text-gray-900">Workspaces</h1>
-          {totalRunningCount > 0 && (
+          {totalRunningCount === null ? (
+            <span className="text-sm text-amber-700">Running count unknown</span>
+          ) : totalRunningCount > 0 && (
             <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
               <Circle className="h-3 w-3 fill-green-600 text-green-600 mr-1.5" />
               {totalRunningCount} running
@@ -363,7 +383,11 @@ export const WorkspaceList: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {filteredAndSortedWorkspaces.length === 0 ? (
+        {loadError ? (
+          <div role="alert" className="col-span-full text-center py-12 text-red-700">
+            Unable to load workspaces. Refresh to retry.
+          </div>
+        ) : filteredAndSortedWorkspaces.length === 0 ? (
           <div className="col-span-full text-center py-12">
             <Folder className="mx-auto h-12 w-12 text-gray-400" />
             <h3 className="mt-2 text-sm font-medium text-gray-900">
@@ -375,7 +399,7 @@ export const WorkspaceList: React.FC = () => {
           </div>
         ) : (
           filteredAndSortedWorkspaces.map((ws) => {
-            const runningCount = getRunningCount(ws.name);
+            const runningCount = getRunningCount(ws);
             return (
           <div key={ws.name} className="relative group">
             <Link
@@ -398,9 +422,9 @@ export const WorkspaceList: React.FC = () => {
                         </div>
                       </dd>
                       <dd className="flex items-center mt-1">
-                        <Circle className={`h-3 w-3 mr-1 ${runningCount > 0 ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'}`} />
-                        <span className={`text-sm font-medium ${runningCount > 0 ? 'text-green-600' : 'text-gray-500'}`}>
-                          {runningCount} Running
+                        <Circle className={`h-3 w-3 mr-1 ${runningCount !== null && runningCount > 0 ? 'text-green-500 fill-green-500' : 'text-gray-400 fill-gray-400'}`} />
+                        <span className={`text-sm font-medium ${runningCount !== null && runningCount > 0 ? 'text-green-600' : 'text-gray-500'}`}>
+                          {runningCount === null ? 'Running: unknown' : `${runningCount} Running`}
                         </span>
                       </dd>
                     </div>

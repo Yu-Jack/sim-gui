@@ -39,7 +39,7 @@ interface WorkspaceSidebarProps {
   activeTab: WorkspaceTab;
   activeModule: DiagnosticModule;
   versionCount: number;
-  runningCount: number;
+  runningCount: number | null;
   onSelect: (tab: WorkspaceTab, module?: DiagnosticModule) => void;
 }
 
@@ -77,7 +77,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
   const versionBadge =
     versionCount > 0
-      ? runningCount > 0
+      ? runningCount === null
+        ? '?'
+        : runningCount > 0
         ? `${runningCount}/${versionCount}`
         : String(versionCount)
       : undefined;
@@ -93,7 +95,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           icon: List,
           tab: 'versions',
           badge: versionBadge,
-          badgeActive: runningCount > 0,
+          badgeActive: runningCount !== null && runningCount > 0,
         },
         {
           id: 'upload',

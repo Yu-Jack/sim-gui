@@ -2,16 +2,17 @@ import React, { useState, useRef, useEffect } from 'react';
 import { FileArchive, Play, Square, Download, Trash2, Circle, Loader2, Eraser, ChevronDown, Copy } from 'lucide-react';
 import { getKubeconfigUrl, getApiOrigin, startSimulator, stopSimulator, deleteVersion, cleanVersionImage } from '../../api';
 import type { ServerCapabilities } from '../../api';
-import type { Workspace } from '../../types';
+import type { SimulatorStatus, Workspace } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { buildKubeconfigCurlCommand } from '../../utils/kubeconfig';
+import { isAxiosError } from 'axios';
 
 interface VersionListProps {
   workspace: Workspace;
-  statuses: Record<string, { running: boolean; ready: boolean }>;
+  statuses: Record<string, SimulatorStatus>;
   capabilities: ServerCapabilities | null;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 export const VersionList: React.FC<VersionListProps> = ({
@@ -41,10 +42,12 @@ export const VersionList: React.FC<VersionListProps> = ({
     setLoading(prev => ({ ...prev, [versionID]: 'start' }));
     try {
       await startSimulator(workspace.name, versionID);
-      onRefresh();
+      await onRefresh();
     } catch (error) {
       console.error('Failed to start simulator', error);
-      showError('Failed to start simulator');
+      const detail = isAxiosError(error) && typeof error.response?.data === 'string' ? `: ${error.response.data.trim()}` : '';
+      showError(`Failed to start simulator${detail}`);
+      await onRefresh();
     } finally {
       setLoading(prev => ({ ...prev, [versionID]: null }));
     }
@@ -54,7 +57,7 @@ export const VersionList: React.FC<VersionListProps> = ({
     setLoading(prev => ({ ...prev, [versionID]: 'stop' }));
     try {
       await stopSimulator(workspace.name, versionID);
-      onRefresh();
+      await onRefresh();
     } catch (error) {
       console.error('Failed to stop simulator', error);
       showError('Failed to stop simulator');
@@ -149,9 +152,11 @@ export const VersionList: React.FC<VersionListProps> = ({
       <div className="bg-white shadow sm:rounded-md">
       <ul className="divide-y divide-gray-200">
         {workspace.versions.map((version) => {
-          const status = statuses[version.id] || { running: false, ready: false };
-          const isRunning = status.running;
-          const isReady = status.ready;
+          const status = statuses[version.id];
+          const isRunning = status?.running ?? false;
+          const isReady = status?.ready ?? false;
+          const isActive = status?.active ?? false;
+          const phase = status?.phase;
           const isLoading = loading[version.id];
 
           return (
@@ -161,13 +166,24 @@ export const VersionList: React.FC<VersionListProps> = ({
                   <div className="flex items-center">
                     <FileArchive className="h-5 w-5 text-gray-400 mr-3" />
                     <p className="text-sm font-medium text-indigo-600 truncate">{version.id}</p>
-                    {isRunning && (
+                    {(isActive || isLoading === 'start') && (
                       <span className={`ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${isReady ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
                         <Circle className={`w-2 h-2 mr-1 fill-current ${isReady ? '' : 'animate-pulse'}`} />
-                        {isReady ? 'Ready' : 'Initializing...'}
+                        {isLoading === 'start' || phase === 'starting' ? 'Starting...' : isReady ? 'Ready' : 'Initializing...'}
                       </span>
                     )}
+                    {!isActive && isLoading !== 'start' && phase === 'failed' && (
+                      <span role="alert" className="ml-2 text-xs font-medium text-red-700">Start failed</span>
+                    )}
+                    {(!status || phase === 'unknown') && isLoading !== 'start' && (
+                      <span className="ml-2 text-xs font-medium text-amber-700">Status unknown</span>
+                    )}
                   </div>
+                  {status?.slowStartup && (
+                    <p role="status" className="mt-2 text-sm text-amber-700">
+                      Startup is taking longer than 30 minutes. The simulator may still be starting; it has not been removed.
+                    </p>
+                  )}
                   <div className="ml-2 flex-shrink-0 flex">
                     <p className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">
                       {version.name}
@@ -195,7 +211,7 @@ export const VersionList: React.FC<VersionListProps> = ({
                   </div>
                 </div>
                 <div className="mt-4 flex items-center space-x-4">
-                  {isRunning ? (
+                  {isActive ? (
                     <button
                       onClick={() => handleStop(version.id)}
                       disabled={!!isLoading}
@@ -207,7 +223,7 @@ export const VersionList: React.FC<VersionListProps> = ({
                   ) : (
                     <button
                       onClick={() => handleStart(version.id)}
-                      disabled={!!isLoading}
+                      disabled={!!isLoading || !status}
                       className="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-indigo-700 bg-indigo-100 hover:bg-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isLoading === 'start' ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Play className="h-4 w-4 mr-1" />}
@@ -269,8 +285,8 @@ export const VersionList: React.FC<VersionListProps> = ({
                   </div>}
                   <button
                     onClick={() => handleCleanImage(version.id)}
-                    className={`inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md ${!isRunning ? 'text-orange-700 bg-orange-100 hover:bg-orange-200' : 'text-gray-400 bg-gray-100 cursor-not-allowed'}`}
-                    disabled={isRunning || !!isLoading}
+                    className={`inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md ${!isActive ? 'text-orange-700 bg-orange-100 hover:bg-orange-200' : 'text-gray-400 bg-gray-100 cursor-not-allowed'}`}
+                    disabled={isActive || !!isLoading || !status}
                     title="Clean Docker image to free up disk space (only available when simulator is stopped)"
                   >
                     {isLoading === 'clean' ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Eraser className="h-4 w-4 mr-1" />}

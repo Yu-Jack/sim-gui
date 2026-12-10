@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { Upload, Loader2 } from 'lucide-react';
 import { uploadVersion } from '../../api';
+import { isAxiosError } from 'axios';
 
 interface UploadAreaProps {
   workspaceName: string;
@@ -10,17 +11,23 @@ interface UploadAreaProps {
 
 export const UploadArea: React.FC<UploadAreaProps> = ({ workspaceName, onUploadComplete }) => {
   const [isUploading, setIsUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
     if (!workspaceName || acceptedFiles.length === 0) return;
 
     setIsUploading(true);
+    setErrorMessage(null);
     try {
       // Send all files at once to support split archives
       await uploadVersion(workspaceName, acceptedFiles);
       onUploadComplete();
     } catch (error) {
       console.error('Failed to upload file', error);
+      const detail = isAxiosError(error) && typeof error.response?.data === 'string'
+        ? error.response.data.trim()
+        : 'Please check the file and your connection, then try again.';
+      setErrorMessage(`Import failed: ${detail}`);
     } finally {
       setIsUploading(false);
     }
@@ -29,6 +36,7 @@ export const UploadArea: React.FC<UploadAreaProps> = ({ workspaceName, onUploadC
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop });
 
   return (
+    <div>
     <div
       {...getRootProps()}
       className={`border-2 border-dashed rounded-lg p-12 text-center cursor-pointer transition-colors
@@ -54,6 +62,8 @@ export const UploadArea: React.FC<UploadAreaProps> = ({ workspaceName, onUploadC
           </ul>
         </div>
       )}
+    </div>
+    {errorMessage && <p role="alert" className="mt-3 text-sm text-red-700">{errorMessage}</p>}
     </div>
   );
 };

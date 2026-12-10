@@ -1,7 +1,11 @@
 package chat
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -82,6 +86,31 @@ func testManager(t *testing.T, toolName string) (*Manager, *http.ServeMux, *http
 	return manager, newMux("user-a"), newMux("user-b")
 }
 
+type failedStream struct{}
+
+func (failedStream) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func TestCancelledStreamIsNotLoggedAsFailure(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if writeEvent(ctx, failedStream{}, httptest.NewRecorder(), wireMessage{Type: "delta", Text: "private response"}) {
+		t.Fatal("expected a stream failure")
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("cancelled stream logged as failure: %q", logs.String())
+	}
+	if writeEvent(context.Background(), failedStream{}, httptest.NewRecorder(), wireMessage{Type: "delta", Text: "private response"}) {
+		t.Fatal("expected a stream failure")
+	}
+	if !strings.Contains(logs.String(), "chat failure: response interrupted") || strings.Contains(logs.String(), "private response") {
+		t.Fatalf("unexpected stream event: %q", logs.String())
+	}
+}
+
 func request(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -141,10 +170,17 @@ func TestRejectsUnsafeTool(t *testing.T) {
 }
 
 func TestToolErrorsAreReported(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
 	_, userA, _ := testManager(t, "sim_diagnostics_overview")
 	id := createSession(t, userA)
-	got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"hello"}`)
+	got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"private prompt"}`)
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"type":"done"`) {
 		t.Fatalf("tool error handling: %d %s", got.Code, got.Body)
+	}
+	if !strings.Contains(logs.String(), "chat failure: diagnostic tool") || strings.Contains(logs.String(), "private prompt") || strings.Contains(logs.String(), "No workspaces.") {
+		t.Fatalf("unexpected failure event: %q", logs.String())
 	}
 }

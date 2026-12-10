@@ -158,14 +158,18 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, s
 	serverSession, err := mcpServer.Connect(ctx, serverTransport, nil)
 	if err != nil {
 		http.Error(w, "failed to initialize diagnostic tools", http.StatusServiceUnavailable)
-		log.Printf("chat MCP server: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: diagnostic tools initialization")
+		}
 		return
 	}
 	client, err := sdk.NewClient(&sdk.Implementation{Name: "sim-gui-chat", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
 	if err != nil {
 		_ = serverSession.Close()
 		http.Error(w, "failed to initialize diagnostic tools", http.StatusServiceUnavailable)
-		log.Printf("chat MCP client: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: diagnostic tools initialization")
+		}
 		return
 	}
 	keep := false
@@ -178,19 +182,25 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, s
 	result, err := client.ListTools(ctx, nil)
 	if err != nil {
 		http.Error(w, "failed to load diagnostic tools", http.StatusServiceUnavailable)
-		log.Printf("chat list tools: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: diagnostic tools initialization")
+		}
 		return
 	}
 	tools, err := chatTools.Select(result.Tools)
 	if err != nil {
 		http.Error(w, "diagnostic tools are unavailable", http.StatusServiceUnavailable)
-		log.Printf("chat: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: diagnostic tools initialization")
+		}
 		return
 	}
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, m.piURL, nil)
 	if err != nil {
 		http.Error(w, "AI assistant is unavailable", http.StatusServiceUnavailable)
-		log.Printf("chat connect Pi: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: sidecar connection")
+		}
 		return
 	}
 	defer func() {
@@ -204,12 +214,14 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, s
 		var reply wireMessage
 		err = conn.ReadJSON(&reply)
 		if err == nil && reply.Type != "ready" {
-			err = fmt.Errorf("Pi initialization failed: %s", reply.Message)
+			err = fmt.Errorf("Pi initialization failed")
 		}
 	}
 	if err != nil {
 		http.Error(w, "AI assistant could not initialize", http.StatusServiceUnavailable)
-		log.Printf("chat initialize Pi: %v", err)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: sidecar initialization")
+		}
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -309,6 +321,9 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 	_ = s.conn.SetReadDeadline(time.Now().Add(runTimeout))
 	if err := s.conn.WriteJSON(wireMessage{Type: "prompt", Text: body.Text}); err != nil {
 		http.Error(w, "AI assistant is unavailable", http.StatusServiceUnavailable)
+		if r.Context().Err() == nil {
+			log.Print("chat failure: sidecar disconnected")
+		}
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -319,9 +334,11 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 		var msg wireMessage
 		if err := s.conn.ReadJSON(&msg); err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
-				writeEvent(w, flusher, wireMessage{Type: "error", Message: "AI assistant timed out"})
+				log.Print("chat failure: response timeout")
+				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "AI assistant timed out"})
 			} else if ctx.Err() == nil {
-				writeEvent(w, flusher, wireMessage{Type: "error", Message: "AI assistant disconnected"})
+				log.Print("chat failure: sidecar disconnected")
+				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "AI assistant disconnected"})
 			}
 			return
 		}
@@ -329,19 +346,22 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 		case "delta":
 			s.bytes += len(msg.Text)
 			if s.bytes > maxContext {
-				writeEvent(w, flusher, wireMessage{Type: "error", Message: "Conversation limit reached; start a new conversation"})
+				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Conversation limit reached; start a new conversation"})
 				return
 			}
-			if !writeEvent(w, flusher, msg) {
+			if !writeEvent(r.Context(), w, flusher, msg) {
 				return
 			}
 		case "tool_call":
 			calls++
 			if calls > 12 || !s.tools.Allows(msg.Name) || len(msg.Arguments) > 16<<10 {
-				writeEvent(w, flusher, wireMessage{Type: "error", Message: "Tool request rejected"})
+				if r.Context().Err() == nil {
+					log.Print("chat failure: tool request rejected")
+				}
+				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Tool request rejected"})
 				return
 			}
-			if !writeEvent(w, flusher, wireMessage{Type: "tool", Name: msg.Name}) {
+			if !writeEvent(r.Context(), w, flusher, wireMessage{Type: "tool", Name: msg.Name}) {
 				return
 			}
 			result, err := s.client.CallTool(ctx, &sdk.CallToolParams{Name: msg.Name, Arguments: msg.Arguments})
@@ -366,37 +386,51 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 					reply.Text = reply.Text[:128<<10] + "\n[Result truncated]"
 				}
 			}
+			if reply.Error && r.Context().Err() == nil {
+				log.Print("chat failure: diagnostic tool")
+			}
 			s.bytes += len(reply.Text)
 			if s.bytes > maxContext {
-				writeEvent(w, flusher, wireMessage{Type: "error", Message: "Conversation limit reached; start a new conversation"})
+				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Conversation limit reached; start a new conversation"})
 				return
 			}
 			if err := s.conn.WriteJSON(reply); err != nil {
+				if r.Context().Err() == nil {
+					log.Print("chat failure: sidecar disconnected")
+				}
 				return
 			}
 		case "done":
-			if writeEvent(w, flusher, msg) {
+			if writeEvent(r.Context(), w, flusher, msg) {
 				success = true
 			}
 			return
 		case "error":
-			writeEvent(w, flusher, msg)
+			if r.Context().Err() == nil {
+				log.Print("chat failure: sidecar response")
+			}
+			writeEvent(r.Context(), w, flusher, msg)
 			return
 		default:
-			writeEvent(w, flusher, wireMessage{Type: "error", Message: "Invalid response from AI assistant"})
+			if r.Context().Err() == nil {
+				log.Print("chat failure: invalid sidecar response")
+			}
+			writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Invalid response from AI assistant"})
 			return
 		}
 	}
 }
 
-func writeEvent(w io.Writer, flusher http.Flusher, value wireMessage) bool {
+func writeEvent(ctx context.Context, w io.Writer, flusher http.Flusher, value wireMessage) bool {
 	data, err := json.Marshal(value)
 	if err != nil {
 		log.Printf("chat event: %v", err)
 		return false
 	}
 	if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-		log.Printf("chat stream: %v", err)
+		if ctx.Err() == nil {
+			log.Print("chat failure: response interrupted")
+		}
 		return false
 	}
 	flusher.Flush()

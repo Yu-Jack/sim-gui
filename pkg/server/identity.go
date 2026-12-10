@@ -20,8 +20,10 @@ type identityResolver struct {
 	proxyURL string
 	client   *http.Client
 	allowMCP bool
-	mu       sync.Mutex
-	cache    map[[32]byte]cachedIdentity
+	// record is called after a fresh GitHub identity lookup, not on cache hits.
+	record func(user, login string)
+	mu     sync.Mutex
+	cache  map[[32]byte]cachedIdentity
 }
 
 type cachedIdentity struct {
@@ -105,12 +107,16 @@ func (a *identityResolver) oauthUser(r *http.Request) (string, error) {
 		return "", fmt.Errorf("GitHub identity lookup returned status %d", resp.StatusCode)
 	}
 	var result struct {
-		ID uint64 `json:"id"`
+		ID    uint64 `json:"id"`
+		Login string `json:"login"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result); err != nil || result.ID == 0 {
 		return "", fmt.Errorf("GitHub identity lookup returned an invalid user ID")
 	}
 	user := "github-" + strconv.FormatUint(result.ID, 10)
+	if a.record != nil {
+		a.record(user, result.Login)
+	}
 	a.mu.Lock()
 	if len(a.cache) >= 1024 {
 		clear(a.cache)

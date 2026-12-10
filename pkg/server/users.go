@@ -24,6 +24,7 @@ type userHandlers struct {
 	identity *identityResolver
 	runtime  string
 	chat     *chat.Manager
+	admins   map[string]bool
 }
 
 func (u *userHandlers) handler(user string) (http.Handler, error) {
@@ -67,6 +68,19 @@ func (u *userHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("identity resolution failed: %v", err)
 		http.Error(w, "identity service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == "/api/admin/workspaces" {
+		if u.identity.mode != "oauth" || !u.admins[user] {
+			http.Error(w, "administrator access required", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		u.adminWorkspaces(w, r)
 		return
 	}
 	handler, err := u.handler(user)

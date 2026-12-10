@@ -56,6 +56,12 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
 		t.Fatal(err)
 	}
+	if active, err := rt.Active(ctx, "example-v1"); err != nil || !active {
+		t.Fatalf("deployment should be active while waiting for a pod: active=%v err=%v", active, err)
+	}
+	if running, err := rt.Running(ctx, "example-v1"); err != nil || running {
+		t.Fatalf("simulator should not be running before a pod starts: running=%v err=%v", running, err)
+	}
 	name := rt.objectName("example-v1")
 	deployment, err := client.AppsV1().Deployments("default").Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -121,6 +127,9 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 	}
 	if err := rt.Stop(ctx, "example-v1"); err != nil {
 		t.Fatal(err)
+	}
+	if active, err := rt.Active(ctx, "example-v1"); err != nil || active {
+		t.Fatalf("stopped deployment must be inactive: active=%v err=%v", active, err)
 	}
 	if _, err := rt.routes.Resource(simulatorRouteResource).Namespace("default").Get(ctx, name, metav1.GetOptions{}); err != nil {
 		t.Fatalf("stop removed route: %v", err)
@@ -440,5 +449,19 @@ func TestKubernetesRejectsBundleOutsideWorkspace(t *testing.T) {
 	rt, _, _ := testKubernetes(t)
 	if err := rt.Start(context.Background(), "example-v1", filepath.Join(rt.config.DataDir, "other.zip")); err == nil {
 		t.Fatal("expected invalid bundle path error")
+	}
+}
+
+func TestKubernetesParsePodMetrics(t *testing.T) {
+	rt, _, _ := testKubernetes(t)
+	raw := []byte(`{"items":[
+	  {"metadata":{"labels":{"sim-gui.io/instance":"` + rt.objectName("example-v1") + `"}},"containers":[{"name":"simulator","usage":{"cpu":"250m","memory":"512Mi"}}]},
+	  {"metadata":{"labels":{"sim-gui.io/instance":"` + rt.objectName("other") + `"}},"containers":[{"name":"simulator","usage":{"cpu":"1","memory":"1Gi"}}]}]}`)
+	usage, err := rt.parsePodMetrics(raw, []string{"example-v1", "missing"})
+	if err != nil || len(usage) != 1 || usage["example-v1"].CPUMillicores != 250 || usage["example-v1"].MemoryBytes != 512<<20 {
+		t.Fatalf("unexpected usage: %+v, %v", usage, err)
+	}
+	if _, err := rt.parsePodMetrics([]byte("not json"), nil); err == nil {
+		t.Fatal("expected parse error")
 	}
 }

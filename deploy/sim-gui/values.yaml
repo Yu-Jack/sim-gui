@@ -65,3 +65,9 @@ oauth:
       memory: 256Mi
   # Exposes MCP tools without authentication to anyone who can reach the Ingress.
   allowUnauthenticatedMCP: false
+
+# Comma-separated immutable GitHub numeric user IDs allowed to open /admin (OAuth only).
+# Leave empty to disable the administration page.
+admin:
+  githubIDs: ""
+  # Example: githubIDs: "1"

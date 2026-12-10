@@ -36,9 +36,9 @@ func (identityTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "api.github.com":
 		switch r.Header.Get("Authorization") {
 		case "Bearer token-first":
-			body = `{"id":101}`
+			body = `{"id":101,"login":"example-user"}`
 		case "Bearer token-second":
-			body = `{"id":202}`
+			body = `{"id":202,"login":"other-user"}`
 		default:
 			status = http.StatusUnauthorized
 		}

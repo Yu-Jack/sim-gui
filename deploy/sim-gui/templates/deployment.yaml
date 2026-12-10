@@ -1,4 +1,5 @@
 {{- $ai := .Values.ai | default dict }}
+{{- $admin := .Values.admin | default dict }}
 {{- $provider := $ai.provider | default "ollama" }}
 {{- if and $ai.enabled (not (has $provider (list "ollama" "github-copilot"))) }}
 {{- fail "ai.provider must be ollama or github-copilot" }}
@@ -38,6 +39,8 @@ spec:
               value: {{ printf "http://%s-oauth.%s.svc:4180/oauth2/auth" (include "sim-gui.name" .) .Release.Namespace | quote }}
             - name: SIM_GUI_ALLOW_UNAUTHENTICATED_MCP
               value: {{ (.Values.oauth.allowUnauthenticatedMCP | default false) | quote }}
+            - name: SIM_GUI_ADMIN_GITHUB_IDS
+              value: {{ ($admin.githubIDs | default "") | quote }}
             {{- end }}
             - name: SIM_GUI_POD_NAME
               valueFrom:

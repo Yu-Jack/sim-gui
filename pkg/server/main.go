@@ -33,6 +33,8 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		return err
 	}
 
+	identity.record = func(user, login string) { recordLogin(dataDir, user, login) }
+
 	// Initialize update checker with 1 hour interval
 	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)
 	upd.Start()
@@ -47,6 +49,13 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 
 	mux := http.NewServeMux()
 	users := &userHandlers{handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity, runtime: runtimeName}
+	users.admins = make(map[string]bool)
+	for _, id := range strings.Split(os.Getenv("SIM_GUI_ADMIN_GITHUB_IDS"), ",") {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			users.admins["github-"+id] = true
+		}
+	}
 	if runtimeName == "kubernetes" && strings.EqualFold(strings.TrimSpace(os.Getenv("SIM_GUI_AI_ENABLED")), "true") {
 		users.chat = chat.NewManager("ws://127.0.0.1:8765")
 		defer users.chat.Close()

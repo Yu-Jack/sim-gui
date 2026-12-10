@@ -194,6 +194,10 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.InvalidateVersionCache(name, versionID)
+	if err := h.ClearVersionStart(name, versionID); err != nil {
+		http.Error(w, fmt.Sprintf("Simulator stopped but failed to save its state: %v", err), http.StatusInternalServerError)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -227,6 +231,17 @@ func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Cannot clean image while simulator is running. Please stop the simulator first.", http.StatusBadRequest)
 		return
 	}
+	if h.Kubernetes != nil {
+		active, err := h.Kubernetes.Active(r.Context(), instanceName)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Failed to check simulator deployment: %v", err), http.StatusInternalServerError)
+			return
+		}
+		if active {
+			http.Error(w, "Cannot clean image while simulator is starting. Please stop the simulator first.", http.StatusBadRequest)
+			return
+		}
+	}
 
 	// Use cleaner to clean and reset ready state
 	h.InvalidateVersionCache(name, versionID)
@@ -248,64 +263,15 @@ func (h *Handler) handleGetSimulatorStatus(w http.ResponseWriter, r *http.Reques
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
-	ws, err := h.Store.GetWorkspace(name)
+	if _, err := h.GetVersion(name, versionID); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	status, err := h.SimulatorStatus(r.Context(), name, versionID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
-	var targetVersion *model.Version
-	for _, v := range ws.Versions {
-		if v.ID == versionID {
-			targetVersion = &v
-			break
-		}
-	}
-
-	if targetVersion != nil && targetVersion.Type == model.VersionTypeRuntime {
-		status := struct {
-			Running bool `json:"running"`
-			Ready   bool `json:"ready"`
-		}{
-			Running: true,
-			Ready:   true,
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(status)
-		return
-	}
-
-	instanceName := h.InstanceName(name, versionID)
-
-	running, err := h.Runtime.Running(r.Context(), instanceName)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	var ready bool
-	for _, v := range ws.Versions {
-		if v.ID == versionID {
-			ready = v.Ready
-			break
-		}
-	}
-	if h.Kubernetes != nil {
-		ready, err = h.Kubernetes.Ready(r.Context(), instanceName)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
-
-	status := struct {
-		Running bool `json:"running"`
-		Ready   bool `json:"ready"`
-	}{
-		Running: running,
-		Ready:   ready,
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
 }

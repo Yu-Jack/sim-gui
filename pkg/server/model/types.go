@@ -26,4 +26,6 @@ type Version struct {
 	KubeconfigPath    string      `json:"kubeconfigPath"` // Path to the kubeconfig file
 	SupportBundleName string      `json:"supportBundleName"`
 	Ready             bool        `json:"ready"`
+	StartPhase        string      `json:"startPhase,omitempty"`
+	StartTime         *time.Time  `json:"startTime,omitempty"`
 }

@@ -37,6 +37,10 @@ type Service struct {
 
 	wsLockMu            sync.Mutex
 	wsLocks             map[string]*sync.Mutex
+	readyMonitorMu      sync.Mutex
+	readyMonitors       map[string]readyMonitor
+	startMu             sync.Mutex
+	starts              map[string]bool
 	RestrictImportPaths bool
 }
 

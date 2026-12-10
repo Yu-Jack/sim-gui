@@ -29,6 +29,11 @@ func (k *Kubernetes) deployment(ctx context.Context, name string) (bool, error) 
 	return deployment.Spec.Replicas == nil || *deployment.Spec.Replicas > 0, nil
 }
 
+// Active reports whether a simulator deployment is configured to run.
+func (k *Kubernetes) Active(ctx context.Context, name string) (bool, error) {
+	return k.deployment(ctx, name)
+}
+
 func (k *Kubernetes) pod(ctx context.Context, name string) (*corev1.Pod, error) {
 	pods, err := k.client.CoreV1().Pods(k.config.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labels.Set(k.labels(name)).AsSelector().String(),
@@ -310,8 +315,6 @@ func (k *Kubernetes) Endpoint(ctx context.Context, name string) (string, string,
 }
 
 func (k *Kubernetes) WaitReady(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
 	return wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
 		started, err := k.deployment(ctx, name)
 		if err != nil {

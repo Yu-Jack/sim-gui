@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,6 +37,7 @@ type ImportedVersionResult struct {
 	Started         bool     `json:"started"`
 	Ready           bool     `json:"ready"`
 	StartError      string   `json:"startError,omitempty"`
+	WaitError       string   `json:"waitError,omitempty"`
 }
 
 // ImportBundlesResult summarizes the outcome of ImportBundles.
@@ -52,6 +54,13 @@ type importBundleGroup struct {
 	files           []string
 	timestamp       time.Time
 	timestampSource string
+}
+
+func partialImportError(err error, count int) error {
+	if count > 0 {
+		return fmt.Errorf("%w; earlier versions were imported; check the workspace before retrying", err)
+	}
+	return err
 }
 
 var (
@@ -203,7 +212,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 	for _, grp := range groups {
 		if err := ctx.Err(); err != nil {
 			unlock()
-			return nil, err
+			return nil, partialImportError(err, len(importedVersions))
 		}
 
 		nextNum++
@@ -211,7 +220,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		versionPath := filepath.Join(s.DataDir, "workspaces", wsName, versionID)
 		if err := os.MkdirAll(versionPath, 0o755); err != nil {
 			unlock()
-			return nil, err
+			return nil, partialImportError(err, len(importedVersions))
 		}
 
 		var ver *model.Version
@@ -224,7 +233,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		if importErr != nil {
 			_ = os.RemoveAll(versionPath)
 			unlock()
-			return nil, fmt.Errorf("failed to import %s as %s: %w", grp.displayName, versionID, importErr)
+			return nil, partialImportError(fmt.Errorf("failed to import %s as %s: %w", grp.displayName, versionID, importErr), len(importedVersions))
 		}
 
 		if err := s.Store.MutateWorkspace(wsName, func(latest *model.Workspace) error {
@@ -233,7 +242,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		}); err != nil {
 			_ = os.RemoveAll(versionPath)
 			unlock()
-			return nil, err
+			return nil, partialImportError(err, len(importedVersions))
 		}
 
 		tsStr := ""
@@ -261,7 +270,13 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 				continue
 			}
 			if err := s.StartVersionSimulator(ctx, wsName, importedVersions[i].VersionID, req.WaitReady); err != nil {
-				importedVersions[i].StartError = err.Error()
+				var waitErr *ReadinessWaitError
+				if errors.As(err, &waitErr) {
+					importedVersions[i].Started = true
+					importedVersions[i].WaitError = err.Error()
+				} else {
+					importedVersions[i].StartError = err.Error()
+				}
 			} else {
 				importedVersions[i].Started = true
 				if req.WaitReady {

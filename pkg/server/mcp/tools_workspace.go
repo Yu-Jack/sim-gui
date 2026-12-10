@@ -388,6 +388,8 @@ func FormatImportResult(res *service.ImportBundlesResult) string {
 		simStatus := "not started"
 		if v.StartError != "" {
 			simStatus = "start error: " + v.StartError
+		} else if v.WaitError != "" {
+			simStatus = "start accepted; readiness unconfirmed: " + v.WaitError
 		} else if v.Ready {
 			simStatus = "ready"
 		} else if v.Started {

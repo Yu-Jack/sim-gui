@@ -19,9 +19,9 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{- define "sim-gui.ingressAnnotations" -}}
-{{- $annotations := deepCopy (.context.Values.ingress.annotations | default dict) -}}
+{{- $annotations := deepCopy .context.Values.ingress.annotations -}}
 {{- $middlewares := list -}}
-{{- if (.context.Values.oauth | default dict).enabled -}}
+{{- if .context.Values.oauth.enabled -}}
 {{- $_ := set $annotations "traefik.ingress.kubernetes.io/router.tls" "true" -}}
 {{- if eq .auth "browser" -}}
 {{- $middlewares = append $middlewares (printf "%s-%s-oauth-browser@kubernetescrd" .context.Release.Namespace (include "sim-gui.name" .context)) -}}

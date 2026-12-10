@@ -1,5 +1,5 @@
-{{- $ai := .Values.ai | default dict }}
-{{- $admin := .Values.admin | default dict }}
+{{- $ai := .Values.ai }}
+{{- $admin := .Values.admin }}
 {{- $provider := $ai.provider | default "ollama" }}
 {{- if and $ai.enabled (not (has $provider (list "ollama" "github-copilot"))) }}
 {{- fail "ai.provider must be ollama or github-copilot" }}

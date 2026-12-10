@@ -19,8 +19,7 @@ your environment.
   `simulatorIngress.ingressClass` defaults to `traefik`. Match the class to
   the Traefik Kubernetes CRD provider's configured ingress class.
 - Permission for the server service account to manage the chart's resources,
-  including Pods. The namespace must allow the root init and cleanup Pods
-  used to handle simulator state ownership.
+  including Pods.
 
 The chart uses one server replica and a shared RWO PVC. Server, simulator,
 and editor Pods are scheduled on the same node. The server and simulator
@@ -268,16 +267,12 @@ separate data; local auth mode uses a shared `local` scope.
 
    ```bash
    helm upgrade sim-gui ./deploy/sim-gui --namespace sim-gui --reuse-values \
-     --set oauth.enabled=true \
-     --set-string oauth.existingSecret=sim-gui-oauth \
-     --set-string oauth.image=quay.io/oauth2-proxy/oauth2-proxy:v7.15.6 \
-     --set-string oauth.existingConfigMap=sim-gui-oauth-users
+     --set oauth.enabled=true
    ```
 
-   The explicit image, Secret, and ConfigMap settings ensure upgrades using
-   `--reuse-values` also work with releases created before these values
-   existed. This command assumes the release is already installed; for a new
-   release, add the OAuth settings to the install command below.
+   The image, Secret, and ConfigMap names default to the values in
+   `values.yaml`. This command assumes the release is already installed; for a
+   new release, add the OAuth settings to the install command below.
    OAuth requires Ingress and a ClusterIP server Service.
    The backend validates the browser session directly with oauth2-proxy and
    obtains the immutable GitHub user ID from `api.github.com`; it never trusts
@@ -429,8 +424,7 @@ Simulator startup reloads the bundle and regenerates credentials; download a
 fresh kubeconfig after a stop/start or Pod recreation. Changes made directly
 to the simulator API are not guaranteed to survive. Stopping a simulator retains
 its ClusterIP Service and TCP route; cleaning removes its Deployment, Service,
-route, and simulator state but preserves the bundle. Cleaning older root-owned state may create a
-temporary root cleanup Pod scoped to that version.
+route, and simulator state but preserves the bundle.
 
 The Kubernetes runtime has been smoke-tested with a synthetic bundle on one
 Harvester/Longhorn cluster; other configurations and real bundles need further
@@ -447,9 +441,7 @@ continues to require its password. Simulator TCP routes bypass website OAuth and
 with simulator certificates; SNI is routing, not authorization.
 
 User data is stored in `/data/users/<user-key>/`; editor files are under
-`/data/code-server-project/<user-key>/<workspace>/<version>/`. Existing
-pre-user-layout data and simulators are neither migrated nor automatically
-removed.
+`/data/code-server-project/<user-key>/<workspace>/<version>/`.
 
 Local Docker installations also bind-mount `<data-dir>/code-server-project`
 into the shared editor. An existing editor container with a different mount is

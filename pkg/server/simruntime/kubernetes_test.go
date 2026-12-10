@@ -83,9 +83,6 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 		len(container.Env) != 1 || container.Env[0].Name != "HOME" || container.Env[0].Value != "/root" {
 		t.Fatalf("simulator does not use server identity and accessible home: %+v", container)
 	}
-	if len(podSpec.InitContainers) != 1 || podSpec.InitContainers[0].VolumeMounts[0].SubPath != mounts[1].SubPath {
-		t.Fatalf("legacy state ownership is not prepared: %+v", podSpec.InitContainers)
-	}
 	svc, err := client.CoreV1().Services("default").Get(ctx, name, metav1.GetOptions{})
 	if err != nil || svc.Spec.Type != corev1.ServiceTypeClusterIP {
 		t.Fatalf("ClusterIP service missing: service=%+v err=%v", svc, err)
@@ -157,105 +154,6 @@ func TestKubernetesSimulatorLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), ".sim-runtime")); !os.IsNotExist(err) {
 		t.Fatalf("clean left simulator state: %v", err)
-	}
-}
-
-func TestKubernetesCleanRepairsLegacyStatePermissions(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission test requires an unprivileged user")
-	}
-	ctx := context.Background()
-	rt, client, bundlePath := testKubernetes(t)
-	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
-		t.Fatal(err)
-	}
-	locked := filepath.Join(filepath.Dir(bundlePath), ".sim-runtime", "embedded")
-	if err := os.Mkdir(locked, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locked, "state"), []byte("example"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-
-	client.PrependReactor("create", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
-		pod := action.(ktesting.CreateAction).GetObject().(*corev1.Pod)
-		if pod.Spec.NodeName != "node-1" || pod.Spec.Containers[0].VolumeMounts[0].SubPath != "users/local/workspaces/example/v1/.sim-runtime" {
-			t.Fatalf("cleanup pod is not scoped to the simulator state: %+v", pod.Spec)
-		}
-		if err := os.Chmod(locked, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		pod.Name = "cleanup-example"
-		pod.Status.Phase = corev1.PodSucceeded
-		return false, nil, nil
-	})
-	if err := rt.Clean(ctx, "example-v1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), ".sim-runtime")); !os.IsNotExist(err) {
-		t.Fatalf("legacy simulator state was not removed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(bundlePath), "extracted", "bundle")); err != nil {
-		t.Fatalf("cleanup removed the bundle: %v", err)
-	}
-}
-
-func TestKubernetesCleanPreservesServiceWhenLegacyCleanupFails(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("permission test requires an unprivileged user")
-	}
-	ctx := context.Background()
-	rt, client, bundlePath := testKubernetes(t)
-	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
-		t.Fatal(err)
-	}
-	locked := filepath.Join(filepath.Dir(bundlePath), ".sim-runtime", "embedded")
-	if err := os.Mkdir(locked, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locked, "state"), []byte("example"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	client.PrependReactor("create", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("cleanup denied")
-	})
-	if err := rt.Clean(ctx, "example-v1"); err == nil || !strings.Contains(err.Error(), "cleanup denied") {
-		t.Fatalf("expected cleanup error, got %v", err)
-	}
-	if _, err := client.CoreV1().Services("default").Get(ctx, rt.objectName("example-v1"), metav1.GetOptions{}); err != nil {
-		t.Fatalf("service removed despite cleanup failure: %v", err)
-	}
-}
-
-func TestKubernetesLegacyCleanupReportsPodFailure(t *testing.T) {
-	rt, client, _ := testKubernetes(t)
-	client.PrependReactor("create", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
-		pod := action.(ktesting.CreateAction).GetObject().(*corev1.Pod)
-		pod.Name = "cleanup-example"
-		pod.Status.Phase = corev1.PodFailed
-		pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
-			Name: "cleanup",
-			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-				ExitCode: 1, Message: "permission denied",
-			}},
-		}}
-		return false, nil, nil
-	})
-	err := rt.cleanLegacyState(context.Background(), "users/local/workspaces/example/v1/.sim-runtime")
-	if err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("expected pod failure detail, got %v", err)
-	}
-	pods, err := client.CoreV1().Pods("default").List(context.Background(), metav1.ListOptions{})
-	if err != nil || len(pods.Items) != 0 {
-		t.Fatalf("cleanup pod was not removed: %v, %v", pods.Items, err)
 	}
 }
 

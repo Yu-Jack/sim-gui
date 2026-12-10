@@ -1,4 +1,4 @@
-{{- $oauth := .Values.oauth | default dict }}
+{{- $oauth := .Values.oauth }}
 {{- if $oauth.enabled }}
 {{- if not .Values.ingress.enabled }}
 {{- fail "oauth.enabled requires ingress.enabled" }}

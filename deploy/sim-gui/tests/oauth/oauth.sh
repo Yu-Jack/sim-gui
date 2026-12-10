@@ -87,10 +87,6 @@ contains "$proxy" 'drop: ["ALL"]'
 contains "$proxy" 'cpu: 50m'
 contains "$proxy" 'memory: 64Mi'
 contains "$proxy" 'memory: 256Mi'
-if grep -Fq -- '--github-user=' <<< "$proxy"; then
-  echo "Legacy Helm username arguments must not be used" >&2
-  exit 1
-fi
 
 unprotected="$(helm "${base[@]}" "${oauth[@]}" --set oauth.allowUnauthenticatedMCP=true)"
 unprotected_api="$(document Ingress sim-gui-oauth-api <<< "$unprotected")"

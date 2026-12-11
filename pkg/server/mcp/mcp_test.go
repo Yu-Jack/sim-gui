@@ -149,6 +149,32 @@ func TestMCPHandler_ListToolsAndCallListWorkspaces(t *testing.T) {
 	}
 }
 
+func TestImportToolRequiresExistingWorkspace(t *testing.T) {
+	server := NewServer(&stubBackend{workspaces: []model.Workspace{{Name: "example"}}})
+	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, args := range []map[string]any{
+		{"paths": []string{"example.zip"}},
+		{"paths": []string{"example.zip"}, "workspace": ""},
+		{"paths": []string{"example.zip"}, "workspace": "missing"},
+	} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "sim_import_bundles", Arguments: args})
+		if err != nil || !result.IsError {
+			t.Fatalf("expected workspace error for %v: %+v, %v", args, result, err)
+		}
+	}
+}
+
 func TestChatToolPolicy(t *testing.T) {
 	server, policy := NewServerWithChatTools(&stubBackend{})
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()

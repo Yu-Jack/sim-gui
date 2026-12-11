@@ -146,24 +146,32 @@ configured server origin, for both MCP requests and local bundle uploads.
 Treat session cookies as passwords and use a trusted HTTPS certificate.
 
 Restart the MCP connection after updating the configuration. The bridge
-forwards the remote tools, while `sim_import_bundles` streams local files or
-directories to the server. It supports multiple bundles, split parts,
-chronological ordering, `workspace`, `autoStart`, and `waitReady`. The request
-limit is 4 GiB total; uploaded files are temporarily staged in the server data
-directory, so allow enough PVC space for staging and extraction. Staging files
-are removed on completion or request failure; an abrupt server termination can
-leave them behind. Large uploads may also require longer ingress request
-timeouts. If an import fails, earlier versions may already exist; check the
-workspace before retrying.
+forwards the remote tools, while `sim_import_bundles` uploads local files or
+directories to a **required existing workspace**. It supports multiple bundles,
+split parts, chronological ordering, `autoStart`, and `waitReady`. The bridge
+hashes the files and uploads them in verified chunks. After interruption or
+cancellation, repeat the same call with unchanged files, modification times,
+and options to reuse its unfinished session and skip confirmed chunks. The
+same configured headers, including the cookie, authenticate every request.
+Expired authentication is reported as an error.
 
-Browser uploads to an existing workspace use resumable sessions, independently
-of the MCP bridge upload described above. The browser hashes each file before
-uploading; progress counts only chunks confirmed by the backend. Select the
+An import failure may leave earlier versions in the workspace; inspect it before
+deleting the failed session and retrying. List batch sessions with
+`GET /api/workspaces/<workspace>/uploads?mode=mcp` and delete a failed session
+with `DELETE /api/workspaces/<workspace>/uploads/<session-id>`, using the same
+authentication. If the server restarts during batch import, the session fails
+rather than automatically repeating a possibly partial import. Large uploads
+may require longer ingress request timeouts.
+
+Browser version uploads use a separate, compatible resumable import mode. The
+browser hashes each file before uploading; progress counts only chunks
+confirmed by the backend. Select the
 same files in the same order after an interruption. Different files start a
 new session without deleting the old one. Sessions expire 24 hours after the
 last confirmed chunk or import update (active imports are not expired);
-each user may have up to four unfinished sessions and 8 GiB reserved, with a
-4 GiB limit per session. The backend verifies the full files before importing,
+each user may have up to four unfinished sessions and 8 GiB reserved across
+browser and bridge uploads, with a 4 GiB limit per session. The backend verifies
+the full files before importing,
 and reports completion only after a version is saved. Allow additional PVC
 space for the uploaded chunks, assembly, and archive extraction. The existing
 deployment must continue to mount the same data volume after an update. This

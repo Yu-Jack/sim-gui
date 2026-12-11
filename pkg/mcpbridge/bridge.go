@@ -92,7 +92,7 @@ func connectWithHeaders(ctx context.Context, rawURL string, insecure bool, heade
 		for _, remoteTool := range list.Tools {
 			tool := *remoteTool
 			if tool.Name == "sim_import_bundles" {
-				tool.Description = "[Setup, writes] Upload local client file or directory paths to the remote sim-gui server and import them. Supports split bundles, automatic grouping, chronological ordering, workspace naming, and simulator startup."
+				tool.Description = "[Setup, writes] Upload local client files or directories with resumable chunks and import them into an existing workspace. Supports split bundles, automatic grouping, chronological ordering, and simulator startup."
 				server.AddTool(&tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 					var in service.ImportBundlesRequest
 					if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {

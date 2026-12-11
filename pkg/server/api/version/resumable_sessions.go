@@ -12,6 +12,11 @@ import (
 func (h *Handler) listUploads(w http.ResponseWriter, r *http.Request) {
 	h.uploadMu.Lock()
 	defer h.uploadMu.Unlock()
+	mode := r.URL.Query().Get("mode")
+	if mode != "" && mode != "mcp" {
+		http.Error(w, "invalid upload mode", http.StatusBadRequest)
+		return
+	}
 	if _, err := h.Store.GetWorkspace(r.PathValue("name")); err != nil {
 		uploadError(w, err)
 		return
@@ -23,11 +28,12 @@ func (h *Handler) listUploads(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]*uploadSession, 0)
 	for _, s := range sessions {
-		if s.Workspace != r.PathValue("name") {
+		if s.Workspace != r.PathValue("name") || s.Mode != mode {
 			continue
 		}
-		if s.State == "processing" && !h.uploadJobs[s.ID] {
-			h.startUploadJob(s)
+		if err := h.recoverUploadJob(s); err != nil {
+			uploadError(w, err)
+			return
 		}
 		if s.State != "complete" {
 			result = append(result, s)
@@ -43,15 +49,27 @@ func (h *Handler) createUpload(w http.ResponseWriter, r *http.Request) {
 		uploadError(w, err)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	var req struct {
-		Files []resumableFile `json:"files"`
+		Files  []resumableFile              `json:"files"`
+		Mode   string                       `json:"mode"`
+		Import *service.UploadImportOptions `json:"import"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid upload manifest", http.StatusBadRequest)
 		return
 	}
-	total, err := service.ValidateUploadFiles(req.Files)
+	var total int64
+	var err error
+	switch {
+	case req.Mode == "" && req.Import == nil:
+		total, err = service.ValidateUploadFiles(req.Files)
+	case req.Mode == "mcp" && req.Import != nil:
+		total, err = service.ValidateBatchUploadFiles(req.Files)
+	default:
+		http.Error(w, "invalid upload mode or import options", http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		if err == service.ErrUploadSize || err == service.ErrUploadLimits {
@@ -69,7 +87,7 @@ func (h *Handler) createUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 		return
 	}
-	s, err := h.uploadStorage.Create(r.PathValue("name"), req.Files, total)
+	s, err := h.uploadStorage.Create(r.PathValue("name"), req.Files, total, req.Mode, req.Import)
 	if err != nil {
 		uploadError(w, err)
 		return
@@ -85,8 +103,9 @@ func (h *Handler) getUpload(w http.ResponseWriter, r *http.Request) {
 		uploadError(w, err)
 		return
 	}
-	if s.State == "processing" && !h.uploadJobs[s.ID] {
-		h.startUploadJob(s)
+	if err := h.recoverUploadJob(s); err != nil {
+		uploadError(w, err)
+		return
 	}
 	writeUploadJSON(w, http.StatusOK, s)
 }
@@ -131,8 +150,16 @@ func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request) {
 		uploadError(w, err)
 		return
 	}
+	if err := h.recoverUploadJob(s); err != nil {
+		uploadError(w, err)
+		return
+	}
 	if s.State == "complete" {
 		writeUploadJSON(w, http.StatusOK, s)
+		return
+	}
+	if s.Mode == "mcp" && s.State == "failed" {
+		http.Error(w, "batch import failed; check the workspace before starting a new session", http.StatusConflict)
 		return
 	}
 	if s.SavedBytes != s.TotalBytes {

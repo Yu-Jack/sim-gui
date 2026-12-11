@@ -43,7 +43,7 @@ func (u *UploadStorage) Save(s *UploadSession) error {
 	return saveUploadAt(s, u.Dir(s.ID))
 }
 
-func (u *UploadStorage) Create(workspace string, files []UploadFile, total int64) (*UploadSession, error) {
+func (u *UploadStorage) Create(workspace string, files []UploadFile, total int64, mode string, options *UploadImportOptions) (*UploadSession, error) {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return nil, err
@@ -52,6 +52,7 @@ func (u *UploadStorage) Create(workspace string, files []UploadFile, total int64
 		ID: hex.EncodeToString(random[:]), Owner: u.owner, Workspace: workspace,
 		Files: files, Chunks: map[string]string{}, State: "uploading",
 		ExpiresAt: time.Now().UTC().Add(UploadLifetime), TotalBytes: total, ChunkSize: UploadChunkSize,
+		Mode: mode, Import: options,
 	}
 	tempDir, err := os.MkdirTemp(u.Root(), ".new-")
 	if err != nil {

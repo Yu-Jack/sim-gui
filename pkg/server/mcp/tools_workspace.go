@@ -19,7 +19,7 @@ type emptyInput struct{}
 
 type importBundlesInput struct {
 	Paths     []string `json:"paths" jsonschema:"One or more file or directory paths on the server, or on the client when using the local MCP bridge (.zip support bundles, split parts, or .kubeconfig/.yaml files). Split parts are grouped automatically and bundles are ordered chronologically into v1, v2, v3."`
-	Workspace string   `json:"workspace,omitempty" jsonschema:"Optional workspace name. If omitted, derived automatically from support bundle filenames. If the workspace already exists, new versions are appended."`
+	Workspace string   `json:"workspace" jsonschema:"Required existing workspace name. New versions are appended."`
 	AutoStart *bool    `json:"autoStart,omitempty" jsonschema:"Automatically start simulator containers after importing (default: true)."`
 	WaitReady bool     `json:"waitReady,omitempty" jsonschema:"If true and autoStart is enabled, block until each simulator finishes loading resources."`
 }
@@ -120,13 +120,32 @@ func (h *handler) registerWorkspaceTools(registry *toolRegistry) {
 
 	addTool(registry, false, &sdkmcp.Tool{
 		Name:        "sim_import_bundles",
-		Description: "[Setup, writes] Import Harvester support bundles or kubeconfigs from paths on the server. For files on a remote MCP client's computer, connect using the sim-cli mcp-bridge, which uploads the files. Groups split parts, sorts bundles chronologically, derives the workspace name when omitted, appends versions, and starts simulators by default.",
+		Description: "[Setup, writes] Import Harvester support bundles or kubeconfigs into an existing workspace from paths on the server. For files on a remote MCP client's computer, use sim-cli mcp-bridge. Groups split parts, sorts bundles chronologically, appends versions, and starts simulators by default.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in importBundlesInput) (*sdkmcp.CallToolResult, any, error) {
+		wsName := strings.TrimSpace(in.Workspace)
+		if wsName == "" {
+			return nil, nil, fmt.Errorf("workspace is required")
+		}
+		workspaces, err := h.backend.ListWorkspaces()
+		if err != nil {
+			return nil, nil, err
+		}
+		found := false
+		for _, ws := range workspaces {
+			if ws.Name == wsName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("workspace %q does not exist", wsName)
+		}
 		res, err := h.backend.ImportBundles(ctx, service.ImportBundlesRequest{
-			Paths:     in.Paths,
-			Workspace: in.Workspace,
-			AutoStart: in.AutoStart,
-			WaitReady: in.WaitReady,
+			Paths:           in.Paths,
+			Workspace:       wsName,
+			AutoStart:       in.AutoStart,
+			WaitReady:       in.WaitReady,
+			RequireExisting: true,
 		})
 		if err != nil {
 			return nil, nil, err

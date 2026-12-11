@@ -100,6 +100,85 @@ func testZip(t *testing.T) []byte {
 	return data.Bytes()
 }
 
+func TestResumableBatchChecksumFailureAndRestart(t *testing.T) {
+	h, mux := testUploadHandler(t)
+	data := testZip(t)
+	body, err := json.Marshal(struct {
+		Files  []resumableFile              `json:"files"`
+		Mode   string                       `json:"mode"`
+		Import *service.UploadImportOptions `json:"import"`
+	}{
+		Files: []resumableFile{{Name: "example.zip", Size: int64(len(data)), SHA256: strings.Repeat("0", 64), Mtime: "2026-01-10T08:00:00Z"}},
+		Mode:  "mcp", Import: &service.UploadImportOptions{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testRequest(mux, "POST", "/api/workspaces/example/uploads", body, "")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var session uploadSession
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	sessionPath := "/api/workspaces/example/uploads/" + session.ID
+	browser := testCreateUpload(t, mux, []resumableFile{{Name: "browser.zip", Size: int64(len(data)), SHA256: testDigest(data)}})
+	rec = testRequest(mux, "GET", "/api/workspaces/example/uploads", nil, "")
+	if !strings.Contains(rec.Body.String(), browser.ID) || strings.Contains(rec.Body.String(), session.ID) {
+		t.Fatalf("browser session list contains wrong modes: %s", rec.Body)
+	}
+	rec = testRequest(mux, "GET", "/api/workspaces/example/uploads?mode=mcp", nil, "")
+	if !strings.Contains(rec.Body.String(), session.ID) || strings.Contains(rec.Body.String(), browser.ID) {
+		t.Fatalf("batch session list contains wrong modes: %s", rec.Body)
+	}
+	rec = testRequest(mux, "PUT", sessionPath+"/files/0/chunks/0", data, testDigest(data))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chunk: %d %s", rec.Code, rec.Body)
+	}
+	rec = testRequest(mux, "POST", sessionPath+"/complete", nil, "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("complete: %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec = testRequest(mux, "GET", sessionPath, nil, "")
+		if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+			t.Fatal(err)
+		}
+		if session.State != "processing" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("batch did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if session.State != "failed" || !strings.Contains(session.Error, "checksum mismatch") {
+		t.Fatalf("expected checksum failure: %+v", session)
+	}
+	rec = testRequest(mux, "POST", sessionPath+"/complete", nil, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("failed batch must not restart: %d %s", rec.Code, rec.Body)
+	}
+
+	session.State = "processing"
+	session.Error = ""
+	if err := h.uploadStorage.Save(&session); err != nil {
+		t.Fatal(err)
+	}
+	restarted := testRestartHandler(t, h)
+	restartMux := http.NewServeMux()
+	restarted.RegisterRoutes(restartMux)
+	rec = testRequest(restartMux, "GET", sessionPath, nil, "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	if session.State != "failed" || !strings.Contains(session.Error, "Server restarted") {
+		t.Fatalf("interrupted batch must fail safely: %+v", session)
+	}
+}
+
 func TestResumableChunkValidationAndRecovery(t *testing.T) {
 	h, mux := testUploadHandler(t)
 	data := []byte("example data")

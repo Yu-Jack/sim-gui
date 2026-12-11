@@ -4,6 +4,18 @@
       "type": "http",
       "url": "http://localhost:8080/mcp"
     },
+    "sim-gui-local-docker-with-bridge": {
+      "type": "stdio",
+      "command": "sh",
+      "args": [
+        "-c",
+        "if [ -n \"$CLAUDE_PROJECT_DIR\" ]; then cd \"$CLAUDE_PROJECT_DIR\" || exit 1; fi; exec ./bin/sim-cli \"$@\"",
+        "--",
+        "mcp-bridge",
+        "--url",
+        "http://localhost:8080"
+      ]
+    },
     "sim-gui-remote-k8s": {
       "type": "stdio",
       "command": "sh",

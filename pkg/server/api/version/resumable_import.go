@@ -1,8 +1,11 @@
 package version
 
 import (
+	"fmt"
 	"log"
 	"time"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
 func (h *Handler) startUploadJob(s *uploadSession) {
@@ -11,7 +14,14 @@ func (h *Handler) startUploadJob(s *uploadSession) {
 	}
 	h.uploadJobs[s.ID] = true
 	go func() {
-		versionID, err := h.ImportResumableUpload(s)
+		var versionID string
+		var result *service.ImportBundlesResult
+		var err error
+		if s.Mode == "mcp" {
+			result, err = h.ImportResumableBatch(s)
+		} else {
+			versionID, err = h.ImportResumableUpload(s)
+		}
 		h.uploadMu.Lock()
 		defer h.uploadMu.Unlock()
 		defer delete(h.uploadJobs, s.ID)
@@ -26,8 +36,10 @@ func (h *Handler) startUploadJob(s *uploadSession) {
 		} else {
 			current.State = "complete"
 			current.VersionID = versionID
+			current.Result = result
 			current.Error = ""
 		}
+
 		current.ExpiresAt = time.Now().UTC().Add(uploadLifetime)
 		if err := h.uploadStorage.Save(current); err != nil {
 			log.Printf("save completed upload %s: %v", s.ID, err)
@@ -37,4 +49,20 @@ func (h *Handler) startUploadJob(s *uploadSession) {
 			}
 		}
 	}()
+}
+
+func (h *Handler) recoverUploadJob(s *uploadSession) error {
+	if s.State != "processing" || h.uploadJobs[s.ID] {
+		return nil
+	}
+	if s.Mode == "mcp" {
+		s.State = "failed"
+		s.Error = "Server restarted during batch import; versions may have been imported. Check the workspace before retrying."
+		if err := h.uploadStorage.Save(s); err != nil {
+			return fmt.Errorf("save interrupted batch status: %w", err)
+		}
+	} else {
+		h.startUploadJob(s)
+	}
+	return nil
 }

@@ -20,10 +20,11 @@ import (
 
 // ImportBundlesRequest specifies local support bundle / kubeconfig paths to import into a workspace.
 type ImportBundlesRequest struct {
-	Paths     []string `json:"paths"`
-	Workspace string   `json:"workspace,omitempty"`
-	AutoStart *bool    `json:"autoStart,omitempty"` // default true
-	WaitReady bool     `json:"waitReady,omitempty"` // default false
+	Paths           []string `json:"paths"`
+	Workspace       string   `json:"workspace,omitempty"`
+	AutoStart       *bool    `json:"autoStart,omitempty"` // default true
+	WaitReady       bool     `json:"waitReady,omitempty"` // default false
+	RequireExisting bool     `json:"-"`
 }
 
 // ImportedVersionResult describes one version created during ImportBundles.
@@ -191,6 +192,10 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		if !os.IsNotExist(err) {
 			unlock()
 			return nil, err
+		}
+		if req.RequireExisting {
+			unlock()
+			return nil, fmt.Errorf("workspace %q does not exist: %w", wsName, err)
 		}
 		newWS := model.Workspace{
 			Name:        wsName,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/version"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/workspace"
 	servermcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
+	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,6 +50,278 @@ func testBundle(t *testing.T, path, text string) []byte {
 	return data.Bytes()
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func testLargeBundle(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "large.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(f)
+	entry, err := writer.CreateHeader(&zip.FileHeader{Name: "example/data", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(entry, zeroReader{}, service.UploadChunkSize+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestUploadResumesAfterCancellation(t *testing.T) {
+	server, _ := testServer(t)
+	base, _ := url.Parse(server.URL)
+	path := testLargeBundle(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	counts := make(map[string]int)
+	client := server.Client()
+	transport := client.Transport
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(r)
+		if r.Method == http.MethodPut {
+			mu.Lock()
+			counts[r.URL.Path]++
+			mu.Unlock()
+			if strings.HasSuffix(r.URL.Path, "/chunks/0") && err == nil {
+				cancel()
+			}
+		}
+		return resp, err
+	})
+	noStart := false
+	request := service.ImportBundlesRequest{Paths: []string{path}, Workspace: "example", AutoStart: &noStart}
+	if _, err := upload(ctx, client, base, request); err == nil {
+		t.Fatal("canceled upload succeeded")
+	}
+	var sessions []*service.UploadSession
+	if err := uploadGet(context.Background(), server.Client(), base.String()+"/api/workspaces/example/uploads?mode=mcp", &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || len(sessions[0].Chunks) != 1 {
+		t.Fatalf("cancellation did not retain confirmed chunk: %+v", sessions)
+	}
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut {
+			mu.Lock()
+			counts[r.URL.Path]++
+			mu.Unlock()
+		}
+		return transport.RoundTrip(r)
+	})
+	result, err := upload(context.Background(), client, base, request)
+	if err != nil || len(result.Versions) != 1 {
+		t.Fatalf("resume: %+v, %v", result, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(counts) != 2 {
+		t.Fatalf("unexpected chunk requests: %+v", counts)
+	}
+	for path, count := range counts {
+		if count != 1 {
+			t.Fatalf("chunk %s sent %d times", path, count)
+		}
+	}
+}
+
+func TestUploadReconcilesLostResponseAndRetriesRateLimit(t *testing.T) {
+	server, _ := testServer(t)
+	base, _ := url.Parse(server.URL)
+	path := testLargeBundle(t)
+	client := server.Client()
+	transport := client.Transport
+	var mu sync.Mutex
+	counts := make(map[string]int)
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodPut {
+			return transport.RoundTrip(r)
+		}
+		mu.Lock()
+		counts[r.URL.Path]++
+		count := counts[r.URL.Path]
+		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/chunks/1") && count == 1 {
+			return &http.Response{StatusCode: 429, Status: "429 Too Many Requests", Header: make(http.Header), Body: io.NopCloser(strings.NewReader("rate limited")), Request: r}, nil
+		}
+		resp, err := transport.RoundTrip(r)
+		if strings.HasSuffix(r.URL.Path, "/chunks/0") && count == 1 && err == nil {
+			resp.Body.Close()
+			return nil, context.DeadlineExceeded
+		}
+		return resp, err
+	})
+	noStart := false
+	result, err := upload(context.Background(), client, base, service.ImportBundlesRequest{
+		Paths: []string{path}, Workspace: "example", AutoStart: &noStart,
+	})
+	if err != nil || len(result.Versions) != 1 {
+		t.Fatalf("upload after transient errors: %+v, %v", result, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for path, count := range counts {
+		want := 1
+		if strings.HasSuffix(path, "/chunks/1") {
+			want = 2
+		}
+		if count != want {
+			t.Fatalf("chunk %s sent %d times, want %d", path, count, want)
+		}
+	}
+}
+
+func TestUploadReconcilesLostCreateAndCompleteResponses(t *testing.T) {
+	server, svc := testServer(t)
+	base, _ := url.Parse(server.URL)
+	path := filepath.Join(t.TempDir(), "bundle.zip")
+	testBundle(t, path, "bundleName: example\n")
+	client := server.Client()
+	transport := client.Transport
+	var createCalls, completeCalls int
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(r)
+		if err != nil || r.Method != http.MethodPost {
+			return resp, err
+		}
+		if r.URL.Path == "/api/workspaces/example/uploads" {
+			createCalls++
+		} else if strings.HasSuffix(r.URL.Path, "/complete") {
+			completeCalls++
+		} else {
+			return resp, nil
+		}
+		resp.Body.Close()
+		return nil, context.DeadlineExceeded
+	})
+	noStart := false
+	result, err := upload(context.Background(), client, base, service.ImportBundlesRequest{
+		Paths: []string{path}, Workspace: "example", AutoStart: &noStart,
+	})
+	if err != nil || len(result.Versions) != 1 || createCalls != 1 || completeCalls != 1 {
+		t.Fatalf("reconcile: result=%+v err=%v create=%d complete=%d", result, err, createCalls, completeCalls)
+	}
+	ws, err := svc.Store.GetWorkspace("example")
+	if err != nil || len(ws.Versions) != 1 {
+		t.Fatalf("unexpected versions: %+v, %v", ws, err)
+	}
+}
+
+func TestUploadRequiresExistingWorkspaceBeforeReadingFiles(t *testing.T) {
+	server, _ := testServer(t)
+	base, _ := url.Parse(server.URL)
+	for _, workspace := range []string{"", "missing"} {
+		_, err := upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+			Workspace: workspace, Paths: []string{"/nonexistent/example.zip"},
+		})
+		if err == nil || (!strings.Contains(err.Error(), "workspace") && !strings.Contains(err.Error(), "404")) {
+			t.Fatalf("workspace %q: %v", workspace, err)
+		}
+	}
+}
+
+func TestUploadAuthenticationFailureIsExplicit(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "session expired", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	_, err := upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Workspace: "example", Paths: []string{"/nonexistent/example.zip"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "401") || calls != 1 {
+		t.Fatalf("authentication failure: calls=%d, err=%v", calls, err)
+	}
+}
+
+func TestMatchingUploadIncludesContentAndOptions(t *testing.T) {
+	files := []service.UploadFile{{Name: "bundle.zip", Size: 1, SHA256: strings.Repeat("a", 64), Mtime: "2026-01-10T08:00:00Z"}}
+	options := service.UploadImportOptions{AutoStart: true}
+	session := &service.UploadSession{Workspace: "example", Mode: "mcp", State: "uploading", Files: files, Import: &options}
+	if !matchingUpload(session, "example", files, options) {
+		t.Fatal("identical upload did not match")
+	}
+	other := append([]service.UploadFile(nil), files...)
+	other[0].SHA256 = strings.Repeat("b", 64)
+	if matchingUpload(session, "example", other, options) || matchingUpload(session, "example", files, service.UploadImportOptions{WaitReady: true}) {
+		t.Fatal("different content or options matched")
+	}
+}
+
+func TestUploadDifferentContentAndOptionsCreateSessions(t *testing.T) {
+	server, _ := testServer(t)
+	base, _ := url.Parse(server.URL)
+	path := filepath.Join(t.TempDir(), "bundle.zip")
+	testBundle(t, path, "bundleName: first\n")
+	noStart, start := false, true
+	for i, option := range []*bool{&noStart, &start, &noStart} {
+		if i == 2 {
+			testBundle(t, path, "bundleName: different\n")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		client := server.Client()
+		transport := client.Transport
+		client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPut {
+				cancel()
+				return nil, context.Canceled
+			}
+			return transport.RoundTrip(r)
+		})
+		_, err := upload(ctx, client, base, service.ImportBundlesRequest{
+			Paths: []string{path}, Workspace: "example", AutoStart: option,
+		})
+		cancel()
+		if err == nil {
+			t.Fatal("canceled upload succeeded")
+		}
+	}
+	var sessions []*service.UploadSession
+	if err := uploadGet(context.Background(), server.Client(), base.String()+"/api/workspaces/example/uploads?mode=mcp", &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 3 {
+		t.Fatalf("different imports shared a session: %+v", sessions)
+	}
+}
+
+func TestUploadAllowsEmptySplitPart(t *testing.T) {
+	server, _ := testServer(t)
+	base, _ := url.Parse(server.URL)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bundle.zip.001"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testBundle(t, filepath.Join(dir, "bundle.zip.002"), "bundleName: example\n")
+	noStart := false
+	result, err := upload(context.Background(), server.Client(), base, service.ImportBundlesRequest{
+		Paths: []string{dir}, Workspace: "example", AutoStart: &noStart,
+	})
+	if err != nil || len(result.Versions) != 1 || len(result.Versions[0].SourceFiles) != 2 {
+		t.Fatalf("import empty split part: %+v, %v", result, err)
+	}
+}
+
 func testServer(t *testing.T) (*httptest.Server, *service.Service) {
 	t.Helper()
 	handler, svc := testHandler(t)
@@ -62,10 +337,14 @@ func testHandler(t *testing.T) (http.Handler, *service.Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CreateWorkspace(model.Workspace{Name: "example"}); err != nil {
+		t.Fatal(err)
+	}
 	svc := &service.Service{Store: store, DataDir: dir}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", servermcp.NewHandler(svc))
 	workspace.NewHandler(svc).RegisterRoutes(mux)
+	version.NewHandler(svc).RegisterRoutes(mux)
 	return mux, svc
 }
 
@@ -197,7 +476,7 @@ func TestBridgeForwardsHeaderFileHeadersToMCPAndUpload(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if !seen["/mcp"] || !seen["/api/workspaces/import/upload"] {
+	if !seen["/mcp"] || !seen["/api/workspaces/example/uploads"] {
 		t.Fatalf("headers were not sent to MCP and upload endpoints: %+v", seen)
 	}
 }

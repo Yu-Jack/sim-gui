@@ -4,28 +4,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
 type Handler struct {
 	*service.Service
+	uploadMu      sync.Mutex
+	uploadJobs    map[string]bool
+	uploadSlots   chan struct{}
+	uploadStorage *service.UploadStorage
 }
 
 func NewHandler(svc *service.Service) *Handler {
-	return &Handler{Service: svc}
+	return &Handler{
+		Service: svc, uploadSlots: make(chan struct{}, 1),
+		uploadStorage: service.NewUploadStorage(svc.DataDir, svc.UserKey),
+	}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspaces/{name}/kubeconfig", h.handleExportWorkspaceKubeconfig)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions", h.handleUploadVersion)
+	h.registerUploadRoutes(mux)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/start", h.handleStartSimulator)
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/stop", h.handleStopSimulator)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/status", h.handleGetSimulatorStatus)
@@ -34,7 +43,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workspaces/{name}/versions/{versionID}/clean-image", h.handleCleanVersionImage)
 }
 
-const maxUploadRequestBytes int64 = 4 << 30 // 4 GiB total request body limit
+const maxUploadRequestBytes int64 = service.UploadMaxBytes // 4 GiB total request body limit
 
 func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -60,7 +69,7 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(os.Stderr, "remove version upload staging directory: %v\n", err)
 		}
 	}()
-	var files []uploadFile
+	var files []service.VersionUploadFile
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -98,7 +107,7 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "failed to close upload: "+closeErr.Error(), http.StatusInternalServerError)
 			return
 		}
-		files = append(files, uploadFile{name: part.FileName(), path: stagedPath})
+		files = append(files, service.VersionUploadFile{Name: part.FileName(), Path: stagedPath})
 	}
 	if len(files) == 0 {
 		http.Error(w, "No file uploaded", http.StatusBadRequest)
@@ -114,10 +123,8 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	versionID := getNextVersionID(ws)
-	versionPath := filepath.Join(h.DataDir, "workspaces", name, versionID)
-
-	if err := os.MkdirAll(versionPath, 0755); err != nil {
+	versionID, versionPath, err := h.CreateVersionDir(ws)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -129,13 +136,7 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	var version *model.Version
-
-	if isKubeconfigFile(files) {
-		version, err = processKubeconfigUpload(files, versionPath, versionID)
-	} else {
-		version, err = processSupportBundleUpload(files, versionPath, versionID)
-	}
+	version, err := service.PrepareVersionUpload(files, versionPath, versionID)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -17,14 +18,15 @@ import (
 )
 
 type userHandlers struct {
-	mu       sync.Mutex
-	handlers map[string]http.Handler
-	root     string
-	base     *service.Service
-	identity *identityResolver
-	runtime  string
-	chat     *chat.Manager
-	admins   map[string]bool
+	mu             sync.Mutex
+	handlers       map[string]http.Handler
+	uploadCleaners map[string]func() error
+	root           string
+	base           *service.Service
+	identity       *identityResolver
+	runtime        string
+	chat           *chat.Manager
+	admins         map[string]bool
 }
 
 func (u *userHandlers) handler(user string) (http.Handler, error) {
@@ -40,7 +42,8 @@ func (u *userHandlers) handler(user string) (http.Handler, error) {
 	}
 	svc := u.base.Scoped(st, dir, user, u.identity.mode == "oauth")
 	mux := http.NewServeMux()
-	api.NewServer(svc).RegisterRoutes(mux)
+	apiServer := api.NewServer(svc)
+	apiServer.RegisterRoutes(mux)
 	if u.chat != nil {
 		u.chat.Register(mux, user, svc)
 	}
@@ -56,7 +59,37 @@ func (u *userHandlers) handler(user string) (http.Handler, error) {
 		}
 	})
 	u.handlers[user] = mux
+	if u.uploadCleaners == nil {
+		u.uploadCleaners = make(map[string]func() error)
+	}
+	u.uploadCleaners[user] = apiServer.CleanupUploads
 	return mux, nil
+}
+
+func (u *userHandlers) cleanupUploads() {
+	entries, err := os.ReadDir(filepath.Join(u.root, "users"))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		log.Printf("list user uploads: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := u.handler(entry.Name()); err != nil {
+			log.Printf("initialize upload cleanup: %v", err)
+			continue
+		}
+		u.mu.Lock()
+		clean := u.uploadCleaners[entry.Name()]
+		u.mu.Unlock()
+		if err := clean(); err != nil {
+			log.Printf("clean user uploads: %v", err)
+		}
+	}
 }
 
 func (u *userHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {

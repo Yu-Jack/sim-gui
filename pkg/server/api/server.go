@@ -40,3 +40,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	s.codeserver.RegisterRoutes(mux)
 	s.update.RegisterRoutes(mux)
 }
+
+func (s *Server) CleanupUploads() error {
+	return s.version.CleanupUploads()
+}

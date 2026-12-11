@@ -77,6 +77,20 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	go func() {
+		users.cleanupUploads()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				users.cleanupUploads()
+			}
+		}
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
 		displayAddr := addr
@@ -154,7 +168,7 @@ func enableCors(next http.Handler, dev bool) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Mcp-Session-Id, X-Chunk-SHA256")
 		}
 
 		// Handle preflight requests

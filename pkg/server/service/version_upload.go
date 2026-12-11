@@ -1,4 +1,4 @@
-package version
+package service
 
 import (
 	"fmt"
@@ -13,47 +13,48 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
-func getNextVersionID(ws *model.Workspace) string {
-	maxVersion := 0
-	for _, v := range ws.Versions {
-		var vNum int
-		if _, err := fmt.Sscanf(v.ID, "v%d", &vNum); err == nil && vNum > maxVersion {
-			maxVersion = vNum
-		}
+// VersionUploadFile identifies a staged file and its original name.
+type VersionUploadFile struct {
+	Name string
+	Path string
+}
+
+// PrepareVersionUpload validates and prepares one uploaded version.
+func PrepareVersionUpload(files []VersionUploadFile, versionPath, versionID string) (*model.Version, error) {
+	if isKubeconfigFile(files) {
+		return processKubeconfigUpload(files, versionPath, versionID)
 	}
-	return fmt.Sprintf("v%d", maxVersion+1)
+	return processSupportBundleUpload(files, versionPath, versionID)
 }
 
-type uploadFile struct {
-	name string
-	path string
-}
-
-func isKubeconfigFile(files []uploadFile) bool {
+func isKubeconfigFile(files []VersionUploadFile) bool {
 	if len(files) != 1 {
 		return false
 	}
-	ext := strings.ToLower(filepath.Ext(files[0].name))
+	ext := strings.ToLower(filepath.Ext(files[0].Name))
 	return ext == ".kubeconfig" || ext == ".yaml" || ext == ".yml"
 }
 
-func processKubeconfigUpload(files []uploadFile, versionPath, versionID string) (*model.Version, error) {
+func processKubeconfigUpload(files []VersionUploadFile, versionPath, versionID string) (*model.Version, error) {
 	fileHeader := files[0]
-	file, err := os.Open(fileHeader.path)
+	file, err := os.Open(fileHeader.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 
-	data, err := io.ReadAll(io.LimitReader(file, 10<<20)) // 10 MiB max for kubeconfig
+	data, err := io.ReadAll(io.LimitReader(file, (10<<20)+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > 10<<20 {
+		return nil, fmt.Errorf("kubeconfig exceeds 10 MiB limit")
 	}
 	if err := utils.ValidateUploadedKubeconfig(data); err != nil {
 		return nil, err
 	}
 
-	bundleName := filepath.Base(fileHeader.name)
+	bundleName := filepath.Base(fileHeader.Name)
 	bundlePath := filepath.Join(versionPath, bundleName)
 	if err := os.WriteFile(bundlePath, data, 0o600); err != nil {
 		return nil, err
@@ -70,20 +71,20 @@ func processKubeconfigUpload(files []uploadFile, versionPath, versionID string) 
 	}, nil
 }
 
-func processSupportBundleUpload(files []uploadFile, versionPath, versionID string) (*model.Version, error) {
+func processSupportBundleUpload(files []VersionUploadFile, versionPath, versionID string) (*model.Version, error) {
 	var bundlePath string
 	var bundleName string
 
 	if len(files) == 1 {
 		// Single file
 		fileHeader := files[0]
-		file, err := os.Open(fileHeader.path)
+		file, err := os.Open(fileHeader.Path)
 		if err != nil {
 			return nil, err
 		}
 		defer file.Close()
 
-		bundleName = filepath.Base(fileHeader.name)
+		bundleName = filepath.Base(fileHeader.Name)
 		bundlePath = filepath.Join(versionPath, bundleName)
 		destFile, err := os.Create(bundlePath)
 		if err != nil {
@@ -97,7 +98,7 @@ func processSupportBundleUpload(files []uploadFile, versionPath, versionID strin
 	} else {
 		// Multiple files (split bundle)
 		sort.Slice(files, func(i, j int) bool {
-			return files[i].name < files[j].name
+			return files[i].Name < files[j].Name
 		})
 
 		bundleName = "bundle.zip"
@@ -110,7 +111,7 @@ func processSupportBundleUpload(files []uploadFile, versionPath, versionID strin
 		defer destFile.Close()
 
 		for _, fileHeader := range files {
-			f, err := os.Open(fileHeader.path)
+			f, err := os.Open(fileHeader.Path)
 			if err != nil {
 				return nil, err
 			}

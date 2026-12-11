@@ -28,4 +28,5 @@ type Version struct {
 	Ready             bool        `json:"ready"`
 	StartPhase        string      `json:"startPhase,omitempty"`
 	StartTime         *time.Time  `json:"startTime,omitempty"`
+	UploadSessionID   string      `json:"uploadSessionID,omitempty"`
 }

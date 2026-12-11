@@ -206,7 +206,6 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		createdWorkspace = true
 	}
 
-	nextNum := maxVersionNumber(ws)
 	importedVersions := make([]ImportedVersionResult, 0, len(groups))
 
 	for _, grp := range groups {
@@ -215,10 +214,8 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 			return nil, partialImportError(err, len(importedVersions))
 		}
 
-		nextNum++
-		versionID := fmt.Sprintf("v%d", nextNum)
-		versionPath := filepath.Join(s.DataDir, "workspaces", wsName, versionID)
-		if err := os.MkdirAll(versionPath, 0o755); err != nil {
+		versionID, versionPath, err := s.CreateVersionDir(ws)
+		if err != nil {
 			unlock()
 			return nil, partialImportError(err, len(importedVersions))
 		}
@@ -244,6 +241,7 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 			unlock()
 			return nil, partialImportError(err, len(importedVersions))
 		}
+		ws.Versions = append(ws.Versions, *ver)
 
 		tsStr := ""
 		if !grp.timestamp.IsZero() {
@@ -603,6 +601,25 @@ func maxVersionNumber(ws *model.Workspace) int {
 		}
 	}
 	return maxVersion
+}
+
+// CreateVersionDir allocates an unused directory while the workspace lock is held.
+func (s *Service) CreateVersionDir(ws *model.Workspace) (string, string, error) {
+	root := filepath.Join(s.DataDir, "workspaces", ws.Name)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", "", err
+	}
+	for n := maxVersionNumber(ws) + 1; ; n++ {
+		id := fmt.Sprintf("v%d", n)
+		path := filepath.Join(root, id)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", "", err
+		}
+		return id, path, nil
+	}
 }
 
 func importKubeconfigGroup(grp importBundleGroup, versionPath, versionID string) (*model.Version, error) {

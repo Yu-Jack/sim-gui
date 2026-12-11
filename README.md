@@ -33,7 +33,7 @@ Organized to follow a typical Harvester troubleshooting flow, with shared versio
 
 ### Utilities & Architecture
 - **Kubeconfig Export**: Export a merged kubeconfig across active versions (support bundles and runtime clusters) for `kubectl` or `k9s`
-- **Bounded Executor Memory Cache**: With Docker, caches successful read-only `kubectl` outputs for immutable support bundles using a byte-bounded LRU cache (default `128 MB`, configurable via `SIM_GUI_CACHE_MAX_MB`), automatically invalidated on container/version lifecycle changes or `?refresh=true`; Kubernetes simulators and runtime clusters are not cached
+- **Bounded Executor Memory Cache**: With Docker and Kubernetes simulators, caches successful read-only `kubectl` outputs for immutable support bundles using a per-user byte-bounded LRU cache (default `128 MB`, configurable via `SIM_GUI_CACHE_MAX_MB`), automatically invalidated on simulator/version lifecycle changes or `?refresh=true`; runtime clusters are not cached
 - **Image Cleanup**: Clean Docker containers/images for a single version, a workspace, or all workspaces while preserving uploaded bundle data
 - **Auto Update Notifications**: Checks GitHub for newer commits every hour and surfaces update status in the UI
 - **Local-First Defaults**: Binds to `127.0.0.1:8080` by default with embedded UI assets, strict input validation, and restricted dev-mode CORS
@@ -67,7 +67,7 @@ After building, start the server with the embedded UI:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `SIM_GUI_CACHE_MAX_MB` | `128` | Max memory (in MB) for the support bundle read-only `kubectl` LRU cache (`0` disables caching) |
+| `SIM_GUI_CACHE_MAX_MB` | `128` | Per-user max memory (in MB) for the support bundle read-only `kubectl` LRU cache (`0` disables caching) |
 
 Once started, open `http://localhost:8080` for the web UI, or connect an MCP client to `http://localhost:8080/mcp`:
 

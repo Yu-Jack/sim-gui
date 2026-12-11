@@ -26,6 +26,10 @@ service:
   type: ClusterIP
   port: 8080
 
+# Per-user memory limit for cached support-bundle simulator kubectl results. Set to 0 to disable.
+cache:
+  maxMemoryMB: 128
+
 ai:
   enabled: false
   provider: ollama

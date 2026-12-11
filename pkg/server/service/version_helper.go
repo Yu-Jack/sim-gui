@@ -62,7 +62,7 @@ func versionCacheScope(workspaceName, versionID string) string {
 }
 
 func (s *Service) InvalidateVersionCache(workspaceName, versionID string) {
-	if s.ExecCache != nil && s.Kubernetes == nil {
+	if s.ExecCache != nil {
 		s.ExecCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
 	}
 }

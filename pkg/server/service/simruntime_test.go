@@ -7,14 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 )
 
 type fakeSimulatorRuntime struct {
 	startName, bundlePath, execName string
 	startErr, readyErr, runningErr  error
-	readyCalls                      int
+	readyCalls, execCalls           int
 	running                         bool
 }
 
@@ -31,6 +33,7 @@ func (f *fakeSimulatorRuntime) Stop(context.Context, string) error  { return nil
 func (f *fakeSimulatorRuntime) Clean(context.Context, string) error { return nil }
 func (f *fakeSimulatorRuntime) Exec(_ context.Context, name string, _, _ []string) (string, string, error) {
 	f.execName = name
+	f.execCalls++
 	return "result", "", nil
 }
 func (f *fakeSimulatorRuntime) ReadFile(context.Context, string, string) ([]byte, error) {
@@ -81,6 +84,64 @@ func TestSimulatorRuntimeStartAndExecutor(t *testing.T) {
 	out, _, err := exec.Exec([]string{"kubectl", "get", "nodes"}, nil)
 	if err != nil || out != "result" || rt.execName != svc.InstanceName("example", "v1") {
 		t.Fatalf("unexpected execution: output=%q name=%q err=%v", out, rt.execName, err)
+	}
+}
+
+func TestKubernetesSimulatorExecutorCacheAndInvalidation(t *testing.T) {
+	rt := &fakeSimulatorRuntime{}
+	svc := simulatorTestService(t, rt)
+	svc.Kubernetes = &simruntime.Kubernetes{}
+	svc.ExecCache = executor.NewExecCache(1024)
+
+	exec, err := svc.GetExecutorContext(context.Background(), "example", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{"kubectl", "get", "nodes"}
+	for range 2 {
+		if _, _, err := exec.Exec(command, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rt.execCalls != 1 {
+		t.Fatalf("expected cached Kubernetes simulator output, got %d runtime calls", rt.execCalls)
+	}
+
+	svc.InvalidateVersionCache("example", "v1")
+	if _, _, err := exec.Exec(command, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rt.execCalls != 2 {
+		t.Fatalf("expected cache invalidation to execute again, got %d runtime calls", rt.execCalls)
+	}
+}
+
+func TestRuntimeClusterExecutorDoesNotUseSimulatorCache(t *testing.T) {
+	svc := simulatorTestService(t, &fakeSimulatorRuntime{})
+	svc.Kubernetes = &simruntime.Kubernetes{}
+	svc.ExecCache = executor.NewExecCache(1024)
+	command := []string{filepath.Join(t.TempDir(), "missing-command")}
+	cacheKey := versionCacheScope("example", "runtime") + "\x00" + strings.Join(command, "\x1f") + "\x00"
+	svc.ExecCache.Set(versionCacheScope("example", "runtime"), cacheKey, "cached output", "")
+	if err := svc.Store.MutateWorkspace("example", func(ws *model.Workspace) error {
+		ws.Versions = append(ws.Versions, model.Version{
+			ID: "runtime", Type: model.VersionTypeRuntime, KubeconfigPath: filepath.Join(t.TempDir(), "kubeconfig"),
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	exec, err := svc.GetExecutorContext(context.Background(), "example", "runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := exec.Exec(command, nil)
+	if err == nil || out == "cached output" {
+		t.Fatalf("runtime cluster unexpectedly used simulator cache: output=%q err=%v", out, err)
+	}
+	if stats := svc.ExecCache.Stats(); stats.Hits != 0 {
+		t.Fatalf("runtime cluster unexpectedly hit simulator cache: %+v", stats)
 	}
 }
 

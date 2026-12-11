@@ -138,6 +138,7 @@ func NewWithRuntime(st store.Storage, dataDir string, upd *updater.Updater, runt
 		return &Service{
 			Store: st, DataDir: dataDir, Runtime: rt, Kubernetes: rt,
 			CodeServerSecret: secret, Updater: upd,
+			ExecCache: executor.NewExecCache(ParseExecCacheMaxBytes()),
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown simulator runtime %q (expected docker or kubernetes)", runtimeName)

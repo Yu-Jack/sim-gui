@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
@@ -91,9 +92,10 @@ func testUsers(t *testing.T, root string, allowMCP bool) *userHandlers {
 		t.Fatal(err)
 	}
 	identity.client.Transport = identityTransport{}
+	base := &service.Service{Runtime: &scopedTestRuntime{running: make(map[string]bool)}}
 	return &userHandlers{
 		handlers: make(map[string]http.Handler), root: root, identity: identity, runtime: "docker",
-		base: &service.Service{Runtime: &scopedTestRuntime{running: make(map[string]bool)}},
+		base: base, admin: adminhandler.NewHandler(root, base),
 	}
 }
 

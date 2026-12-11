@@ -49,7 +49,10 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 	defer svc.Close()
 
 	mux := http.NewServeMux()
-	users := &userHandlers{handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity, runtime: runtimeName}
+	users := &userHandlers{
+		handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity,
+		runtime: runtimeName, admin: adminhandler.NewHandler(dataDir, svc),
+	}
 	users.admins = make(map[string]bool)
 	for _, id := range strings.Split(os.Getenv("SIM_GUI_ADMIN_GITHUB_IDS"), ",") {
 		id = strings.TrimSpace(id)

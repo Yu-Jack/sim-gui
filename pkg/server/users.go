@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
@@ -22,6 +23,7 @@ type userHandlers struct {
 	handlers       map[string]http.Handler
 	uploadCleaners map[string]func() error
 	root           string
+	admin          *adminhandler.Handler
 	base           *service.Service
 	identity       *identityResolver
 	runtime        string
@@ -113,7 +115,7 @@ func (u *userHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		u.adminWorkspaces(w, r)
+		u.admin.ServeHTTP(w, r)
 		return
 	}
 	handler, err := u.handler(user)

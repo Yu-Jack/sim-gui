@@ -66,7 +66,7 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 			t.Fatalf("cookie %q: status %d, want %d", tc.cookie, rec.Code, tc.status)
 		}
 		if tc.status == http.StatusOK {
-			var result []adminUser
+			var result []adminhandler.User
 			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 	}
 	users.base.Runtime = &usageAdminRuntime{scopedTestRuntime: rt, usage: map[string]simruntime.Usage{instance: {CPUMillicores: 250, MemoryBytes: 1 << 20}}}
 	rec := requestUser(users, http.MethodGet, "/api/admin/workspaces", "session=first", nil, "")
-	var withUsage []adminUser
+	var withUsage []adminhandler.User
 	if err := json.Unmarshal(rec.Body.Bytes(), &withUsage); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 	}
 	users.base.Runtime = &usageAdminRuntime{scopedTestRuntime: rt, err: errors.New("metrics unavailable")}
 	rec = requestUser(users, http.MethodGet, "/api/admin/workspaces", "session=first", nil, "")
-	var noUsage []adminUser
+	var noUsage []adminhandler.User
 	if err := json.Unmarshal(rec.Body.Bytes(), &noUsage); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 	}
 	users.base.Runtime = &unavailableAdminRuntime{rt}
 	rec = requestUser(users, http.MethodGet, "/api/admin/workspaces", "session=first", nil, "")
-	var result []adminUser
+	var result []adminhandler.User
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}

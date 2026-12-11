@@ -13,6 +13,7 @@ import { Type } from '@sinclair/typebox';
 import { WebSocket, WebSocketServer } from 'ws';
 import { copilotAuthPath } from './copilot-auth.js';
 
+const maxToolCalls = 50;
 const modelName = process.env.PI_MODEL;
 const provider = process.env.PI_PROVIDER || 'ollama';
 if (!modelName) throw new Error('PI_MODEL is required');
@@ -97,7 +98,7 @@ server.on('connection', (ws) => {
           description: tool.description,
           parameters: Type.Unsafe<Record<string, unknown>>(tool.inputSchema),
           execute: async (id, args, signal) => {
-            if (++toolCount > 12) {
+            if (++toolCount > maxToolCalls) {
               fail('Tool call limit reached');
               throw new Error('Tool call limit reached');
             }

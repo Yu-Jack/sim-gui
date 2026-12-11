@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -17,8 +18,12 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func testManager(t *testing.T, toolName string) (*Manager, *http.ServeMux, *http.ServeMux) {
+func testManager(t *testing.T, toolName string, toolCallCount ...int) (*Manager, *http.ServeMux, *http.ServeMux) {
 	t.Helper()
+	callCount := 1
+	if len(toolCallCount) > 0 {
+		callCount = toolCallCount[0]
+	}
 	upgrader := websocket.Upgrader{}
 	pi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -48,20 +53,22 @@ func testManager(t *testing.T, toolName string) (*Manager, *http.ServeMux, *http
 			if err := conn.ReadJSON(&prompt); err != nil {
 				return
 			}
-			if err := conn.WriteJSON(wireMessage{Type: "tool_call", ID: "call-1", Name: toolName, Arguments: json.RawMessage(`{}`)}); err != nil {
-				return
-			}
-			var result wireMessage
-			if err := conn.ReadJSON(&result); err != nil {
-				return
-			}
-			if toolName == "sim_diagnostics_overview" {
-				if !result.Error || result.Text == "" {
-					t.Errorf("missing diagnostic error: %+v", result)
+			for i := 0; i < callCount; i++ {
+				if err := conn.WriteJSON(wireMessage{Type: "tool_call", ID: fmt.Sprintf("call-%d", i), Name: toolName, Arguments: json.RawMessage(`{}`)}); err != nil {
+					return
 				}
-			} else if result.Error || !strings.Contains(result.Text, "No workspaces found") {
-				t.Errorf("unexpected tool result: %+v", result)
-				return
+				var result wireMessage
+				if err := conn.ReadJSON(&result); err != nil {
+					return
+				}
+				if toolName == "sim_diagnostics_overview" {
+					if !result.Error || result.Text == "" {
+						t.Errorf("missing diagnostic error: %+v", result)
+					}
+				} else if result.Error || !strings.Contains(result.Text, "No workspaces found") {
+					t.Errorf("unexpected tool result: %+v", result)
+					return
+				}
 			}
 			if err := conn.WriteJSON(wireMessage{Type: "delta", Text: "No workspaces."}); err != nil {
 				return
@@ -150,6 +157,29 @@ func TestScopedSessionAndToolLoop(t *testing.T) {
 	if got := request(userB, http.MethodDelete, "/api/chat/sessions/"+id, ""); got.Code != http.StatusNotFound {
 		t.Fatalf("other user deleted session: %d", got.Code)
 	}
+}
+
+func TestToolCallLimit(t *testing.T) {
+	t.Run("allows the configured limit", func(t *testing.T) {
+		_, userA, _ := testManager(t, "sim_list_workspaces", maxToolCalls)
+		id := createSession(t, userA)
+		got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"hello"}`)
+		if got.Code != http.StatusOK || strings.Count(got.Body.String(), `"type":"tool"`) != maxToolCalls || !strings.Contains(got.Body.String(), `"type":"done"`) {
+			t.Fatalf("expected %d successful tool calls, got: %d %s", maxToolCalls, got.Code, got.Body)
+		}
+	})
+
+	t.Run("rejects the next call", func(t *testing.T) {
+		_, userA, _ := testManager(t, "sim_list_workspaces", maxToolCalls+1)
+		id := createSession(t, userA)
+		got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"hello"}`)
+		if !strings.Contains(got.Body.String(), `"message":"Tool request rejected"`) || strings.Count(got.Body.String(), `"type":"tool"`) != maxToolCalls {
+			t.Fatalf("expected call %d to be rejected, got: %s", maxToolCalls+1, got.Body)
+		}
+		if got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"again"}`); got.Code != http.StatusNotFound {
+			t.Fatalf("failed session still available: %d", got.Code)
+		}
+	})
 }
 
 func TestRejectsUnsafeTool(t *testing.T) {

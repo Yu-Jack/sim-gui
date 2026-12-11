@@ -21,13 +21,14 @@ import (
 )
 
 const (
-	idleTimeout = 30 * time.Minute
-	runTimeout  = 3 * time.Minute
-	maxSessions = 64
-	maxPerUser  = 4
-	maxPayload  = 1024 * 1024
-	maxContext  = 2 * 1024 * 1024
-	maxTurns    = 30
+	idleTimeout  = 30 * time.Minute
+	runTimeout   = 3 * time.Minute
+	maxSessions  = 64
+	maxPerUser   = 4
+	maxPayload   = 1024 * 1024
+	maxContext   = 10 * 1024 * 1024
+	maxTurns     = 30
+	maxToolCalls = 50
 )
 
 type Manager struct {
@@ -354,7 +355,7 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 			}
 		case "tool_call":
 			calls++
-			if calls > 12 || !s.tools.Allows(msg.Name) || len(msg.Arguments) > 16<<10 {
+			if calls > maxToolCalls || !s.tools.Allows(msg.Name) || len(msg.Arguments) > 16<<10 {
 				if r.Context().Err() == nil {
 					log.Print("chat failure: tool request rejected")
 				}

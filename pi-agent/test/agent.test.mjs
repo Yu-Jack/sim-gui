@@ -35,10 +35,10 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
       id: 'example', object: 'chat.completion.chunk', created: 1, model: 'example',
       choices: [{ index: 0, delta, finish_reason: finish }],
     })}\n\n`);
-    if (requests === 1) {
+    if (requests === 1 || requests >= 5) {
       assert.equal(body.tools[0].function.name, 'sim_list_workspaces');
       assert.equal(body.tools.length, 1);
-      send({ role: 'assistant', tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'sim_list_workspaces', arguments: '{}' } }] });
+      send({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests}`, type: 'function', function: { name: 'sim_list_workspaces', arguments: '{}' } }] });
       send({}, 'tool_calls');
     } else {
       assert.ok(body.messages.some((message) => message.role === 'tool'));
@@ -101,6 +101,15 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
   const error = await next();
   assert.equal(error.type, 'error');
   assert.ok(error.message);
+  socket.send(JSON.stringify({ type: 'prompt', text: 'Run repeated tool calls' }));
+  for (let i = 0; i < 50; i++) {
+    const toolCall = await next();
+    assert.equal(toolCall.type, 'tool_call');
+    socket.send(JSON.stringify({ type: 'tool_result', id: toolCall.id, text: 'No workspaces found.' }));
+  }
+  const toolLimitError = await next();
+  assert.equal(toolLimitError.type, 'error');
+  assert.equal(toolLimitError.message, 'Tool call limit reached');
   child.kill('SIGTERM');
   await once(child, 'exit');
 });

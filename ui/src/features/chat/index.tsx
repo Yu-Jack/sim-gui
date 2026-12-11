@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Maximize2, MessageSquare, Minimize2, Send, Square, Trash2, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { createChatSession, deleteChatSession, getServerCapabilities, sendChatMessage } from '../../api';
 
 interface Message {
@@ -219,8 +221,12 @@ export function Chat() {
           <div ref={scroll} role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-gray-50 p-4">
             {messages.length === 0 && <p className="text-sm text-gray-500">Ask about your workspaces or a diagnostic finding.</p>}
             {messages.map((message, index) => (
-              <div key={index} className={`whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ${message.role === 'user' ? 'ml-8 bg-blue-600 text-white' : 'mr-8 border border-gray-200 bg-white text-gray-800'}`}>
-                {message.text || (busy && index === messages.length - 1 ? '...' : '')}
+              <div key={index} className={`break-words rounded-lg px-3 py-2 text-sm ${message.role === 'user' ? 'ml-8 whitespace-pre-wrap bg-blue-600 text-white' : 'mr-8 border border-gray-200 bg-white text-gray-800'}`}>
+                {message.role === 'assistant'
+                  ? message.text
+                    ? <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown></div>
+                    : busy && index === messages.length - 1 ? '...' : ''
+                  : message.text}
               </div>
             ))}
             {status && <p className="flex items-center gap-2 text-xs text-gray-500"><Loader2 size={14} className="animate-spin" />{status}</p>}

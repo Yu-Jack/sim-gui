@@ -8,6 +8,7 @@ A local-first web UI, diagnostics suite, and MCP server for exploring and troubl
 - **Workspaces**: Create dedicated debugging environments for each issue or customer
 - **Versions**: Track multiple support bundles over time under the same workspace
 - **Bundle & Kubeconfig Upload**: Upload single support bundle zips, multi-part split support bundle zips, or kubeconfig files
+- **Resumable browser uploads**: Uploads are verified and saved in 16 MiB chunks on the existing data volume; after a refresh or backend restart, select the same files in the same order to resume.
 - **Runtime Clusters**: Connect directly to live clusters via kubeconfig for `kubectl` and diagnostics without a support bundle
 
 ### Diagnostics Suite
@@ -154,6 +155,20 @@ are removed on completion or request failure; an abrupt server termination can
 leave them behind. Large uploads may also require longer ingress request
 timeouts. If an import fails, earlier versions may already exist; check the
 workspace before retrying.
+
+Browser uploads to an existing workspace use resumable sessions, independently
+of the MCP bridge upload described above. The browser hashes each file before
+uploading; progress counts only chunks confirmed by the backend. Select the
+same files in the same order after an interruption. Different files start a
+new session without deleting the old one. Sessions expire 24 hours after the
+last confirmed chunk or import update (active imports are not expired);
+each user may have up to four unfinished sessions and 8 GiB reserved, with a
+4 GiB limit per session. The backend verifies the full files before importing,
+and reports completion only after a version is saved. Allow additional PVC
+space for the uploaded chunks, assembly, and archive extraction. The existing
+deployment must continue to mount the same data volume after an update. This
+first version requires a single backend instance; the Helm deployment uses a
+Recreate strategy.
 
 Simulator startup can take substantial time for large bundles. The workspace
 shows Starting, Initializing, Ready, a confirmed start failure, or an unknown

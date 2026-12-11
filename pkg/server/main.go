@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
@@ -33,7 +34,7 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		return err
 	}
 
-	identity.record = func(user, login string) { recordLogin(dataDir, user, login) }
+	identity.record = func(user, login string) { adminhandler.RecordLogin(dataDir, user, login) }
 
 	// Initialize update checker with 1 hour interval
 	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)

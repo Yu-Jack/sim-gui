@@ -10,9 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
-	"strings"
 
+	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
@@ -54,7 +53,7 @@ func (u *userHandlers) adminWorkspaces(w http.ResponseWriter, r *http.Request) {
 		if !entry.IsDir() || (entry.Name() != "local" && !userDirectory.MatchString(entry.Name())) {
 			continue
 		}
-		user := adminUser{User: entry.Name(), Login: readLogin(u.root, entry.Name()), Workspaces: []adminWorkspace{}}
+		user := adminUser{User: entry.Name(), Login: adminhandler.ReadLogin(u.root, entry.Name()), Workspaces: []adminWorkspace{}}
 		data, err := os.ReadFile(filepath.Join(u.root, "users", entry.Name(), "data.json"))
 		if errors.Is(err, os.ErrNotExist) {
 			users = append(users, user)
@@ -137,66 +136,4 @@ func (u *userHandlers) adminWorkspace(ctx context.Context, scoped *service.Servi
 		}
 	}
 	return summary
-}
-
-var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-
-// userProfile intentionally holds only the public GitHub ID and login.
-type userProfile struct {
-	ID    uint64 `json:"id"`
-	Login string `json:"login"`
-}
-
-func githubID(user string) (uint64, bool) {
-	if !userDirectory.MatchString(user) {
-		return 0, false
-	}
-	id, err := strconv.ParseUint(strings.TrimPrefix(user, "github-"), 10, 64)
-	return id, err == nil && id != 0
-}
-
-func profilePath(root, user string) string {
-	return filepath.Join(root, "users", user, "profile.json")
-}
-
-// recordLogin remembers a user's GitHub login for the administration page.
-// The login is public data; failures only affect how the user is labelled.
-func recordLogin(root, user, login string) {
-	id, ok := githubID(user)
-	if !ok || !githubLogin.MatchString(login) || readLogin(root, user) == login {
-		return
-	}
-	dir := filepath.Join(root, "users", user)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("record login: %v", err)
-		return
-	}
-	data, err := json.Marshal(userProfile{ID: id, Login: login})
-	if err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(dir, ".profile-*.tmp")
-	if err != nil {
-		log.Printf("record login: %v", err)
-		return
-	}
-	_, writeErr := tmp.Write(data)
-	closeErr := tmp.Close()
-	if writeErr != nil || closeErr != nil || os.Chmod(tmp.Name(), 0o644) != nil || os.Rename(tmp.Name(), profilePath(root, user)) != nil {
-		_ = os.Remove(tmp.Name())
-		log.Printf("record login: unable to save profile for %s", user)
-	}
-}
-
-func readLogin(root, user string) string {
-	data, err := os.ReadFile(profilePath(root, user))
-	if err != nil {
-		return ""
-	}
-	var profile userProfile
-	// The ID must match the directory so a copied or edited file is ignored.
-	if id, ok := githubID(user); json.Unmarshal(data, &profile) != nil || !ok || profile.ID != id || !githubLogin.MatchString(profile.Login) {
-		return ""
-	}
-	return profile.Login
 }

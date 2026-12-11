@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 )
@@ -33,7 +34,7 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 	root := t.TempDir()
 	users := testUsers(t, root, false)
 	users.admins = map[string]bool{"github-101": true}
-	users.identity.record = func(user, login string) { recordLogin(root, user, login) }
+	users.identity.record = func(user, login string) { adminhandler.RecordLogin(root, user, login) }
 	dir := filepath.Join(root, "users", "github-202")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -104,43 +105,5 @@ func TestAdminAuthorizationAndCounts(t *testing.T) {
 	}
 	if result[1].Workspaces[0].RunningCount != nil || result[1].Workspaces[0].Versions[0].Running != nil {
 		t.Fatal("failed status query must produce unknown, not zero")
-	}
-}
-
-func TestRecordLoginRejectsUnsafeValues(t *testing.T) {
-	root := t.TempDir()
-	for _, login := range []string{"", "../etc", "bad name", "-leading-ok-no"[:0], "<script>"} {
-		recordLogin(root, "github-1", login)
-	}
-	if got := readLogin(root, "github-1"); got != "" {
-		t.Fatalf("unsafe login stored: %q", got)
-	}
-	recordLogin(root, "../outside", "example-user")
-	if _, err := os.Stat(filepath.Join(root, "outside")); !os.IsNotExist(err) {
-		t.Fatal("login recorded for an invalid user directory")
-	}
-	recordLogin(root, "github-1", "example-user")
-	recordLogin(root, "github-1", "renamed-user")
-	if got := readLogin(root, "github-1"); got != "renamed-user" {
-		t.Fatalf("login not updated: %q", got)
-	}
-}
-
-func TestProfileContainsOnlyIDAndLogin(t *testing.T) {
-	root := t.TempDir()
-	recordLogin(root, "github-7", "example-user")
-	data, err := os.ReadFile(profilePath(root, "github-7"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(data, &fields); err != nil || len(fields) != 2 || fields["id"] != float64(7) || fields["login"] != "example-user" {
-		t.Fatalf("unexpected profile: %s, %v", data, err)
-	}
-	if err := os.WriteFile(profilePath(root, "github-7"), []byte(`{"id":8,"login":"example-user"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := readLogin(root, "github-7"); got != "" {
-		t.Fatalf("profile for a different ID was trusted: %q", got)
 	}
 }

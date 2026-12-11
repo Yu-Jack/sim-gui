@@ -22,7 +22,7 @@ type getResourcesInput struct {
 }
 
 func (h *handler) registerResourceTools(registry *toolRegistry) {
-	addTool(registry, false, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name: "sim_get",
 		Description: "[Drill-down, read-only] kubectl get against one workspace version without exporting a kubeconfig. " +
 			"Returns YAML by default (truncated at 60 KB), kubectl jsonpath output, or labels filtered by key prefix " +

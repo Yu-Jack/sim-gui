@@ -239,7 +239,7 @@ func (h *handler) registerWorkspaceTools(registry *toolRegistry) {
 		return textToolResult(b.String()), nil, nil
 	})
 
-	addTool(registry, false, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_resource_history",
 		Description: "[Drill-down, read-only] Compare one Kubernetes resource's YAML (full, spec, or status, with managedFields stripped) across all running versions of a workspace. Use labelPrefix to get only the label differences (e.g. node cpu-model / cpu-feature labels that disappeared after an upgrade) instead of full YAML. Use after a report or sim_diagnostics_overview_compare points to a resource that changed between versions.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in resourceHistoryInput) (*sdkmcp.CallToolResult, any, error) {
@@ -280,7 +280,7 @@ func (h *handler) registerWorkspaceTools(registry *toolRegistry) {
 		return textToolResult(formatResourceHistoryMarkdown(wsName, resourceRef, section, in.DiffOnly, results)), nil, nil
 	})
 
-	addTool(registry, false, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_live_migration_check",
 		Description: "[Diagnose] Use for Pending / FailedScheduling / ErrorUnschedulable virt-launcher Pods and failed live migrations: checks which nodes a virt-launcher Pod can be scheduled or migrated to by evaluating nodeSelector, required node affinity (matchExpressions), taints, and cordon state against every node (including constraints blocking all nodes), plus node-to-node KubeVirt label differences. Pass vmName (checks every virt-launcher Pod of the VM and shows its VMIM history) or podName (a single virt-launcher Pod).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in liveMigrationInput) (*sdkmcp.CallToolResult, any, error) {
@@ -322,7 +322,7 @@ func (h *handler) registerWorkspaceTools(registry *toolRegistry) {
 		return textToolResult(formatVMLiveMigrationMarkdown(wsName, verID, ns, vmPods, results)), nil, nil
 	})
 
-	addTool(registry, false, &sdkmcp.Tool{
+	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_list_resources",
 		Description: "[Drill-down, read-only] List Kubernetes resource names for any resourceType (including custom CRDs) in a workspace version. Use only to find exact object names after a diagnostics report points to a resource kind; do not use for initial triage.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listResourcesInput) (*sdkmcp.CallToolResult, any, error) {

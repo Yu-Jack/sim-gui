@@ -153,7 +153,7 @@ func TestScopedSessionAndToolLoop(t *testing.T) {
 }
 
 func TestRejectsUnsafeTool(t *testing.T) {
-	for _, toolName := range []string{"sim_get_kubeconfig", "sim_import_bundles", "sim_get", "unknown"} {
+	for _, toolName := range []string{"sim_get_kubeconfig", "sim_import_bundles", "sim_start_version", "unknown"} {
 		t.Run(toolName, func(t *testing.T) {
 			_, userA, _ := testManager(t, toolName)
 			id := createSession(t, userA)

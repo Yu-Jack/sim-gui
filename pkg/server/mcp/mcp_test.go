@@ -203,6 +203,12 @@ func TestChatToolPolicy(t *testing.T) {
 		"sim_diagnostics_upgrade":          true,
 		"sim_diagnostics_network":          true,
 		"sim_diagnostics_drain":            true,
+		"sim_live_migration_check":         true,
+		"sim_list_resources":               true,
+		"sim_get":                          true,
+		"sim_resource_history":             true,
+		"sim_diagnostics_logs":             true,
+		"sim_read_log_tail":                true,
 	}
 	for _, tool := range result.Tools {
 		if got := policy.Allows(tool.Name); got != want[tool.Name] {

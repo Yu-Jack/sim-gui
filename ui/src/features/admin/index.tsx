@@ -1,24 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { httpClient } from '../../api/http';
+import { formatBytes } from '../../utils/format';
 
 interface AdminVersion {
   id: string;
   running: boolean | null;
   cpuMillicores?: number;
   memoryBytes?: number;
+  storageBytes?: number;
 }
 
 interface AdminWorkspace {
   name: string;
   runningCount: number | null;
+  storageBytes?: number;
+  pendingUploadBytes?: number;
+  otherStorageBytes?: number;
   versions: AdminVersion[];
 }
 
 interface AdminUser {
   user: string;
   login?: string;
+  storageBytes?: number;
+  otherStorageBytes?: number;
   workspaces: AdminWorkspace[];
   error?: boolean;
+}
+
+interface AdminStorage {
+  usedBytes: number;
+  capacityBytes: number;
+}
+
+interface AdminResponse {
+  storage?: AdminStorage;
+  users: AdminUser[];
 }
 
 const INTERVALS = [5, 10, 15] as const;
@@ -41,6 +58,11 @@ function formatMemory(bytes?: number) {
   if (bytes === undefined) return 'unknown';
   const mib = bytes / (1024 * 1024);
   return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${Math.round(mib)} MiB`;
+}
+
+function formatStorage(bytes?: number) {
+  if (bytes === undefined) return 'unknown';
+  return bytes === 0 ? '0 B' : formatBytes(bytes);
 }
 
 function branch(isLast: boolean) {
@@ -79,6 +101,7 @@ function VersionRow({ version, prefix }: { version: AdminVersion; prefix: string
       label={version.id}
       right={
         <span className="flex items-baseline gap-5 text-sm">
+          <span className="text-gray-600">Storage {formatStorage(version.storageBytes)}</span>
           {version.running && (
             <span className="text-gray-600">
               CPU {formatCPU(version.cpuMillicores)} · Mem {formatMemory(version.memoryBytes)}
@@ -93,6 +116,7 @@ function VersionRow({ version, prefix }: { version: AdminVersion; prefix: string
 
 export default function Admin() {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [storage, setStorage] = useState<AdminStorage | undefined>();
   const [error, setError] = useState('');
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [seconds, setSeconds] = useState(readInterval);
@@ -102,8 +126,9 @@ export default function Admin() {
     if (loading.current) return;
     loading.current = true;
     try {
-      const response = await httpClient.get<AdminUser[]>('/admin/workspaces');
-      setUsers(response.data);
+      const response = await httpClient.get<AdminResponse>('/admin/workspaces');
+      setUsers(response.data.users);
+      setStorage(response.data.storage);
       setUpdatedAt(new Date());
       setError('');
     } catch (err) {
@@ -163,6 +188,47 @@ export default function Admin() {
       )}
       {!users && !error && <p role="status">Loading...</p>}
       {users && (
+        <section aria-label="Shared storage usage" className="rounded-md border border-gray-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">PVC filesystem · used / current capacity</p>
+              {storage ? (
+                <p className="mt-1 font-mono text-2xl font-semibold text-gray-900">
+                  {formatStorage(storage.usedBytes)}
+                  <span className="text-base font-normal text-gray-500"> / {formatStorage(storage.capacityBytes)}</span>
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-gray-500">Storage metrics unavailable</p>
+              )}
+            </div>
+            {storage && storage.capacityBytes > 0 && (
+              <p className="font-mono text-sm text-gray-600">
+                {((storage.usedBytes / storage.capacityBytes) * 100).toFixed(1)}% used
+              </p>
+            )}
+          </div>
+          {storage && storage.capacityBytes > 0 && (
+            <div
+              role="progressbar"
+              aria-label="Shared storage capacity used"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(100, (storage.usedBytes / storage.capacityBytes) * 100)}
+              className="mt-3 h-2 overflow-hidden rounded-full bg-gray-100"
+            >
+              <div
+                className="h-full rounded-full bg-sky-600 transition-[width]"
+                style={{ width: `${Math.min(100, (storage.usedBytes / storage.capacityBytes) * 100)}%` }}
+              />
+            </div>
+          )}
+          <p className="mt-2 text-xs text-gray-500">
+            Allocated file blocks. Workspace total = versions + pending uploads + other; user total = workspaces + other.
+            Filesystem totals refresh at most every 10 seconds and can include shared files outside user totals.
+          </p>
+        </section>
+      )}
+      {users && (
         <div className="bg-white shadow rounded-md p-5 font-mono text-sm overflow-x-auto">
           {users.length === 0 && <p className="text-gray-500">No users found.</p>}
           {users.map((user) => (
@@ -174,6 +240,12 @@ export default function Admin() {
                     {user.login} <span className="font-normal text-gray-400">({user.user})</span>
                   </>
                 ) : user.user}
+                right={
+                  <span className="text-sm font-normal text-gray-600">
+                    Total {formatStorage(user.storageBytes)}
+                    <span className="ml-4">Other {formatStorage(user.otherStorageBytes)}</span>
+                  </span>
+                }
                 bold
               />
               {user.error && <Row prefix="└── " label={<span className="text-amber-700">workspace data unavailable</span>} />}
@@ -189,6 +261,9 @@ export default function Admin() {
                       right={
                         <span className="text-sm text-gray-600">
                           {count === null ? 'running: unknown' : `${count} running`}
+                          <span className="ml-4">Total {formatStorage(workspace.storageBytes)}</span>
+                          <span className="ml-4">Pending {formatStorage(workspace.pendingUploadBytes)}</span>
+                          <span className="ml-4">Other {formatStorage(workspace.otherStorageBytes)}</span>
                         </span>
                       }
                     />

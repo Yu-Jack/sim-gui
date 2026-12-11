@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Maximize2, MessageSquare, Minimize2, Send, Square, Trash2, X } from 'lucide-react';
+import { Check, Copy, Loader2, Maximize2, MessageSquare, MessageSquarePlus, Minimize2, Send, Square, Trash2, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createChatSession, deleteChatSession, getServerCapabilities, sendChatMessage } from '../../api';
@@ -19,6 +19,7 @@ interface SavedChat {
 const STORAGE_KEY = 'sim-gui:chat';
 // The server closes idle sessions after 30 minutes, so older saved chats are stale.
 const SAVED_CHAT_TTL_MS = 30 * 60 * 1000;
+const MAX_CHAT_MESSAGE_BYTES = 32 * 1024;
 const INTERRUPTED = 'Conversation interrupted. Start a new conversation to continue.';
 
 function loadSavedChat(): SavedChat | null {
@@ -54,6 +55,8 @@ export function Chat() {
   const [expanded, setExpanded] = useState(false);
   const [messages, setMessages] = useState<Message[]>(saved?.messages ?? []);
   const [input, setInput] = useState('');
+  const [referenceAttached, setReferenceAttached] = useState(false);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState(interrupted ? INTERRUPTED : '');
@@ -121,10 +124,16 @@ export function Chat() {
     event.preventDefault();
     const text = input.trim();
     if (!text || busy) return;
+    if (new TextEncoder().encode(JSON.stringify({ text })).byteLength > MAX_CHAT_MESSAGE_BYTES) {
+      setError('Message (including the reference) exceeds the 32 KiB limit. Shorten the question or reference.');
+      return;
+    }
     const abort = new AbortController();
     controller.current = abort;
     lastActivity.current = Date.now();
     setInput('');
+    setReferenceAttached(false);
+    setCopiedIndex(null);
     setError('');
     setBusy(true);
     setStatus('Connecting...');
@@ -170,8 +179,35 @@ export function Chat() {
     setMessages([]);
     setError('');
     setInput('');
+    setReferenceAttached(false);
+    setCopiedIndex(null);
     setBusy(false);
     setStatus('');
+  }
+
+  async function copyReply(text: string, index: number) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIndex(index);
+      setError('');
+    } catch (err) {
+      console.error('Failed to copy assistant reply', err);
+      setError('Could not copy the reply. Check the browser clipboard permissions.');
+    }
+  }
+
+  function startNewChatWithReference(text: string) {
+    clearConversation();
+    setReferenceAttached(true);
+    setInput(`\n\n---\nreference: previous conversation\n${text}`);
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const textarea = document.getElementById('chat-input');
+      if (textarea instanceof HTMLTextAreaElement) {
+        textarea.focus();
+        textarea.setSelectionRange(0, 0);
+      }
+    });
   }
 
   function closeWindow() {
@@ -220,22 +256,50 @@ export function Chat() {
           </div>
           <div ref={scroll} role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-gray-50 p-4">
             {messages.length === 0 && <p className="text-sm text-gray-500">Ask about your workspaces or a diagnostic finding.</p>}
-            {messages.map((message, index) => (
-              <div key={index} className={`break-words rounded-lg px-3 py-2 text-sm ${message.role === 'user' ? 'ml-8 whitespace-pre-wrap bg-blue-600 text-white' : 'mr-8 border border-gray-200 bg-white text-gray-800'}`}>
-                {message.role === 'assistant'
-                  ? message.text
-                    ? <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown></div>
-                    : busy && index === messages.length - 1 ? '...' : ''
-                  : message.text}
-              </div>
-            ))}
+            {messages.map((message, index) => {
+              const isStreaming = busy && index === messages.length - 1;
+              return (
+                <div key={index} className={`break-words rounded-lg px-3 py-2 text-sm ${message.role === 'user' ? 'ml-8 whitespace-pre-wrap bg-blue-600 text-white' : 'mr-8 border border-gray-200 bg-white text-gray-800'}`}>
+                  {message.role === 'assistant'
+                    ? message.text
+                      ? <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown></div>
+                      : isStreaming ? '...' : ''
+                    : message.text}
+                  {message.role === 'assistant' && message.text && !isStreaming && (
+                    <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 pt-2">
+                      <button type="button" onClick={() => void copyReply(message.text, index)}
+                        aria-label={copiedIndex === index ? 'Reply copied' : 'Copy reply'} title="Copy reply"
+                        className="flex items-center gap-1 rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-800">
+                        {copiedIndex === index ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedIndex === index ? 'Copied' : 'Copy'}
+                      </button>
+                      {index === messages.length - 1 && (
+                        <button type="button" onClick={() => startNewChatWithReference(message.text)}
+                          aria-label="Start a new chat using this reply as reference" title="Start a new chat with this reply"
+                          className="flex items-center gap-1 rounded px-2 py-1 text-xs text-blue-700 hover:bg-blue-50">
+                          <MessageSquarePlus size={14} /> Continue in new chat
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             {status && <p className="flex items-center gap-2 text-xs text-gray-500"><Loader2 size={14} className="animate-spin" />{status}</p>}
             {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
           </div>
           <form onSubmit={submit} className="border-t border-gray-200 p-3">
+            {referenceAttached && (
+              <p className="mb-2 text-xs text-blue-700">The previous reply is attached as a reference. Enter your new question at the top.</p>
+            )}
             <label htmlFor="chat-input" className="sr-only">Message</label>
-            <textarea id="chat-input" value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={submitOnEnter} disabled={busy}
-              maxLength={16000} rows={2} placeholder="Ask a diagnostic question... (Enter to send, Shift+Enter for a new line)"
+            <textarea id="chat-input" value={input} onChange={(event) => {
+              setInput(event.target.value);
+              setError('');
+            }} onKeyDown={submitOnEnter} disabled={busy}
+              maxLength={referenceAttached ? undefined : 16000} rows={2} placeholder={referenceAttached
+                ? 'Enter your new question at the top; the previous reply is attached below'
+                : 'Ask a diagnostic question... (Enter to send, Shift+Enter for a new line)'}
               className="w-full resize-none rounded-md border border-gray-300 p-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50" />
             <div className="mt-2 flex justify-end">
               {busy ? (

@@ -400,7 +400,7 @@ export const WorkspaceDetail: React.FC = () => {
             </div>
 
             {activeTab === 'upload' && (
-              <UploadArea workspaceName={name} onUploadComplete={() => {
+              <UploadArea key={name} workspaceName={name} onUploadComplete={() => {
                 loadWorkspace();
                 handleNavigate('versions');
               }} />

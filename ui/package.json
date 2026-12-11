@@ -8,9 +8,11 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test:kubeconfig": "node --test tests/kubeconfig.test.mjs",
+    "test:uploads": "node --test tests/resumable-upload.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/hashes": "^1.8.0",
     "@types/diff": "^8.0.0",
     "axios": "^1.21.1",
     "diff": "^9.0.0",

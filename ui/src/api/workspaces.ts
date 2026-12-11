@@ -24,19 +24,45 @@ export const getWorkspace = async (name: string) => {
   return response.data;
 };
 
-export const uploadVersion = async (workspaceName: string, files: File | File[]) => {
-  const formData = new FormData();
-  const fileList = Array.isArray(files) ? files : [files];
+export interface UploadFile {
+  name: string;
+  size: number;
+  sha256: string;
+}
 
-  fileList.forEach((file) => {
-    formData.append('file', file);
-  });
+export interface UploadSession {
+  id: string;
+  files: UploadFile[];
+  chunks: Record<string, string>;
+  state: 'uploading' | 'processing' | 'complete' | 'failed';
+  error?: string;
+  savedBytes: number;
+  totalBytes: number;
+  chunkSize: number;
+  expiresAt: string;
+}
 
-  await httpClient.post(`/workspaces/${workspaceName}/versions`, formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-  });
+const uploadsUrl = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}/uploads`;
+
+export const listUploads = async (workspace: string) =>
+  (await httpClient.get<UploadSession[]>(uploadsUrl(workspace))).data;
+
+export const createUpload = async (workspace: string, files: UploadFile[]) =>
+  (await httpClient.post<UploadSession>(uploadsUrl(workspace), { files })).data;
+
+export const getUpload = async (workspace: string, id: string) =>
+  (await httpClient.get<UploadSession>(`${uploadsUrl(workspace)}/${id}`)).data;
+
+export const putUploadChunk = async (workspace: string, id: string, file: number, chunk: number, data: Blob, digest: string) =>
+  (await httpClient.put<UploadSession>(`${uploadsUrl(workspace)}/${id}/files/${file}/chunks/${chunk}`, data, {
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Chunk-SHA256': digest },
+  })).data;
+
+export const completeUpload = async (workspace: string, id: string) =>
+  (await httpClient.post<UploadSession>(`${uploadsUrl(workspace)}/${id}/complete`)).data;
+
+export const cancelUpload = async (workspace: string, id: string) => {
+  await httpClient.delete(`${uploadsUrl(workspace)}/${id}`);
 };
 
 export const startSimulator = async (workspaceName: string, versionID: string) => {

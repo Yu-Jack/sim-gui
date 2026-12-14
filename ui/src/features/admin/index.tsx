@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Eye } from 'lucide-react';
 import { httpClient } from '../../api/http';
 import { formatBytes } from '../../utils/format';
 
@@ -257,7 +259,19 @@ export default function Admin() {
                   <div key={workspace.name}>
                     <Row
                       prefix={branch(lastWorkspace)}
-                      label={workspace.name}
+                      label={
+                        <span className="inline-flex items-center gap-2">
+                          <span>{workspace.name}</span>
+                          <Link
+                            to={`/admin/users/${encodeURIComponent(user.user)}/workspaces/${encodeURIComponent(workspace.name)}`}
+                            aria-label={`View ${workspace.name} workspace for ${user.login || user.user} in read-only mode`}
+                            className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-sans text-xs font-medium text-indigo-700 hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            View
+                          </Link>
+                        </span>
+                      }
                       right={
                         <span className="text-sm text-gray-600">
                           {count === null ? 'running: unknown' : `${count} running`}

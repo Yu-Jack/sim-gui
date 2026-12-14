@@ -12,6 +12,7 @@ interface VersionListProps {
   workspace: Workspace;
   statuses: Record<string, SimulatorStatus>;
   capabilities: ServerCapabilities | null;
+  readOnly?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -19,6 +20,7 @@ export const VersionList: React.FC<VersionListProps> = ({
   workspace,
   statuses,
   capabilities,
+  readOnly = false,
   onRefresh,
 }) => {
   const [loading, setLoading] = useState<Record<string, string | null>>({}); // versionID -> action ('start', 'stop', 'delete')
@@ -200,17 +202,17 @@ export const VersionList: React.FC<VersionListProps> = ({
                     <p>
                       Uploaded {new Date(version.createdAt).toLocaleDateString()}
                     </p>
-                    <button
+                    {!readOnly && <button
                       onClick={() => handleDelete(version.id)}
                       className="text-red-600 hover:text-red-900 p-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Delete Version"
                       disabled={!!isLoading}
                     >
                       {isLoading === 'delete' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
-                    </button>
+                    </button>}
                   </div>
                 </div>
-                <div className="mt-4 flex items-center space-x-4">
+                {!readOnly && <div className="mt-4 flex items-center space-x-4">
                   {isActive ? (
                     <button
                       onClick={() => handleStop(version.id)}
@@ -292,7 +294,7 @@ export const VersionList: React.FC<VersionListProps> = ({
                     {isLoading === 'clean' ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Eraser className="h-4 w-4 mr-1" />}
                     Clean Image
                   </button>
-                </div>
+                </div>}
               </div>
             </li>
           );

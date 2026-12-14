@@ -40,6 +40,7 @@ interface WorkspaceSidebarProps {
   activeModule: DiagnosticModule;
   versionCount: number;
   runningCount: number | null;
+  readOnly?: boolean;
   onSelect: (tab: WorkspaceTab, module?: DiagnosticModule) => void;
 }
 
@@ -58,6 +59,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   activeModule,
   versionCount,
   runningCount,
+  readOnly = false,
   onSelect,
 }) => {
   const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
@@ -129,6 +131,13 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     },
   ];
 
+  const visibleGroups = readOnly
+    ? groups.map((group) => ({
+        ...group,
+        items: group.items.filter((item) => item.id !== 'upload' && item.id !== 'explorer'),
+      }))
+    : groups;
+
   const isItemActive = (item: NavItem): boolean => {
     if (item.tab !== activeTab) return false;
     if (item.tab === 'diagnostics') {
@@ -137,7 +146,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     return true;
   };
 
-  const activeItem = groups.flatMap((g) => g.items).find(isItemActive) ?? groups[0].items[0];
+  const activeItem = visibleGroups.flatMap((g) => g.items).find(isItemActive) ?? visibleGroups[0].items[0];
   const ActiveIcon = activeItem.icon;
 
   const handleItemClick = (item: NavItem) => {
@@ -168,7 +177,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
         {mobileOpen && (
           <nav className="border-t border-gray-200 px-3 py-3 space-y-4" aria-label="Workspace Navigation">
-            {groups.map((group) => (
+            {visibleGroups.map((group) => (
               <div key={group.id}>
                 <div className="px-2 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
                   {group.label}
@@ -208,7 +217,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         aria-label="Workspace Navigation"
       >
         <nav className="flex-1 overflow-y-auto px-2 py-4 space-y-4">
-          {groups.map((group, groupIdx) => (
+          {visibleGroups.map((group, groupIdx) => (
             <div
               key={group.id}
               className={groupIdx > 0 ? 'pt-3 border-t border-gray-100' : ''}

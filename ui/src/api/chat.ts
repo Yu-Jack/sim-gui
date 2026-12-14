@@ -6,6 +6,46 @@ export type ChatEvent =
   | { type: 'done' }
   | { type: 'error'; message: string };
 
+export interface ChatScope {
+  apiBase: string;
+  storageKey: string;
+  promptContext: string;
+}
+
+function decodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function getChatScope(pathname: string): ChatScope {
+  const adminMatch = pathname.match(/^\/admin\/users\/([^/]+)\/workspaces\/([^/]+)(?:\/|$)/);
+  if (adminMatch) {
+    const owner = decodeSegment(adminMatch[1]);
+    const workspace = decodeSegment(adminMatch[2]);
+    const apiBase = `/api/admin/users/${encodeURIComponent(owner)}/workspaces/${encodeURIComponent(workspace)}`;
+    return {
+      apiBase,
+      storageKey: `sim-gui:chat:admin:${owner}:${workspace}`,
+      promptContext: `You are assisting an administrator in read-only view of workspace "${workspace}" owned by GitHub user ${owner}. Analyze only this workspace. Do not suggest making changes or exporting credentials.`,
+    };
+  }
+  const sharedMatch = pathname.match(/^\/shared\/([^/]+)\/workspaces\/([^/]+)(?:\/|$)/);
+  if (sharedMatch) {
+    const owner = decodeSegment(sharedMatch[1]);
+    const workspace = decodeSegment(sharedMatch[2]);
+    const apiBase = `/api/shared/users/${encodeURIComponent(owner)}/workspaces/${encodeURIComponent(workspace)}`;
+    return {
+      apiBase,
+      storageKey: `sim-gui:chat:shared:${owner}:${workspace}`,
+      promptContext: `You are assisting a user in read-only view of workspace "${workspace}" owned by GitHub user ${owner}. Analyze only this shared workspace. Do not suggest making changes or exporting credentials.`,
+    };
+  }
+  return { apiBase: '/api', storageKey: 'sim-gui:chat', promptContext: '' };
+}
+
 async function checkResponse(response: Response): Promise<void> {
   if (!response.ok) {
     const message = await response.text();
@@ -13,8 +53,8 @@ async function checkResponse(response: Response): Promise<void> {
   }
 }
 
-export async function createChatSession(signal: AbortSignal): Promise<string> {
-  const response = await fetch(`${API_BASE}/chat/sessions`, {
+export async function createChatSession(signal: AbortSignal, apiBase = API_BASE): Promise<string> {
+  const response = await fetch(`${apiBase}/chat/sessions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal,
   });
   await checkResponse(response);
@@ -22,15 +62,16 @@ export async function createChatSession(signal: AbortSignal): Promise<string> {
   return result.id;
 }
 
-export async function deleteChatSession(id: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteChatSession(id: string, apiBase = API_BASE): Promise<void> {
+  const response = await fetch(`${apiBase}/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (response.status !== 404) await checkResponse(response);
 }
 
 export async function sendChatMessage(
   id: string, text: string, signal: AbortSignal, onEvent: (event: ChatEvent) => void,
+  apiBase = API_BASE,
 ): Promise<void> {
-  const response = await fetch(`${API_BASE}/chat/sessions/${encodeURIComponent(id)}/messages`, {
+  const response = await fetch(`${apiBase}/chat/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal,
   });
   if (response.status === 404) throw new Error('The conversation has expired');

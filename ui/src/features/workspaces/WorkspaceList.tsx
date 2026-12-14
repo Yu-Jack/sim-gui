@@ -7,6 +7,7 @@ import type { SimulatorStatus, Workspace } from '../../types';
 import { getWorkspaceDisplayName, getWorkspaceEditableName } from '../../utils/workspace';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { SharedWorkspacesSection } from './SharedWorkspacesSection';
 
 export const WorkspaceList: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -381,6 +382,8 @@ export const WorkspaceList: React.FC = () => {
           </div>
         </div>
       )}
+
+      <SharedWorkspacesSection />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {loadError ? (

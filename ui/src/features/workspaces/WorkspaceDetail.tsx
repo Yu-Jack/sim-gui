@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { Pencil, Trash2, Loader2, Download, Copy, ChevronDown } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Eye, Pencil, Trash2, Loader2, Download, Copy, ChevronDown, Share2 } from 'lucide-react';
 import { getWorkspace, getSimulatorStatus, renameWorkspace, cleanAllWorkspaceImages, getWorkspaceKubeconfigUrl, getApiOrigin, getServerCapabilities } from '../../api';
 import type { ServerCapabilities } from '../../api';
 import type {
@@ -21,6 +21,7 @@ import NodeExplorer from '../node-explorer';
 import { Diagnostics } from '../diagnostics';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { ShareWorkspaceDialog } from './ShareWorkspaceDialog';
 
 const VALID_TABS = new Set<WorkspaceTab>(['upload', 'versions', 'search', 'explorer', 'diagnostics']);
 
@@ -36,7 +37,8 @@ const VALID_MODULES = new Set<DiagnosticModule>([
 ]);
 
 export const WorkspaceDetail: React.FC = () => {
-  const { name } = useParams<{ name: string }>();
+  const { name, user, owner } = useParams<{ name: string; user: string; owner: string }>();
+  const readOnly = Boolean(user || owner);
   const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -47,7 +49,8 @@ export const WorkspaceDetail: React.FC = () => {
   const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
 
   const rawTab = searchParams.get('tab') as WorkspaceTab | null;
-  const activeTab: WorkspaceTab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'versions';
+  const activeTab: WorkspaceTab = rawTab && VALID_TABS.has(rawTab) &&
+    (!readOnly || rawTab !== 'upload' && rawTab !== 'explorer') ? rawTab : 'versions';
 
   const rawModule = searchParams.get('module') as DiagnosticModule | null;
   const activeModule: DiagnosticModule = rawModule && VALID_MODULES.has(rawModule) ? rawModule : 'overview';
@@ -98,6 +101,7 @@ export const WorkspaceDetail: React.FC = () => {
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [showCopyMenu, setShowCopyMenu] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
+  const [showShareDialog, setShowShareDialog] = useState(false);
   const copyMenuRef = useRef<HTMLDivElement>(null);
   const { showSuccess, showError } = useToast();
   useEffect(() => {
@@ -271,6 +275,8 @@ export const WorkspaceDetail: React.FC = () => {
         variant={confirmDialog.variant}
       />
 
+      {showShareDialog && <ShareWorkspaceDialog workspace={name} onClose={() => setShowShareDialog(false)} />}
+
       {showRenameModal && (
         <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg p-6 max-w-md w-full">
@@ -312,17 +318,32 @@ export const WorkspaceDetail: React.FC = () => {
           activeModule={activeModule}
           versionCount={workspace.versions.length}
           runningCount={runningCount}
+          readOnly={readOnly}
           onSelect={handleNavigate}
         />
-
         <div className="flex-1 min-w-0 w-full">
           <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14 space-y-6">
+            {readOnly && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                <div className="flex items-center gap-2">
+                  <Eye className="h-4 w-4 flex-shrink-0" />
+                  <span>
+                    <strong>{user ? 'Admin' : 'Shared'} read-only view</strong>
+                    {' · '}Viewing {user || owner}'s workspace. Changes and kubeconfig exports are disabled.
+                  </span>
+                </div>
+                <Link to={user ? '/admin' : '/'} className="inline-flex items-center gap-1 font-medium text-amber-900 underline-offset-2 hover:underline">
+                  <ArrowLeft className="h-4 w-4" />
+                  {user ? 'Administration' : 'Workspaces'}
+                </Link>
+              </div>
+            )}
             <div className="flex flex-wrap justify-between items-center gap-4">
               <div className="flex items-center gap-3">
                 <h1 className="text-2xl font-semibold text-gray-900">
                   Workspace: {getWorkspaceDisplayName(workspace)}
                 </h1>
-                <button
+                {!readOnly && <button
                   onClick={() => {
                     setRenameValue(getWorkspaceEditableName(workspace));
                     setShowRenameModal(true);
@@ -330,9 +351,16 @@ export const WorkspaceDetail: React.FC = () => {
                   className="p-1 text-gray-400 hover:text-indigo-600 transition-colors"
                 >
                   <Pencil className="h-5 w-5" />
-                </button>
+                </button>}
               </div>
-              <div className="flex gap-3">
+              {!readOnly && <div className="flex gap-3">
+                {capabilities?.authMode === 'oauth' && (
+                  <button type="button" onClick={() => setShowShareDialog(true)}
+                    className="inline-flex items-center px-4 py-2 border border-slate-300 text-sm font-medium rounded-md text-slate-700 bg-white hover:bg-slate-50">
+                    <Share2 className="h-4 w-4 mr-2" />
+                    Share
+                  </button>
+                )}
                 <div className="relative" ref={copyMenuRef}>
                   <button
                     onClick={() => setShowCopyMenu(!showCopyMenu)}
@@ -396,10 +424,10 @@ export const WorkspaceDetail: React.FC = () => {
                   {isCleaning ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Trash2 className="h-4 w-4 mr-2" />}
                   {isCleaning ? 'Cleaning...' : 'Clean All Images'}
                 </button>
-              </div>
+              </div>}
             </div>
 
-            {activeTab === 'upload' && (
+            {!readOnly && activeTab === 'upload' && (
               <UploadArea key={name} workspaceName={name} onUploadComplete={() => {
                 loadWorkspace();
                 handleNavigate('versions');
@@ -411,6 +439,7 @@ export const WorkspaceDetail: React.FC = () => {
                 workspace={workspace}
                 statuses={statuses}
                 capabilities={capabilities}
+                readOnly={readOnly}
                 onRefresh={async () => {
                   await loadStatuses();
                   await loadWorkspace();

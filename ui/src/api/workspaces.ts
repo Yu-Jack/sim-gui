@@ -1,5 +1,5 @@
 import type { SimulatorStatus, Workspace } from '../types';
-import { httpClient } from './http';
+import { httpClient, workspaceApiPath } from './http';
 
 export const getWorkspaces = async () => {
   const response = await httpClient.get<Workspace[]>('/workspaces');
@@ -23,6 +23,34 @@ export const getWorkspace = async (name: string) => {
   const response = await httpClient.get<Workspace>(`/workspaces/${name}`);
   return response.data;
 };
+
+export interface ShareRecipient {
+  user: string;
+  login?: string;
+  createdAt: string;
+}
+
+export interface SharedWorkspace {
+  owner: string;
+  ownerLogin?: string;
+  workspace: Workspace;
+  sharedAt: string;
+}
+
+const sharesUrl = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}/shares`;
+
+export const getWorkspaceShares = async (workspace: string) =>
+  (await httpClient.get<ShareRecipient[]>(sharesUrl(workspace))).data;
+
+export const shareWorkspace = async (workspace: string, recipientLogin: string) =>
+  (await httpClient.post<ShareRecipient>(sharesUrl(workspace), { recipientLogin })).data;
+
+export const revokeWorkspaceShare = async (workspace: string, recipient: string) => {
+  await httpClient.delete(`${sharesUrl(workspace)}/${encodeURIComponent(recipient)}`);
+};
+
+export const getSharedWorkspaces = async () =>
+  (await httpClient.get<SharedWorkspace[]>('/shared/workspaces')).data;
 
 export interface UploadFile {
   name: string;
@@ -81,10 +109,10 @@ export const getSimulatorStatus = async (workspaceName: string, versionID: strin
 };
 
 export const getKubeconfigUrl = (workspaceName: string, versionID: string) =>
-  `/api/workspaces/${workspaceName}/versions/${versionID}/kubeconfig`;
+  `/api${workspaceApiPath(`/workspaces/${workspaceName}/versions/${versionID}/kubeconfig`)}`;
 
 export const getWorkspaceKubeconfigUrl = (workspaceName: string) =>
-  `/api/workspaces/${workspaceName}/kubeconfig`;
+  `/api${workspaceApiPath(`/workspaces/${workspaceName}/kubeconfig`)}`;
 
 export const deleteVersion = async (workspaceName: string, versionID: string) => {
   await httpClient.delete(`/workspaces/${workspaceName}/versions/${versionID}`);

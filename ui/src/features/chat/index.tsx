@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Loader2, Maximize2, MessageSquare, MessageSquarePlus, Minimize2, Send, Square, Trash2, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { createChatSession, deleteChatSession, getServerCapabilities, sendChatMessage } from '../../api';
+import { createChatSession, deleteChatSession, getChatScope, getServerCapabilities, sendChatMessage } from '../../api';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -16,19 +16,18 @@ interface SavedChat {
   updatedAt: number;
 }
 
-const STORAGE_KEY = 'sim-gui:chat';
 // The server closes idle sessions after 30 minutes, so older saved chats are stale.
 const SAVED_CHAT_TTL_MS = 30 * 60 * 1000;
 const MAX_CHAT_MESSAGE_BYTES = 32 * 1024;
 const INTERRUPTED = 'Conversation interrupted. Start a new conversation to continue.';
 
-function loadSavedChat(): SavedChat | null {
+function loadSavedChat(storageKey: string): SavedChat | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     const saved: SavedChat = JSON.parse(raw);
     if (typeof saved.id !== 'string' || !Array.isArray(saved.messages) || Date.now() - saved.updatedAt > SAVED_CHAT_TTL_MS) {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(storageKey);
       return null;
     }
     return saved;
@@ -37,17 +36,18 @@ function loadSavedChat(): SavedChat | null {
   }
 }
 
-function saveChat(saved: SavedChat | null) {
+function saveChat(storageKey: string, saved: SavedChat | null) {
   try {
-    if (saved) localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (saved) localStorage.setItem(storageKey, JSON.stringify(saved));
+    else localStorage.removeItem(storageKey);
   } catch (err) {
     console.error('Failed to save chat', err);
   }
 }
 
-export function Chat() {
-  const [saved] = useState(loadSavedChat);
+export function Chat({ pathname }: { pathname: string }) {
+  const scope = getChatScope(pathname);
+  const [saved] = useState(() => loadSavedChat(scope.storageKey));
   // A request that was still running when the page closed ended the server session.
   const interrupted = saved?.busy ?? false;
   const [enabled, setEnabled] = useState(false);
@@ -90,27 +90,35 @@ export function Chat() {
   useEffect(() => {
     if (interrupted && saved) {
       // Delete the dead session so it does not count against the per-user limit.
-      void deleteChatSession(saved.id).catch((err: unknown) => console.error('Failed to close chat session', err));
+      void deleteChatSession(saved.id, scope.apiBase).catch((err: unknown) => console.error('Failed to close chat session', err));
     }
-  }, [interrupted, saved]);
+  }, [interrupted, saved, scope.apiBase]);
 
   useEffect(() => {
     // While a reply streams, the busy marker saved at its start is enough.
     if (busy && busySaved.current) return;
     busySaved.current = busy;
     const id = session.current;
-    if (id && messages.length > 0) saveChat({ id, messages, busy, updatedAt: lastActivity.current });
-    else if (!busy) saveChat(null);
-  }, [messages, busy]);
+    if (id && messages.length > 0) saveChat(scope.storageKey, { id, messages, busy, updatedAt: lastActivity.current });
+    else if (!busy) saveChat(scope.storageKey, null);
+  }, [messages, busy, scope.storageKey]);
 
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => () => {
+    controller.current?.abort();
+    if (scope.apiBase !== '/api') {
+      const id = session.current;
+      session.current = null;
+      saveChat(scope.storageKey, null);
+      if (id) void deleteChatSession(id, scope.apiBase).catch((err: unknown) => console.error('Failed to close scoped chat session', err));
+    }
+  }, [scope.apiBase, scope.storageKey]);
 
   function closeSession() {
     controller.current?.abort();
     controller.current = null;
     const id = session.current;
     session.current = null;
-    if (id) void deleteChatSession(id).catch((err: unknown) => console.error('Failed to close chat session', err));
+    if (id) void deleteChatSession(id, scope.apiBase).catch((err: unknown) => console.error('Failed to close chat session', err));
   }
 
   function submitOnEnter(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -124,7 +132,8 @@ export function Chat() {
     event.preventDefault();
     const text = input.trim();
     if (!text || busy) return;
-    if (new TextEncoder().encode(JSON.stringify({ text })).byteLength > MAX_CHAT_MESSAGE_BYTES) {
+    const promptText = scope.promptContext ? `${scope.promptContext}\n\nUser question: ${text}` : text;
+    if (new TextEncoder().encode(JSON.stringify({ text: promptText })).byteLength > MAX_CHAT_MESSAGE_BYTES) {
       setError('Message (including the reference) exceeds the 32 KiB limit. Shorten the question or reference.');
       return;
     }
@@ -139,14 +148,14 @@ export function Chat() {
     setStatus('Connecting...');
     setMessages((old) => [...(session.current ? old : []), { role: 'user', text }, { role: 'assistant', text: '' }]);
     try {
-      const id = session.current ?? await createChatSession(abort.signal);
+      const id = session.current ?? await createChatSession(abort.signal, scope.apiBase);
       if (controller.current !== abort) {
-        void deleteChatSession(id).catch((err: unknown) => console.error('Failed to close chat session', err));
+        void deleteChatSession(id, scope.apiBase).catch((err: unknown) => console.error('Failed to close chat session', err));
         return;
       }
       session.current = id;
       setStatus('Thinking...');
-      await sendChatMessage(id, text, abort.signal, (message) => {
+      await sendChatMessage(id, promptText, abort.signal, (message) => {
         if (controller.current !== abort) return;
         if (message.type === 'delta') {
           setStatus('');
@@ -155,7 +164,7 @@ export function Chat() {
         } else if (message.type === 'tool') {
           setStatus(`Running ${message.name}...`);
         }
-      });
+      }, scope.apiBase);
     } catch (err) {
       if (controller.current !== abort) return;
       const cancelled = abort.signal.aborted;
@@ -175,7 +184,7 @@ export function Chat() {
 
   function clearConversation() {
     closeSession();
-    saveChat(null);
+    saveChat(scope.storageKey, null);
     setMessages([]);
     setError('');
     setInput('');
@@ -236,7 +245,10 @@ export function Chat() {
           <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
             <div>
               <h2 className="text-sm font-semibold text-gray-900">AI Assistant</h2>
-              <p className="text-xs text-gray-500">Read-only diagnostics · Saved in this browser for 30 minutes</p>
+              <p className="text-xs text-gray-500">
+                {scope.promptContext ? 'Scoped read-only analysis · ' : 'Read-only diagnostics · '}
+                Saved in this browser for 30 minutes
+              </p>
             </div>
             <div className="flex items-center gap-1">
               <button type="button" onClick={() => setExpanded((value) => !value)}
@@ -255,7 +267,9 @@ export function Chat() {
             </div>
           </div>
           <div ref={scroll} role="log" aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-gray-50 p-4">
-            {messages.length === 0 && <p className="text-sm text-gray-500">Ask about your workspaces or a diagnostic finding.</p>}
+            {messages.length === 0 && <p className="text-sm text-gray-500">
+              {scope.promptContext ? 'Ask about this workspace or a diagnostic finding.' : 'Ask about your workspaces or a diagnostic finding.'}
+            </p>}
             {messages.map((message, index) => {
               const isStreaming = busy && index === messages.length - 1;
               return (

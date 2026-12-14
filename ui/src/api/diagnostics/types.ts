@@ -1,4 +1,4 @@
-import { API_BASE, getApiOrigin, httpClient } from '../http';
+import { API_BASE, getApiOrigin, httpClient, workspaceApiPath } from '../http';
 
 export type DiagnosticSeverity = 'critical' | 'warning' | 'info';
 export type HealthStatus = 'healthy' | 'degraded' | 'critical' | 'unknown';
@@ -78,7 +78,7 @@ export interface DiagnosticReport<T = unknown> {
 }
 
 export const diagnosticPath = (workspaceName: string, versionID: string, module: string) =>
-  `/workspaces/${encodeURIComponent(workspaceName)}/versions/${encodeURIComponent(versionID)}/diagnostics/${module}`;
+  workspaceApiPath(`/workspaces/${encodeURIComponent(workspaceName)}/versions/${encodeURIComponent(versionID)}/diagnostics/${module}`);
 
 export const fetchDiagnostic = async <T>(
   workspaceName: string,

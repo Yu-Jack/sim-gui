@@ -30,7 +30,6 @@ type Service struct {
 	Docker           *docker.Client
 	Runtime          simruntime.Runtime
 	Kubernetes       *simruntime.Kubernetes
-	CodeServerSecret string
 	EditorProjectDir string
 	Updater          *updater.Updater
 	ExecCache        *executor.ExecCache
@@ -49,7 +48,7 @@ type Service struct {
 func (s *Service) Scoped(st store.Storage, dataDir, userKey string, restrictImportPaths bool) *Service {
 	scoped := &Service{
 		Store: st, DataDir: dataDir, UserKey: userKey, Docker: s.Docker,
-		Runtime: s.Runtime, Kubernetes: s.Kubernetes, CodeServerSecret: s.CodeServerSecret,
+		Runtime: s.Runtime, Kubernetes: s.Kubernetes,
 		EditorProjectDir: filepath.Join(s.DataDir, "code-server-project"),
 		Updater:          s.Updater, RestrictImportPaths: restrictImportPaths,
 	}
@@ -127,17 +126,13 @@ func NewWithRuntime(st store.Storage, dataDir string, upd *updater.Updater, runt
 	case "docker":
 		return New(st, dataDir, upd)
 	case "kubernetes":
-		secret := strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_SECRET"))
-		if secret == "" {
-			return nil, fmt.Errorf("SIM_GUI_CODE_SERVER_SECRET is required in Kubernetes mode")
-		}
 		rt, err := simruntime.NewInCluster(context.Background(), dataDir)
 		if err != nil {
 			return nil, err
 		}
 		return &Service{
 			Store: st, DataDir: dataDir, Runtime: rt, Kubernetes: rt,
-			CodeServerSecret: secret, Updater: upd,
+			Updater:   upd,
 			ExecCache: executor.NewExecCache(ParseExecCacheMaxBytes()),
 		}, nil
 	default:

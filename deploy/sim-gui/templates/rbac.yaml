@@ -34,10 +34,6 @@ rules:
     resources: ["persistentvolumeclaims"]
     resourceNames: [{{ printf "%s-data" (include "sim-gui.name" .) | quote }}]
     verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    resourceNames: [{{ required "codeServer.existingSecret is required" .Values.codeServer.existingSecret | quote }}]
-    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

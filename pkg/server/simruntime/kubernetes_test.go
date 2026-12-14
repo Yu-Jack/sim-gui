@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,7 +28,7 @@ func testKubernetes(t *testing.T) (*Kubernetes, *fake.Clientset, string) {
 	client := fake.NewSimpleClientset()
 	rt, err := NewKubernetes(client, nil, KubernetesConfig{
 		Namespace: "default", ClaimName: "example-data", DataDir: dataDir,
-		NodeName: "node-1", Image: "example/simulator:v1", EditorBasePath: "/editor/",
+		NodeName: "node-1", Image: "example/simulator:v1", EditorBasePath: "/editor/", EditorOAuthEnabled: true,
 		SimulatorDomain: "example.com", SimulatorEntryPoint: "websecure", SimulatorIngressClass: "traefik",
 		RouteClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 	})
@@ -301,46 +302,76 @@ func TestKubernetesEndpointRejectsChangedService(t *testing.T) {
 	}
 }
 
-func TestKubernetesCodeServerRequiresPassword(t *testing.T) {
-	ctx := context.Background()
+func TestKubernetesCodeServerRequiresOAuthIngress(t *testing.T) {
 	rt, client, _ := testKubernetes(t)
-	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil {
-		t.Fatal("expected missing secret error")
+	rt.config.EditorOAuthEnabled = false
+	if _, err := rt.StartCodeServer(context.Background()); err == nil || !strings.Contains(err.Error(), "OAuth") {
+		t.Fatalf("editor without OAuth must be rejected: %v", err)
 	}
-	if _, err := client.CoreV1().Secrets("default").Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "editor-password"}, Data: map[string][]byte{"password": {}},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
+	if _, err := NewKubernetes(rt.client, nil, rt.config); err == nil || !strings.Contains(err.Error(), "OAuth") {
+		t.Fatalf("editor configuration without OAuth must be rejected: %v", err)
 	}
-	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil {
-		t.Fatal("expected empty password error")
-	}
-}
-
-func TestKubernetesCodeServerUsesIngressPath(t *testing.T) {
-	ctx := context.Background()
-	rt, client, _ := testKubernetes(t)
-	if _, err := client.CoreV1().Secrets("default").Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "editor-password"}, Data: map[string][]byte{"password": []byte("example")},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	client.PrependReactor("get", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("stop after service creation")
-	})
-	_, _ = rt.StartCodeServer(ctx, "editor-password")
-	services, err := client.CoreV1().Services("default").List(ctx, metav1.ListOptions{})
-	if err == nil && len(services.Items) == 1 && services.Items[0].Spec.Type != corev1.ServiceTypeClusterIP {
-		t.Fatalf("editor service must not expose a NodePort: %+v", services.Items[0].Spec)
-	}
+	rt.config.EditorOAuthEnabled = true
 	rt.config.EditorBasePath = ""
-	if _, err := rt.StartCodeServer(ctx, "editor-password"); err == nil || !strings.Contains(err.Error(), "Ingress") {
+	if _, err := rt.StartCodeServer(context.Background()); err == nil || !strings.Contains(err.Error(), "Ingress") {
 		t.Fatalf("editor without Ingress must be rejected: %v", err)
+	}
+	if len(client.Actions()) != 0 {
+		t.Fatalf("disabled editor must not create Kubernetes resources: %v", client.Actions())
 	}
 	config := rt.config
 	config.EditorBasePath = "//example.com/"
 	if _, err := NewKubernetes(rt.client, nil, config); err == nil {
 		t.Fatal("expected invalid editor base path to be rejected")
+	}
+}
+
+func TestKubernetesCodeServerDeploymentUsesOAuthInsteadOfPassword(t *testing.T) {
+	rt, _, _ := testKubernetes(t)
+	container := rt.codeServerDeployment().Spec.Template.Spec.Containers[0]
+	if len(container.Args) < 2 || container.Args[0] != "--auth" || container.Args[1] != "none" {
+		t.Fatalf("editor must use OAuth at the ingress instead of a password: %v", container.Args)
+	}
+	for _, env := range container.Env {
+		if env.Name == "PASSWORD" || env.Name == "HASHED_PASSWORD" {
+			t.Fatalf("editor must not require a password: %+v", env)
+		}
+	}
+	if len(container.VolumeMounts) != 1 || container.VolumeMounts[0].MountPath != "/home/coder/project" ||
+		container.VolumeMounts[0].SubPath != "code-server-project" {
+		t.Fatalf("shared editor project mount changed: %+v", container.VolumeMounts)
+	}
+}
+
+func TestKubernetesCodeServerCreatesPrivateServiceWithoutSecret(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to set the editor volume ownership")
+	}
+	rt, client, _ := testKubernetes(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := rt.StartCodeServer(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected readiness timeout after creating resources, got %v", err)
+	}
+	service, err := client.CoreV1().Services("default").Get(context.Background(), rt.objectName(editorInstance), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.Spec.Type != corev1.ServiceTypeClusterIP {
+		t.Fatalf("editor service must be ClusterIP: %s", service.Spec.Type)
+	}
+	deployment, err := client.AppsV1().Deployments("default").Get(context.Background(), rt.objectName(editorInstance), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := deployment.Spec.Template.Spec.Containers[0].Args
+	if len(args) < 2 || args[0] != "--auth" || args[1] != "none" {
+		t.Fatalf("unexpected editor authentication: %v", args)
+	}
+	for _, action := range client.Actions() {
+		if action.GetResource().Resource == "secrets" {
+			t.Fatalf("editor must not access a password Secret: %v", action)
+		}
 	}
 }
 

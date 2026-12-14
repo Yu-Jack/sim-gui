@@ -69,6 +69,7 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 		Namespace: namespace, ClaimName: claimName, DataDir: dataDir,
 		NodeName: pod.Spec.NodeName, Image: image,
 		EditorBasePath:        strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
+		EditorOAuthEnabled:    strings.TrimSpace(os.Getenv("SIM_GUI_AUTH_MODE")) == "oauth",
 		SimulatorDomain:       strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_DOMAIN")),
 		SimulatorEntryPoint:   strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_ENTRYPOINT")),
 		SimulatorIngressClass: strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_INGRESS_CLASS")),

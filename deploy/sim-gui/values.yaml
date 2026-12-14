@@ -15,9 +15,6 @@ simulatorIngress:
   entryPoint: websecure
   ingressClass: traefik
 
-codeServer:
-  existingSecret: sim-gui-editor
-
 persistence:
   storageClass: harvester-longhorn
   size: 20Gi

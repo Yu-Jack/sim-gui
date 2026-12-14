@@ -176,21 +176,11 @@ separate data; local auth mode uses a shared `local` scope.
    Configure registry pull credentials on the cluster separately if the images
    are private; `docker login` only authenticates the local build/push.
 
-2. Create the namespace and code-server password Secret. Store a non-empty
-   password in a private file **without a trailing newline**, outside the
-   repository, then create the Secret:
+2. Create the namespace:
 
    ```bash
    kubectl create namespace sim-gui
-   kubectl -n sim-gui create secret generic sim-gui-editor \
-     --from-file=password=/path/to/password-file
    ```
-
-   The file contains just the password, not `password=...`. Use a different
-   Secret name with `--set-string codeServer.existingSecret=NAME` if needed.
-   The Secret must already exist in the release namespace before the editor
-   starts. If changing the password later, update the Secret and restart the
-   editor Pod so it receives the new value.
 
 3. Set `domain` in [values.yaml](sim-gui/values.yaml) to a domain with
    wildcard DNS pointing at the Traefik entrypoint; the default
@@ -206,9 +196,11 @@ separate data; local auth mode uses a shared `local` scope.
    `ingress.annotations` if your controller uses different settings. Simulator
    hostnames also use `domain`, so its wildcard DNS must cover them.
 
-4. Optional: enable GitHub login for the Ingress. Register a GitHub OAuth App
-   with the callback `https://sim-gui.<domain>/oauth2/callback`. Before installing,
-   prepare the example files in [github-oauth-data/](sim-gui/github-oauth-data/):
+4. Enable GitHub login for the Ingress to use the editor. Without OAuth the
+   application can still run, but the editor is unavailable. Register a GitHub
+   OAuth App with the callback `https://sim-gui.<domain>/oauth2/callback`.
+   Before installing, prepare the example files in
+   [github-oauth-data/](sim-gui/github-oauth-data/):
 
    - `client-id.example`: template for the GitHub OAuth App client ID.
    - `client-secret.example`: template for the GitHub OAuth App client secret.
@@ -412,7 +404,7 @@ maintain image versions appropriate for your environment.
   `--set ingress.enabled=false`, then run
   `kubectl -n sim-gui port-forward service/sim-gui 8080:8080` and open
   `http://localhost:8080`. The Node Explorer editor is served through Ingress
-  at `/editor/`, so it is unavailable without Ingress.
+  at `/editor/`, so it is unavailable without both Ingress and OAuth.
 - For remote MCP imports from a client computer, use the local
   `sim-cli mcp-bridge` as described in the [MCP guide](../README.md#import-local-bundles-into-a-remote-server).
   Direct HTTP MCP import paths are on the server, not the client. When OAuth
@@ -445,12 +437,17 @@ volume may remain attached to the old node.
 
 **Security:** OAuth is disabled by default. In OAuth mode the backend verifies
 sessions even for direct Service/Pod requests, except for the explicitly
-enabled unauthenticated MCP bypass. Restrict the cluster network and
-Kubernetes API to trusted users. The shared editor still permits users to read
-one another's files, and its open-file operation may target any active shared
-editor window; directories do not provide tenant security. The editor
-continues to require its password. Simulator TCP routes bypass website OAuth and authenticate clients
-with simulator certificates; SNI is routing, not authorization.
+enabled unauthenticated MCP bypass. The shared editor has no password and
+requires OAuth at the Ingress, but its ClusterIP Service and Pod do not perform
+authentication. Restrict direct cluster network access to the editor Service
+and Pod, and restrict Kubernetes API access (including port-forward and exec)
+to trusted users. The shared editor permits authenticated users to read and
+modify one another's files, and its open-file operation may target any active
+shared editor window; directories do not provide tenant security. Opening an
+editor initially selects the current user's requested workspace and version,
+not all of their workspaces. Simulator TCP routes bypass website OAuth and
+authenticate clients with simulator certificates; SNI is routing, not
+authorization.
 
 User data is stored in `/data/users/<user-key>/`; editor files are under
 `/data/code-server-project/<user-key>/<workspace>/<version>/`.

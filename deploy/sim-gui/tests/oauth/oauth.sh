@@ -41,6 +41,11 @@ if grep -Fq 'kind: ConfigMap' <<< "$disabled"; then
   echo "OAuth allowlist ConfigMap exists when OAuth is disabled" >&2
   exit 1
 fi
+if [ -n "$(document Ingress sim-gui-editor <<< "$disabled")" ] ||
+   grep -Fq 'SIM_GUI_CODE_SERVER_BASE_PATH' <<< "$disabled"; then
+  echo "Editor must not be exposed or enabled without OAuth" >&2
+  exit 1
+fi
 
 enabled="$(helm "${base[@]}" "${oauth[@]}")"
 main="$(document Ingress sim-gui <<< "$enabled")"
@@ -76,6 +81,12 @@ contains "$api_middleware" 'X-Auth-Request-User'
 contains "$server_deployment" 'name: SIM_GUI_AUTH_MODE'
 contains "$server_deployment" 'value: "oauth"'
 contains "$server_deployment" 'name: SIM_GUI_OAUTH_AUTH_URL'
+contains "$server_deployment" $'name: SIM_GUI_CODE_SERVER_BASE_PATH\n              value: /editor/'
+if grep -Fq 'SIM_GUI_CODE_SERVER_SECRET' <<< "$enabled" ||
+   grep -Fq 'resources: ["secrets"]' <<< "$enabled"; then
+  echo "Editor password configuration and Secret access must not be required" >&2
+  exit 1
+fi
 contains "$server_deployment" 'name: SIM_GUI_SIMULATOR_DOMAIN'
 contains "$server_deployment" 'name: SIM_GUI_SIMULATOR_ENTRYPOINT'
 contains "$server_deployment" $'name: SIM_GUI_SIMULATOR_INGRESS_CLASS\n              value: "traefik"'

@@ -21,19 +21,9 @@ func (k *Kubernetes) CodeServerProjectDir() string {
 	return filepath.Join(k.config.DataDir, "code-server-project")
 }
 
-func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (string, error) {
-	if k.config.EditorBasePath == "" {
-		return "", fmt.Errorf("the editor requires Ingress; enable it in the Helm release")
-	}
-	if secretName == "" {
-		return "", fmt.Errorf("code-server password secret is required")
-	}
-	secret, err := k.client.CoreV1().Secrets(k.config.Namespace).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		return "", fmt.Errorf("get code-server password secret: %w", err)
-	}
-	if len(secret.Data["password"]) == 0 {
-		return "", fmt.Errorf("code-server password secret must contain a non-empty password key")
+func (k *Kubernetes) StartCodeServer(ctx context.Context) (string, error) {
+	if k.config.EditorBasePath == "" || !k.config.EditorOAuthEnabled {
+		return "", fmt.Errorf("the editor requires OAuth and Ingress; enable them in the Helm release")
 	}
 	projectDir := k.CodeServerProjectDir()
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
@@ -59,39 +49,7 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 			return "", err
 		}
 	}
-	one := int32(1)
-	desired := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: objectName, Namespace: k.config.Namespace, Labels: labels, Annotations: annotations},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: &one,
-			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
-			Selector: &metav1.LabelSelector{MatchLabels: labels},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeName:                     k.config.NodeName,
-					AutomountServiceAccountToken: boolPtr(false),
-					Containers: []corev1.Container{{
-						Name: "editor", Image: "codercom/code-server:latest",
-						SecurityContext: &corev1.SecurityContext{RunAsUser: int64Ptr(1000), RunAsGroup: int64Ptr(1000), AllowPrivilegeEscalation: boolPtr(false)},
-						Args:            []string{"--auth", "password", "--bind-addr", "0.0.0.0:8080", "/home/coder/project"},
-						Env: []corev1.EnvVar{{Name: "PASSWORD", ValueFrom: &corev1.EnvVarSource{
-							SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}, Key: "password"},
-						}}},
-						Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}},
-						ReadinessProbe: &corev1.Probe{
-							ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(8080)}},
-							PeriodSeconds: 2,
-						},
-						VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/home/coder/project", SubPath: "code-server-project"}},
-					}},
-					Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
-						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: k.config.ClaimName},
-					}}},
-				},
-			},
-		},
-	}
+	desired := k.codeServerDeployment()
 	deployments := k.client.AppsV1().Deployments(k.config.Namespace)
 	current, err := deployments.Get(ctx, objectName, metav1.GetOptions{})
 	switch {
@@ -105,7 +63,7 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 		if err := k.checkOwnership(current.Labels, current.Annotations, editorInstance); err != nil {
 			return "", err
 		}
-		current.Spec.Replicas = &one
+		current.Spec.Replicas = desired.Spec.Replicas
 		current.Spec.Template = desired.Spec.Template
 		if _, err := deployments.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
 			return "", fmt.Errorf("start code-server deployment: %w", err)
@@ -136,6 +94,42 @@ func (k *Kubernetes) StartCodeServer(ctx context.Context, secretName string) (st
 		return "", fmt.Errorf("wait for code-server: %w", err)
 	}
 	return k.config.EditorBasePath, nil
+}
+
+func (k *Kubernetes) codeServerDeployment() *appsv1.Deployment {
+	objectName := k.objectName(editorInstance)
+	labels := k.labels(editorInstance)
+	annotations := map[string]string{claimAnnotation: k.config.ClaimName}
+	one := int32(1)
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: objectName, Namespace: k.config.Namespace, Labels: labels, Annotations: annotations},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &one,
+			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					NodeName:                     k.config.NodeName,
+					AutomountServiceAccountToken: boolPtr(false),
+					Containers: []corev1.Container{{
+						Name: "editor", Image: "codercom/code-server:latest",
+						SecurityContext: &corev1.SecurityContext{RunAsUser: int64Ptr(1000), RunAsGroup: int64Ptr(1000), AllowPrivilegeEscalation: boolPtr(false)},
+						Args:            []string{"--auth", "none", "--bind-addr", "0.0.0.0:8080", "/home/coder/project"},
+						Ports:           []corev1.ContainerPort{{Name: "http", ContainerPort: 8080}},
+						ReadinessProbe: &corev1.Probe{
+							ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(8080)}},
+							PeriodSeconds: 2,
+						},
+						VolumeMounts: []corev1.VolumeMount{{Name: "data", MountPath: "/home/coder/project", SubPath: "code-server-project"}},
+					}},
+					Volumes: []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
+						PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: k.config.ClaimName},
+					}}},
+				},
+			},
+		},
+	}
 }
 
 func int64Ptr(v int64) *int64 { return &v }

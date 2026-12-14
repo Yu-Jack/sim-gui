@@ -36,6 +36,7 @@ type KubernetesConfig struct {
 	NodeName              string
 	Image                 string
 	EditorBasePath        string
+	EditorOAuthEnabled    bool
 	SimulatorDomain       string
 	SimulatorEntryPoint   string
 	SimulatorIngressClass string
@@ -67,6 +68,9 @@ func NewKubernetes(client kubernetes.Interface, restConfig *rest.Config, config 
 	}
 	if config.EditorBasePath != "" && config.EditorBasePath != "/editor/" {
 		return nil, fmt.Errorf("editor base path must be /editor/ when configured")
+	}
+	if config.EditorBasePath != "" && !config.EditorOAuthEnabled {
+		return nil, fmt.Errorf("editor requires OAuth authentication")
 	}
 	config.DataDir = filepath.Clean(config.DataDir)
 	return &Kubernetes{client: client, rest: restConfig, config: config, routes: config.RouteClient}, nil

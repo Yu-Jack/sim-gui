@@ -14,6 +14,7 @@ func TestRemoveCodeServerDirectoryIsScoped(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
+
 		if err := os.WriteFile(filepath.Join(dir, "file"), []byte("example"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -27,5 +28,12 @@ func TestRemoveCodeServerDirectoryIsScoped(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "github-202", "example", "v1", "file")); err != nil {
 		t.Fatalf("other user's editor directory was affected: %v", err)
+	}
+}
+
+func TestCodeServerPathUsesCurrentUser(t *testing.T) {
+	svc := &Service{UserKey: "github-101"}
+	if got := svc.CodeServerPath("example", "v1"); got != "/home/coder/project/github-101/example/v1" {
+		t.Fatalf("unexpected editor folder: %s", got)
 	}
 }

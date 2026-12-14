@@ -28,7 +28,7 @@ func (s *Service) StartKubernetesCodeServer(ctx context.Context) (string, error)
 	if s.Kubernetes == nil {
 		return "", fmt.Errorf("Kubernetes runtime is not initialized")
 	}
-	return s.Kubernetes.StartCodeServer(ctx, s.CodeServerSecret)
+	return s.Kubernetes.StartCodeServer(ctx)
 }
 
 func (s *Service) CodeServerRunning(ctx context.Context) (bool, error) {

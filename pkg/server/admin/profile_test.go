@@ -45,3 +45,18 @@ func TestProfileContainsOnlyIDAndLogin(t *testing.T) {
 		t.Fatalf("profile for a different ID was trusted: %q", got)
 	}
 }
+
+func TestFindUserByLogin(t *testing.T) {
+	root := t.TempDir()
+	RecordLogin(root, "github-7", "example-user")
+	user, ok, err := FindUserByLogin(root, "EXAMPLE-USER")
+	if err != nil || !ok || user != "github-7" {
+		t.Fatalf("FindUserByLogin = %q, %t, %v", user, ok, err)
+	}
+	if _, ok, err := FindUserByLogin(root, "unknown-user"); err != nil || ok {
+		t.Fatalf("unknown login found: %t, %v", ok, err)
+	}
+	if _, ok, err := FindUserByLogin(root, "../outside"); err != nil || ok {
+		t.Fatalf("invalid login found: %t, %v", ok, err)
+	}
+}

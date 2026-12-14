@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -16,7 +17,10 @@ import (
 	"testing"
 
 	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
+	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
+	"github.com/gorilla/websocket"
 )
 
 type identityTransport struct{}
@@ -92,10 +96,11 @@ func testUsers(t *testing.T, root string, allowMCP bool) *userHandlers {
 		t.Fatal(err)
 	}
 	identity.client.Transport = identityTransport{}
+	identity.record = func(user, login string) { adminhandler.RecordLogin(root, user, login) }
 	base := &service.Service{Runtime: &scopedTestRuntime{running: make(map[string]bool)}}
 	return &userHandlers{
 		handlers: make(map[string]http.Handler), root: root, identity: identity, runtime: "docker",
-		base: base, admin: adminhandler.NewHandler(root, base),
+		base: base, admin: adminhandler.NewHandler(root, base), shares: sharestore.NewStore(root),
 	}
 }
 
@@ -198,6 +203,189 @@ func TestScopedRESTAndMCP(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "users", "github-101", "data.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAdminReadOnlyWorkspaceAccess(t *testing.T) {
+	root := t.TempDir()
+	users := testUsers(t, root, false)
+	users.admins = map[string]bool{"github-101": true}
+	targetDir := filepath.Join(root, "users", "github-202")
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	data := `{"example":{"name":"example","versions":[{"id":"v1","type":"support-bundle"}]}}`
+	if err := os.WriteFile(filepath.Join(targetDir, "data.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := requestUser(users, http.MethodGet, "/api/admin/users/github-202/workspaces/example", "session=first", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"example"`) {
+		t.Fatalf("admin read-only workspace view: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/admin/users/github-202/workspaces/example/versions/v1/start"},
+		{http.MethodDelete, "/api/admin/users/github-202/workspaces/example"},
+		{http.MethodGet, "/api/admin/users/github-202/workspaces/example/versions/v1/kubeconfig"},
+		{http.MethodGet, "/api/admin/users/github-202/workspaces/example/uploads"},
+	} {
+		rec := requestUser(users, tc.method, tc.path, "session=first", nil, "")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.path, rec.Code, http.StatusForbidden)
+		}
+	}
+
+	rec = requestUser(users, http.MethodGet, "/api/admin/users/github-202/workspaces/example", "session=second", nil, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin accessed another user's workspace: status %d", rec.Code)
+	}
+
+	runtime := users.base.Runtime.(*scopedTestRuntime)
+	if len(runtime.running) != 0 {
+		t.Fatalf("read-only access changed simulator state: %+v", runtime.running)
+	}
+}
+
+func TestWorkspaceSharingIsReadOnlyAndRevocable(t *testing.T) {
+	root := t.TempDir()
+	users := testUsers(t, root, false)
+	if rec := requestUser(users, http.MethodGet, "/api/workspaces", "session=second", nil, ""); rec.Code != http.StatusOK {
+		t.Fatalf("recipient sign-in: %d %s", rec.Code, rec.Body.String())
+	}
+	ownerDir := filepath.Join(root, "users", "github-101")
+	if err := os.MkdirAll(ownerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"example":{"name":"example","versions":[{"id":"v1","name":"support.zip","type":"support-bundle","path":"/private/extracted","bundlePath":"/private/archive.zip","kubeconfigPath":"/private/kubeconfig"}]}}`
+	if err := os.WriteFile(filepath.Join(ownerDir, "data.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := requestUser(users, http.MethodPost, "/api/workspaces/example/shares", "session=first",
+		strings.NewReader(`{"recipientLogin":"other-user"}`), "application/json")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create share: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestUser(users, http.MethodGet, "/api/shared/workspaces", "session=second", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workspace"`) || strings.Contains(rec.Body.String(), "/private/") {
+		t.Fatalf("shared workspace list: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestUser(users, http.MethodGet, "/api/shared/users/github-101/workspaces/example", "session=second", nil, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"example"`) || strings.Contains(rec.Body.String(), "/private/") {
+		t.Fatalf("shared workspace view: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestUser(users, http.MethodPut, "/api/shared/users/github-101/workspaces/example", "session=second",
+		strings.NewReader(`{"name":"changed"}`), "application/json")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("shared workspace write status = %d, want forbidden", rec.Code)
+	}
+	rec = requestUser(users, http.MethodGet, "/api/shared/users/github-101/workspaces/example/versions/v1/kubeconfig", "session=second", nil, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("shared kubeconfig status = %d, want forbidden", rec.Code)
+	}
+	rec = requestUser(users, http.MethodGet, "/api/shared/users/github-101/workspaces/example/versions/v1/resource-yaml?type=secrets&name=example", "session=second", nil, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("shared Secret YAML status = %d, want forbidden", rec.Code)
+	}
+	rec = requestUser(users, http.MethodPost, "/api/shared/users/github-101/workspaces/example/resource-history", "session=second",
+		strings.NewReader(`{"resource":"default/secrets/example"}`), "application/json")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("shared Secret history status = %d, want forbidden", rec.Code)
+	}
+	upgrader := websocket.Upgrader{}
+	pi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var init struct {
+			Type  string `json:"type"`
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		}
+		if err := conn.ReadJSON(&init); err != nil {
+			return
+		}
+		if init.Type != "init" {
+			t.Errorf("chat initialization message = %q", init.Type)
+			return
+		}
+		hasWorkspaceTool := false
+		for _, tool := range init.Tools {
+			if tool.Name == "sim_list_workspaces" {
+				hasWorkspaceTool = true
+			}
+			if tool.Name == "sim_get_kubeconfig" || tool.Name == "sim_import_bundles" || tool.Name == "sim_start_version" {
+				t.Errorf("unsafe chat tool exposed: %s", tool.Name)
+			}
+		}
+		if !hasWorkspaceTool {
+			t.Error("workspace chat tools were not registered")
+		}
+		_ = conn.WriteJSON(map[string]string{"type": "ready"})
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer pi.Close()
+	users.chat = chat.NewManager("ws" + strings.TrimPrefix(pi.URL, "http"))
+	defer users.chat.Close()
+	rec = requestUser(users, http.MethodPost, "/api/shared/users/github-101/workspaces/example/chat/sessions", "session=second",
+		strings.NewReader(`{}`), "application/json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create shared AI session: %d %s", rec.Code, rec.Body.String())
+	}
+	var session struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || session.ID == "" {
+		t.Fatalf("shared AI session response: %s, %v", rec.Body.String(), err)
+	}
+	rec = requestUser(users, http.MethodDelete, "/api/workspaces/example/shares/github-202", "session=second", nil, "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("recipient revoked another user's share: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestUser(users, http.MethodDelete, "/api/workspaces/example/shares/github-202", "session=first", nil, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("owner revoke: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = requestUser(users, http.MethodGet, "/api/shared/users/github-101/workspaces/example", "session=second", nil, "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("revoked workspace access status = %d", rec.Code)
+	}
+	rec = requestUser(users, http.MethodPost, "/api/shared/users/github-101/workspaces/example/chat/sessions/"+session.ID+"/messages", "session=second",
+		strings.NewReader(`{"text":"inspect"}`), "application/json")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("revoked AI session remained accessible: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminWorkspaceReadOnlyRequestPolicy(t *testing.T) {
+	tests := []struct {
+		method string
+		path   string
+		allow  bool
+	}{
+		{http.MethodGet, "/workspaces/example", true},
+		{http.MethodGet, "/workspaces/example/namespaces", true},
+		{http.MethodGet, "/workspaces/example/versions/v1/diagnostics/logs/content", true},
+		{http.MethodPost, "/workspaces/example/resource-history", true},
+		{http.MethodPost, "/workspaces/example/vm-pods", true},
+		{http.MethodPost, "/workspaces/example/versions/v1/start", false},
+		{http.MethodGet, "/workspaces/example/versions/v1/kubeconfig", false},
+		{http.MethodGet, "/workspaces/example/uploads", false},
+		{http.MethodDelete, "/workspaces/example", false},
+		{http.MethodGet, "/capabilities", false},
+	}
+	for _, tc := range tests {
+		if got := adminWorkspaceReadOnlyRequest(tc.method, tc.path); got != tc.allow {
+			t.Errorf("%s %s: allowed %t, want %t", tc.method, tc.path, got, tc.allow)
+		}
 	}
 }
 

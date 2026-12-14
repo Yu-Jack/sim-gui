@@ -30,6 +30,11 @@ func isBlockedResourceType(resourceType string) bool {
 	return rest == "" || rest == "v1"
 }
 
+// IsBlockedResourceType reports whether a resource type can expose Kubernetes Secret data.
+func IsBlockedResourceType(resourceType string) bool {
+	return isBlockedResourceType(resourceType)
+}
+
 // GetResourcesRequest describes a read-only `kubectl get` against one workspace version.
 type GetResourcesRequest struct {
 	ResourceType string

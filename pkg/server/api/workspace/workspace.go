@@ -10,15 +10,21 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
 type Handler struct {
 	*service.Service
+	shares *sharestore.Store
 }
 
-func NewHandler(svc *service.Service) *Handler {
-	return &Handler{Service: svc}
+func NewHandler(svc *service.Service, stores ...*sharestore.Store) *Handler {
+	handler := &Handler{Service: svc}
+	if len(stores) > 0 {
+		handler.shares = stores[0]
+	}
+	return handler
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -246,6 +252,12 @@ func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
+	}
+	if h.shares != nil {
+		if err := h.shares.RevokeWorkspace(h.UserKey, name); err != nil {
+			http.Error(w, "Failed to revoke workspace sharing", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	// Cleanup all versions

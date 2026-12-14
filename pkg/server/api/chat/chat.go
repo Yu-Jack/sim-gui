@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/mcp"
-	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"github.com/gorilla/websocket"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -101,9 +100,9 @@ func (m *Manager) expireSession(id string) {
 	}
 }
 
-func (m *Manager) Register(mux *http.ServeMux, owner string, svc *service.Service) {
+func (m *Manager) Register(mux *http.ServeMux, owner string, backend mcp.Backend) {
 	mux.HandleFunc("POST /api/chat/sessions", func(w http.ResponseWriter, r *http.Request) {
-		m.create(w, r, owner, svc)
+		m.create(w, r, owner, backend)
 	})
 	mux.HandleFunc("POST /api/chat/sessions/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		m.prompt(w, r, owner)
@@ -122,7 +121,7 @@ func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, svc *service.Service) {
+func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, backend mcp.Backend) {
 	if !requireJSON(w, r) {
 		return
 	}
@@ -155,7 +154,7 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, s
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	serverTransport, clientTransport := sdk.NewInMemoryTransports()
-	mcpServer, chatTools := mcp.NewServerWithChatTools(svc)
+	mcpServer, chatTools := mcp.NewServerWithChatTools(backend)
 	serverSession, err := mcpServer.Connect(ctx, serverTransport, nil)
 	if err != nil {
 		http.Error(w, "failed to initialize diagnostic tools", http.StatusServiceUnavailable)

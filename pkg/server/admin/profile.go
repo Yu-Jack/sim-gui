@@ -2,6 +2,8 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -26,6 +28,11 @@ func githubID(user string) (uint64, bool) {
 	}
 	id, err := strconv.ParseUint(strings.TrimPrefix(user, "github-"), 10, 64)
 	return id, err == nil && id != 0
+}
+
+func ValidGitHubUserKey(user string) bool {
+	_, ok := githubID(user)
+	return ok
 }
 
 func profilePath(root, user string) string {
@@ -71,4 +78,29 @@ func ReadLogin(root, user string) string {
 		return ""
 	}
 	return profile.Login
+}
+
+func FindUserByLogin(root, login string) (string, bool, error) {
+	if !githubLogin.MatchString(login) {
+		return "", false, nil
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "users"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("list users: %w", err)
+	}
+	var found string
+	for _, entry := range entries {
+		if !entry.IsDir() || !userDirectory.MatchString(entry.Name()) ||
+			!strings.EqualFold(ReadLogin(root, entry.Name()), login) {
+			continue
+		}
+		if found != "" {
+			return "", false, fmt.Errorf("multiple users match GitHub login %q", login)
+		}
+		found = entry.Name()
+	}
+	return found, found != "", nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/version"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/workspace"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
 )
 
 type Server struct {
@@ -21,9 +22,13 @@ type Server struct {
 	update      *update.Handler
 }
 
-func NewServer(svc *service.Service) *Server {
+func NewServer(svc *service.Service, stores ...*sharestore.Store) *Server {
+	var shares *sharestore.Store
+	if len(stores) > 0 {
+		shares = stores[0]
+	}
 	return &Server{
-		workspace:   workspace.NewHandler(svc),
+		workspace:   workspace.NewHandler(svc, shares),
 		version:     version.NewHandler(svc),
 		diagnostics: apidiag.NewHandler(svc),
 		migration:   migration.NewHandler(svc),

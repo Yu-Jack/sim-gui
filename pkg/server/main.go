@@ -16,6 +16,7 @@ import (
 	adminhandler "github.com/Yu-Jack/sim-gui/pkg/server/admin"
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
 	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
 
@@ -52,6 +53,7 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 	users := &userHandlers{
 		handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity,
 		runtime: runtimeName, admin: adminhandler.NewHandler(dataDir, svc),
+		shares: sharestore.NewStore(dataDir),
 	}
 	users.admins = make(map[string]bool)
 	for _, id := range strings.Split(os.Getenv("SIM_GUI_ADMIN_GITHUB_IDS"), ",") {

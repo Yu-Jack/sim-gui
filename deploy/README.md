@@ -213,7 +213,6 @@ separate data; local auth mode uses a shared `local` scope.
    - `client-id.example`: template for the GitHub OAuth App client ID.
    - `client-secret.example`: template for the GitHub OAuth App client secret.
    - `cookie-secret.example`: template for a URL-safe base64-encoded random 32-byte value.
-   - `oauth-users.yaml`: ConfigMap containing the allowed GitHub usernames.
 
    Copy the credential templates to private runtime files, then restrict their
    permissions before replacing the placeholder values:
@@ -245,8 +244,7 @@ separate data; local auth mode uses a shared `local` scope.
    `github-oauth-data/` from Helm packages and releases; it does not prevent
    Git from staging or committing these files.
 
-   Replace the example usernames in `oauth-users.yaml` with the exact GitHub
-   usernames to allow, then create the Secret and ConfigMap:
+   Create the Secret:
 
    ```bash
    kubectl -n sim-gui create secret generic sim-gui-oauth \
@@ -254,10 +252,33 @@ separate data; local auth mode uses a shared `local` scope.
      --from-file=client-secret=deploy/sim-gui/github-oauth-data/client-secret \
      --from-file=cookie-secret=deploy/sim-gui/github-oauth-data/cookie-secret
 
-   kubectl apply -f deploy/sim-gui/github-oauth-data/oauth-users.yaml
    ```
 
-   The ConfigMap key `oauth2-proxy.cfg` contains a TOML `github_users` array.
+   To let Helm manage the allowlist ConfigMap, set these values in a local
+   values file (replace the examples with the exact GitHub usernames to allow):
+
+   ```yaml
+   oauth:
+     enabled: true
+     createConfigMap: true
+     existingConfigMap: sim-gui-oauth-users-managed
+     githubUsers:
+       - user-a
+       - user-b
+   ```
+
+   Pass that file with `-f /path/to/values.yaml` when installing or upgrading.
+   `oauth.githubUsers` is stored in the Helm release; do not put credentials
+   in this list. `createConfigMap` defaults to `false` so existing installations
+   continue using their externally managed ConfigMap. If migrating an existing
+   manual ConfigMap to Helm management, choose a new `existingConfigMap` name,
+   as in the example, rather than expecting Helm to adopt the existing object.
+   Helm will create the new ConfigMap and update the OAuth Deployment reference.
+   Remove the old ConfigMap separately only after confirming the rollout.
+
+   Alternatively, leave `createConfigMap: false` and provide an existing
+   ConfigMap named by `oauth.existingConfigMap` in the release namespace.
+   Its key `oauth2-proxy.cfg` contains a TOML `github_users` array.
    Use one double-quoted username per line, with commas between usernames;
    the last comma is optional. Blank lines and comments are allowed. The
    array must not be empty; invalid usernames, additional configuration keys,
@@ -315,17 +336,20 @@ separate data; local auth mode uses a shared `local` scope.
    Restore MCP OAuth protection with
    `--set oauth.allowUnauthenticatedMCP=false` in a Helm upgrade.
 
-   To update the allowlist, edit the YAML and apply the ConfigMap, then
-   restart the OAuth Deployment:
+   To update a Helm-managed allowlist, edit `oauth.githubUsers` in the values
+   file and upgrade the release:
 
    ```bash
-   kubectl apply -f deploy/sim-gui/github-oauth-data/oauth-users.yaml
-   kubectl -n sim-gui rollout restart deployment/sim-gui-oauth
+   helm upgrade sim-gui ./deploy/sim-gui --namespace sim-gui --reuse-values \
+     -f /path/to/values.yaml
    kubectl -n sim-gui rollout status deployment/sim-gui-oauth
    ```
 
-   The running proxy uses a validated snapshot; ConfigMap edits do not take
-   effect until a Pod is restarted. An invalid replacement prevents the new
+   Helm changes the Pod template checksum when the managed ConfigMap changes,
+   triggering a rollout. For an externally managed ConfigMap, update it
+   separately and run `kubectl -n sim-gui rollout restart deployment/sim-gui-oauth`.
+   The running proxy uses a validated snapshot; external ConfigMap edits do not
+   take effect until a Pod is restarted. An invalid replacement prevents the new
    Pod from starting, but an existing Pod may continue serving its previous
    allowlist during a rolling update. Check the rollout status and init
    container logs if the new Pod does not become ready.

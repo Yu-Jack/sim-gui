@@ -1,0 +1,28 @@
+{{- if and .Values.oauth.enabled .Values.oauth.createConfigMap }}
+{{- $name := required "oauth.existingConfigMap is required" .Values.oauth.existingConfigMap }}
+{{- $users := required "oauth.githubUsers must contain at least one username when oauth.createConfigMap is enabled" .Values.oauth.githubUsers }}
+{{- if not (kindIs "slice" $users) }}
+{{- fail "oauth.githubUsers must be a list of GitHub usernames" }}
+{{- end }}
+{{- range $user := $users }}
+{{- if not (kindIs "string" $user) }}
+{{- fail "oauth.githubUsers must contain only strings" }}
+{{- end }}
+{{- if or (gt (len $user) 39) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$" $user)) }}
+{{- fail (printf "invalid GitHub username in oauth.githubUsers: %q" $user) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "sim-gui.oauthLabels" . | nindent 4 }}
+data:
+  oauth2-proxy.cfg: |
+    github_users = [
+    {{- range $user := $users }}
+      {{ $user | quote }},
+    {{- end }}
+    ]
+{{- end }}

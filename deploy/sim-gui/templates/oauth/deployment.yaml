@@ -7,7 +7,7 @@
 {{- fail "oauth.enabled requires service.type ClusterIP" }}
 {{- end }}
 {{- $secret := required "oauth.existingSecret is required" $oauth.existingSecret }}
-{{- $configMap := required "oauth.existingConfigMap is required" $oauth.existingConfigMap }}
+{{- $configMap := required "oauth.configMapName is required" $oauth.configMapName }}
 {{- $name := printf "%s-oauth" (include "sim-gui.name" .) }}
 apiVersion: apps/v1
 kind: Deployment
@@ -22,10 +22,8 @@ spec:
       {{- include "sim-gui.oauthLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if $oauth.createConfigMap }}
       annotations:
         checksum/allowlist: {{ include (print $.Template.BasePath "/oauth/configmap.yaml") . | sha256sum }}
-      {{- end }}
       labels:
         {{- include "sim-gui.oauthLabels" . | nindent 8 }}
     spec:

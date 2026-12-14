@@ -254,14 +254,14 @@ separate data; local auth mode uses a shared `local` scope.
 
    ```
 
-   To let Helm manage the allowlist ConfigMap, set these values in a local
-   values file (replace the examples with the exact GitHub usernames to allow):
+   Configure the allowlist in a local values file (replace the examples with
+   the exact GitHub usernames to allow). Helm creates the ConfigMap whenever
+   OAuth is enabled:
 
    ```yaml
    oauth:
      enabled: true
-     createConfigMap: true
-     existingConfigMap: sim-gui-oauth-users-managed
+     configMapName: sim-gui-oauth-users
      githubUsers:
        - user-a
        - user-b
@@ -269,29 +269,16 @@ separate data; local auth mode uses a shared `local` scope.
 
    Pass that file with `-f /path/to/values.yaml` when installing or upgrading.
    `oauth.githubUsers` is stored in the Helm release; do not put credentials
-   in this list. `createConfigMap` defaults to `false` so existing installations
-   continue using their externally managed ConfigMap. If migrating an existing
-   manual ConfigMap to Helm management, choose a new `existingConfigMap` name,
-   as in the example, rather than expecting Helm to adopt the existing object.
-   Helm will create the new ConfigMap and update the OAuth Deployment reference.
-   Remove the old ConfigMap separately only after confirming the rollout.
-
-   Alternatively, leave `createConfigMap: false` and provide an existing
-   ConfigMap named by `oauth.existingConfigMap` in the release namespace.
-   Its key `oauth2-proxy.cfg` contains a TOML `github_users` array.
-   Use one double-quoted username per line, with commas between usernames;
-   the last comma is optional. Blank lines and comments are allowed. The
-   array must not be empty; invalid usernames, additional configuration keys,
-   and usernames longer than 39 characters are rejected. A missing ConfigMap
-   or key prevents the Pod from starting. A `busybox:1.37.0` init container
-   copies and validates the configuration before starting the proxy. The
-   cluster must be able to pull both images.
+   in this list. The array must not be empty; invalid usernames and usernames
+   longer than 39 characters are rejected. A `busybox:1.37.0` init container
+   copies and validates the generated configuration before starting the proxy.
+   The cluster must be able to pull both images.
 
    Enable OAuth when installing or upgrading the chart:
 
    ```bash
    helm upgrade sim-gui ./deploy/sim-gui --namespace sim-gui --reuse-values \
-     --set oauth.enabled=true
+     -f /path/to/values.yaml --set oauth.enabled=true
    ```
 
    The image, Secret, and ConfigMap names default to the values in
@@ -345,11 +332,9 @@ separate data; local auth mode uses a shared `local` scope.
    kubectl -n sim-gui rollout status deployment/sim-gui-oauth
    ```
 
-   Helm changes the Pod template checksum when the managed ConfigMap changes,
-   triggering a rollout. For an externally managed ConfigMap, update it
-   separately and run `kubectl -n sim-gui rollout restart deployment/sim-gui-oauth`.
-   The running proxy uses a validated snapshot; external ConfigMap edits do not
-   take effect until a Pod is restarted. An invalid replacement prevents the new
+   Helm changes the Pod template checksum when the ConfigMap changes,
+   triggering a rollout. The running proxy uses a validated snapshot.
+   An invalid replacement prevents the new
    Pod from starting, but an existing Pod may continue serving its previous
    allowlist during a rolling update. Check the rollout status and init
    container logs if the new Pod does not become ready.

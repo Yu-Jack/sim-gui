@@ -1,6 +1,6 @@
-{{- if and .Values.oauth.enabled .Values.oauth.createConfigMap }}
-{{- $name := required "oauth.existingConfigMap is required" .Values.oauth.existingConfigMap }}
-{{- $users := required "oauth.githubUsers must contain at least one username when oauth.createConfigMap is enabled" .Values.oauth.githubUsers }}
+{{- if .Values.oauth.enabled }}
+{{- $name := required "oauth.configMapName is required" .Values.oauth.configMapName }}
+{{- $users := required "oauth.githubUsers must contain at least one username when OAuth is enabled" .Values.oauth.githubUsers }}
 {{- if not (kindIs "slice" $users) }}
 {{- fail "oauth.githubUsers must be a list of GitHub usernames" }}
 {{- end }}

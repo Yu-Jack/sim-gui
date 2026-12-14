@@ -2,56 +2,95 @@
 
 A local-first web UI, diagnostics suite, and MCP server for exploring and troubleshooting Harvester support bundles and live clusters.
 
-## Features
+## Feature Inventory
 
-### Workspace & Version Management
-- **Workspaces**: Create dedicated debugging environments for each issue or customer
-- **Versions**: Track multiple support bundles over time under the same workspace
-- **Bundle & Kubeconfig Upload**: Upload single support bundle zips, multi-part split support bundle zips, or kubeconfig files
-- **Resumable browser uploads**: Uploads are verified and saved in 16 MiB chunks on the existing data volume; after a refresh or backend restart, select the same files in the same order to resume.
-- **Runtime Clusters**: Connect directly to live clusters via kubeconfig for `kubectl` and diagnostics without a support bundle
+The table below summarizes the user-visible capabilities, how they are used,
+and why they are useful.
 
-### Diagnostics Suite
-Organized to follow a typical Harvester troubleshooting flow, with shared version state and cross-tab navigation:
-- **Cluster Overview**: Cluster-wide health summary, warning/critical findings, and support bundle namespace coverage (collected vs. uncollected namespaces)
-- **Upgrade**: Inspect Harvester V1 `Upgrade` CRs, V2 `UpgradePlan` phases, `ManagedChart` readiness, SUC plans, upgrade jobs, and bundle upgrade logs, with quick links to Drain Blockers
-- **Drain Blockers**: Identify cordoned/draining nodes, potential last-replica VM risks (via CSI `volumeHandle`), zero-disruption PDBs correlated to non-DaemonSet pods on target/draining nodes, active VM migrations (including `evacuationMigration` annotations), un-evicted pods, and check completeness warnings, with one-click drill-down to VM Inspector, Live Migration, or Storage
-- **VM Inspector**: End-to-end 360° VM view with an interactive **VM Topology** diagram, `VirtualMachineImage` linkage, PVC → PV → Longhorn volume/replica/disk `dataPath` chain, Multus NAD `spec.config`, and events
-- **Live Migration**: Check `virt-launcher` Pod `nodeSelector` and `*.node.kubevirt.io/*` CPU/feature compatibility across nodes, with version VMIM indicators and migration-filtered VM search
-- **Storage / Longhorn**: Inspect Longhorn nodes, disk capacity/schedulability, degraded/faulted volumes, failed replicas, and unbound PVCs/PVs
-- **Network / VLAN**: Inspect `ClusterNetwork` and `VlanStatus` node coverage and readiness
-- **Log Scanner**: Search across extracted node and pod logs by keyword and scope
+| Area | Feature | What it does | Purpose |
+| --- | --- | --- | --- |
+| Workspace & data | Workspaces and versions | Organizes investigations into workspaces and stores multiple support-bundle or runtime-cluster versions in each workspace. | Keep evidence for separate cases together and compare a cluster over time. |
+| Workspace & data | Bundle and kubeconfig import | Imports support-bundle ZIPs, split bundle parts, or a kubeconfig. Bundle parts are grouped and bundle versions are ordered chronologically. | Load collected evidence or connect a workspace to a live cluster. |
+| Workspace & data | Resumable uploads | Browser and `sim-cli mcp-bridge` uploads use verified chunks and can resume an interrupted upload when the same files and options are supplied again. | Make large bundle transfers more resilient to refreshes, restarts, and network interruptions. |
+| Workspace & data | Simulator lifecycle | Starts, stops, reports readiness for, and deletes bundle simulators; shows startup states and slow-start warnings without automatically stopping a slow simulator. | Provide a queryable Kubernetes environment for a support bundle. |
+| Workspace & data | Live runtime clusters | Uses an imported kubeconfig to run diagnostics against a live cluster without creating a support-bundle simulator. | Investigate current cluster state when no bundle is available. |
+| Diagnostics | Cluster overview | Summarizes nodes, unhealthy pods, Longhorn volumes, VMs, CPU model support, upgrades, warning events, and bundle namespace coverage. | Find the main health signals and choose the next diagnostic area. |
+| Diagnostics | Upgrade | Examines Harvester V1 `Upgrade` resources, V2 `UpgradePlan` phases, `ManagedChart` readiness, SUC plans, upgrade jobs, and bundle upgrade logs. | Find upgrade progress, blocked resources, or failures. |
+| Diagnostics | Drain blockers | Correlates cordoned/draining nodes with potential last-replica VM risks, zero-disruption PDBs, active migrations (including `evacuationMigration` annotations), and un-evicted pods; reports incomplete checks. | Explain why node maintenance or an upgrade drain may be stuck. |
+| Diagnostics | VM inspector and topology | Connects VM/VMI, images, launcher pods, migrations, PVC/PV/Longhorn volume and replica/disk paths, Multus network attachments, and events. | Trace a VM issue across its compute, storage, and network dependencies. |
+| Diagnostics | Live migration | Evaluates launcher-pod scheduling constraints and node KubeVirt CPU/feature labels; shows migration history and can filter to VMs with migration records. | Identify node compatibility or scheduling constraints affecting migration. |
+| Diagnostics | Storage / Longhorn | Shows Longhorn nodes and disk capacity/schedulability, volume health, replica failures, and unbound PVCs/PVs. | Locate storage pressure and volume or claim problems. |
+| Diagnostics | Network / VLAN | Inspects `ClusterNetwork`, `VlanConfig`, `VlanStatus`, node coverage, readiness, and Multus network attachments. | Diagnose VLAN configuration and VM network connectivity issues. |
+| Diagnostics | Log search and context | Searches extracted node and pod logs by keyword and scope, then reads a selected range or surrounding lines. | Find the relevant error and retain enough surrounding context to interpret it. |
+| Exploration | Resource search and YAML | Searches Kubernetes resources with autocomplete and opens resource YAML from a selected version. | Quickly locate objects referenced by a diagnostic finding. |
+| Exploration | Resource history and diff | Compares a resource across workspace versions, including unified YAML and label-only differences. | Pinpoint configuration or status changes across upgrades or bundle captures. |
+| Exploration | Node Explorer | Opens a shared browser-based VS Code (`code-server`) view of bundle files and logs, with links to relevant files/lines. | Inspect raw collected evidence when structured diagnostics are not enough. The editor is shared and can access other folders; use only in a trusted deployment. |
+| Collaboration | Workspace sharing | In OAuth mode, grants another signed-in user read-only access to a workspace; Kubernetes Secret resources are excluded from shared views. | Let colleagues review evidence without granting workspace-management access. |
+| Administration | Admin dashboard | In OAuth mode, designated GitHub administrators can view users, workspaces, simulator states, and storage usage, and open workspaces read-only. | Monitor usage and help troubleshoot user workspaces without changing them. |
+| AI & integration | Optional AI assistant | With the Kubernetes deployment's AI sidecar enabled, provides read-only diagnostic assistance using Ollama or GitHub Copilot; workspace views can scope the conversation to that workspace. | Ask natural-language questions about diagnostics while keeping the assistant's tools read-only. Questions and results are sent to the configured model provider. |
+| AI & integration | MCP server | Provides 18 Streamable HTTP tools at `/mcp` for MCP clients such as VS Code Copilot, Claude Code, and Cursor. | Let an agent query diagnostics or, for the explicit setup tools, import bundles and start simulators. |
+| AI & integration | LLM-ready diagnostics | Diagnostic reports can be returned as Markdown; the UI also provides **Copy Markdown** and **Copy API cURL** actions. | Reuse findings in tickets, notes, or an AI conversation. |
+| Utilities | Kubeconfig export | Exports a merged kubeconfig for workspace versions, including runtime clusters, for tools such as `kubectl` and `k9s`. | Continue investigation with standard Kubernetes tools. |
+| Utilities | Image cleanup | Cleans simulator containers/images for a version, workspace, or all workspaces while retaining uploaded bundle data. | Reclaim simulator disk space without deleting investigation evidence. |
+| Utilities | Executor cache | Caches successful read-only `kubectl` results for immutable bundle simulators in a per-user, byte-bounded LRU cache (default `128 MB`). Runtime clusters are not cached. | Reduce repeated queries while preserving fresh results for live clusters. |
+| Utilities | Update notification | Checks GitHub for newer commits hourly and displays update status in the UI. | Make users aware of available application updates. |
+| Platform & security | Local-first server | Defaults to `127.0.0.1:8080`, serves embedded UI assets, and uses local identity unless OAuth is configured. Dev-mode CORS is restricted to local development origins. | Keep a local installation private by default; configure authentication and trusted HTTPS before remote exposure. |
 
-### Analysis & Exploration
-- **Resource Search & History**: Search Kubernetes resources across versions with autocomplete and inspect unified diffs across support bundle versions
-- **Interactive Node Explorer**: Built-in online VS Code (`code-server`) that automatically extracts support bundle archives and logs
+### MCP Tool Reference
 
-### AI Agent & MCP Integration
-- **Streamable HTTP MCP Server (`/mcp`)**: Exposes 18 tools: read-only queries (`sim_list_workspaces`, `sim_diagnostics_*`, `sim_live_migration_check`, `sim_get`, `sim_resource_history`, `sim_read_log_tail`, `sim_get_kubeconfig`, etc.) plus `sim_import_bundles` / `sim_start_version` for loading bundles and starting simulators, for VS Code Copilot, Claude Code, Cursor, and other MCP clients
-- **LLM-Ready Exports**: Every diagnostics view supports `?format=markdown`, **Copy Markdown**, and **Copy API cURL**
-- **Triage Skill**: Includes a Claude Code triage workflow in [`.claude/skills/sim-gui-harvester-triage/SKILL.md`](.claude/skills/sim-gui-harvester-triage/SKILL.md), which also documents every MCP tool's parameters and the equivalent REST `curl` fallbacks.
+The 18 tools are grouped by their primary use. Only `sim_import_bundles` and
+`sim_start_version` change server-side workspace/simulator state; the remaining
+tools are queries or exports.
 
-### Utilities & Architecture
-- **Kubeconfig Export**: Export a merged kubeconfig across active versions (support bundles and runtime clusters) for `kubectl` or `k9s`
-- **Bounded Executor Memory Cache**: With Docker and Kubernetes simulators, caches successful read-only `kubectl` outputs for immutable support bundles using a per-user byte-bounded LRU cache (default `128 MB`, configurable via `SIM_GUI_CACHE_MAX_MB`), automatically invalidated on simulator/version lifecycle changes or `?refresh=true`; runtime clusters are not cached
-- **Image Cleanup**: Clean Docker containers/images for a single version, a workspace, or all workspaces while preserving uploaded bundle data
-- **Auto Update Notifications**: Checks GitHub for newer commits every hour and surfaces update status in the UI
-- **Local-First Defaults**: Binds to `127.0.0.1:8080` by default with embedded UI assets, strict input validation, and restricted dev-mode CORS
+| Tool | Purpose |
+| --- | --- |
+| `sim_list_workspaces` | List workspaces, versions, and runtime status. |
+| `sim_import_bundles` | Import support bundles or kubeconfigs from paths on the server; use `sim-cli mcp-bridge` for files on the MCP client's computer. |
+| `sim_start_version` | Start a simulator for a workspace version and optionally wait for readiness. |
+| `sim_get_kubeconfig` | Write a kubeconfig under the server data directory and return its path and usage guidance. |
+| `sim_diagnostics_overview` | Run the initial cluster health triage for one version. |
+| `sim_diagnostics_overview_compare` | Compare overview findings across versions of a workspace. |
+| `sim_list_vms` | List VM namespaces and names for a version. |
+| `sim_diagnostics_vm` | Inspect a VM and its compute, storage, network, migration, and event relationships. |
+| `sim_diagnostics_storage` | Diagnose Longhorn, disk, volume, replica, PVC, and PV state. |
+| `sim_diagnostics_upgrade` | Diagnose Harvester upgrade resources, jobs, and logs. |
+| `sim_diagnostics_network` | Diagnose ClusterNetwork, VLAN, and Multus resources. |
+| `sim_diagnostics_drain` | Identify node drain blockers and related VM, PDB, migration, and pod risks. |
+| `sim_diagnostics_logs` | Search extracted support-bundle logs. |
+| `sim_read_log_tail` | Read a selected range or context from a bundle, pod, or node log. |
+| `sim_live_migration_check` | Evaluate VM launcher-pod scheduling and node compatibility for live migration. |
+| `sim_list_resources` | List names of Kubernetes resources in a version, including custom resources. |
+| `sim_get` | Run a scoped `kubectl get` query against a workspace version. |
+| `sim_resource_history` | Compare one resource across running versions, optionally focusing on labels. |
+
+The [Harvester triage skill](.claude/skills/sim-gui-harvester-triage/SKILL.md)
+documents MCP parameters and equivalent REST `curl` fallbacks.
 
 ## Installation
 
-Build both the UI and the Go binaries:
+Build the UI and the supported Go binaries:
 
 ```bash
 make build
 ```
 
+The build produces binaries for Linux `amd64`/`arm64` and macOS `arm64`; it
+does not currently produce a macOS `amd64` binary. The UI assets are embedded
+in the server binary.
+
 ## Usage
 
-After building, start the server with the embedded UI:
+After building, start the server with the embedded UI. The helper selects the
+binary matching the current OS and architecture:
 
 ```bash
 ./scripts/start
+```
+
+Or run the binary directly, for example on Apple Silicon:
+
+```bash
+./bin/sim-cli-darwin-arm64 server
 ```
 
 ### Server Options
@@ -60,14 +99,19 @@ After building, start the server with the embedded UI:
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:8080` | Address to listen on |
 | `--data-dir` | `~/.sim-gui/data` | Directory to store workspaces, bundles, and state |
-| `--dev` | `false` | Dev mode (disables serving embedded static UI and enables local Vite CORS) |
+| `--dev` | `false` | Dev mode (disables serving embedded static UI and enables restricted CORS for local development origins) |
 | `--runtime` | `docker` | Simulator runtime: `docker` or `kubernetes` |
 
-### Environment Variables
+### Selected Environment Variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `SIM_GUI_CACHE_MAX_MB` | `128` | Per-user max memory (in MB) for the support bundle read-only `kubectl` LRU cache (`0` disables caching) |
+| `SIM_GUI_AUTH_MODE` | `local` | Authentication mode: `local` or `oauth`. OAuth mode requires the OAuth proxy URL below. |
+| `SIM_GUI_OAUTH_AUTH_URL` | unset | OAuth proxy endpoint used to validate the signed-in user's session; required when `SIM_GUI_AUTH_MODE=oauth`. |
+| `SIM_GUI_ALLOW_UNAUTHENTICATED_MCP` | `false` | When explicitly `true` with OAuth mode, allows unauthenticated `/mcp` requests in the shared `local` scope. Treat this as a public write-capable endpoint. |
+| `SIM_GUI_ADMIN_GITHUB_IDS` | unset | Comma-separated immutable GitHub numeric user IDs allowed to access the administration dashboard in OAuth mode. |
+| `SIM_GUI_AI_ENABLED` | `false` | Enables the AI assistant when using the Kubernetes runtime and its sidecar is configured. |
 
 Once started, open `http://localhost:8080` for the web UI, or connect an MCP client to `http://localhost:8080/mcp`:
 
@@ -92,7 +136,7 @@ the following to the `servers` object in VS Code's MCP configuration:
   "args": [
     "-y",
     "mcp-remote",
-    "https://sim-gui.192.168.122.100.sslip.io/mcp"
+    "https://sim-gui.example.com/mcp"
   ],
   "env": {
     "NODE_TLS_REJECT_UNAUTHORIZED": "0"

@@ -99,6 +99,7 @@ func TestEvaluatePodScheduling_AffinityTermsAreORed(t *testing.T) {
 			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: t},
 		}}}
 	}
+
 	expr := func(key string, op corev1.NodeSelectorOperator, values ...string) corev1.NodeSelectorTerm {
 		return corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: key, Operator: op, Values: values}}}
 	}
@@ -116,5 +117,38 @@ func TestEvaluatePodScheduling_AffinityTermsAreORed(t *testing.T) {
 	byName := corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"n2"}}}}
 	if r := EvaluatePodScheduling(terms(byName), []SchedulingNode{node}); r[0].Fits {
 		t.Errorf("expected matchFields metadata.name In [n2] to reject n1")
+	}
+}
+
+func TestEvaluatePodScheduling_NumericAffinity(t *testing.T) {
+	tests := []struct {
+		name     string
+		operator corev1.NodeSelectorOperator
+		actual   string
+		required string
+		wantFit  bool
+	}{
+		{name: "greater", operator: corev1.NodeSelectorOpGt, actual: "6", required: "5", wantFit: true},
+		{name: "greater equal boundary", operator: corev1.NodeSelectorOpGt, actual: "5", required: "5"},
+		{name: "less", operator: corev1.NodeSelectorOpLt, actual: "4", required: "5", wantFit: true},
+		{name: "less equal boundary", operator: corev1.NodeSelectorOpLt, actual: "5", required: "5"},
+		{name: "invalid node value", operator: corev1.NodeSelectorOpGt, actual: "invalid", required: "5"},
+		{name: "invalid required value", operator: corev1.NodeSelectorOpGt, actual: "5", required: "invalid"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := corev1.PodSpec{Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+				RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+					NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+						Key: "generation", Operator: tt.operator, Values: []string{tt.required},
+					}}}},
+				},
+			}}}
+			nodes := []SchedulingNode{{Name: "node-1", Ready: true, Labels: map[string]string{"generation": tt.actual}}}
+			got := EvaluatePodScheduling(spec, nodes)
+			if len(got) != 1 || got[0].Fits != tt.wantFit {
+				t.Fatalf("expected fit %t, got %+v", tt.wantFit, got)
+			}
+		})
 	}
 }

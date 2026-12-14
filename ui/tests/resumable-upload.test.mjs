@@ -27,3 +27,12 @@ test('matching processing sessions are reused, while failed sessions are not res
   assert.equal(findResumableUpload([{ ...processing, state: 'failed' }, processing], files), processing);
   assert.equal(findResumableUpload([{ ...processing, state: 'failed' }], files), undefined);
 });
+
+test('resume requires the complete file list and matching hashes for equal-sized files', () => {
+  const first = { name: 'example.parta', size: 5, sha256: 'first' };
+  const second = { name: 'example.partb', size: 5, sha256: 'second' };
+  const session = { id: 'existing', state: 'uploading', files: [first, second] };
+
+  assert.equal(findResumableUpload([session], [first]), undefined);
+  assert.equal(findResumableUpload([session], [first, { ...second, sha256: 'different' }]), undefined);
+});

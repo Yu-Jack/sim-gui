@@ -1,9 +1,12 @@
 package utils
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateWorkspaceName(t *testing.T) {
-	for _, good := range []string{"test", "case-1", "my_ws.2", "A0"} {
+	for _, good := range []string{"test", "case-1", "my_ws.2", "A0", strings.Repeat("a", 64)} {
 		if err := ValidateWorkspaceName(good); err != nil {
 			t.Errorf("expected %q to be valid, got %v", good, err)
 		}
@@ -21,7 +24,7 @@ func TestValidateK8sName(t *testing.T) {
 			t.Errorf("expected %q to be valid, got %v", good, err)
 		}
 	}
-	for _, bad := range []string{"", "--server=https://evil.test", "-n", "../secret", "a/b"} {
+	for _, bad := range []string{"", "--server=https://evil.test", "-n", "../secret", "a/b", "foo..bar"} {
 		if err := ValidateK8sName("pod", bad); err == nil {
 			t.Errorf("expected %q to be rejected", bad)
 		}

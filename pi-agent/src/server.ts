@@ -13,7 +13,7 @@ import { Type } from '@sinclair/typebox';
 import { WebSocket, WebSocketServer } from 'ws';
 import { copilotAuthPath } from './copilot-auth.js';
 
-const maxToolCalls = 50;
+const maxToolCalls = 100;
 const modelName = process.env.PI_MODEL;
 const provider = process.env.PI_PROVIDER || 'ollama';
 if (!modelName) throw new Error('PI_MODEL is required');

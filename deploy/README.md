@@ -154,8 +154,8 @@ refresh during an answer interrupts it and ends the session.
 At most four sessions per user and 64 per server are supported. The agent
 only exposes a whitelist of workspace, VM inventory and diagnostic tools;
 it cannot import bundles, start simulators, export kubeconfigs or run shell
-commands. Tool calls are limited to 12 per message and runs to three minutes.
-Conversations are limited to 30 messages and approximately 2 MiB of
+commands. Tool calls are limited to 100 per message and runs to ten minutes.
+Conversations are limited to 100 messages and approximately 20 MiB of
 questions, answers and tool results; reaching the limit ends the session.
 
 The sidecar listens on Pod-local `127.0.0.1:8765` with no service-to-service

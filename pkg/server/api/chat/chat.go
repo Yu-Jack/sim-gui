@@ -21,13 +21,13 @@ import (
 
 const (
 	idleTimeout  = 30 * time.Minute
-	runTimeout   = 3 * time.Minute
+	runTimeout   = 10 * time.Minute
 	maxSessions  = 64
 	maxPerUser   = 4
 	maxPayload   = 1024 * 1024
-	maxContext   = 10 * 1024 * 1024
-	maxTurns     = 30
-	maxToolCalls = 50
+	maxContext   = 20 * 1024 * 1024
+	maxTurns     = 100
+	maxToolCalls = 100
 )
 
 type Manager struct {

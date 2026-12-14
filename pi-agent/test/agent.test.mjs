@@ -102,7 +102,7 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
   assert.equal(error.type, 'error');
   assert.ok(error.message);
   socket.send(JSON.stringify({ type: 'prompt', text: 'Run repeated tool calls' }));
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 100; i++) {
     const toolCall = await next();
     assert.equal(toolCall.type, 'tool_call');
     socket.send(JSON.stringify({ type: 'tool_result', id: toolCall.id, text: 'No workspaces found.' }));

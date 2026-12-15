@@ -17,7 +17,6 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/api/chat"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
-	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
 
 //go:embed all:static
@@ -37,13 +36,7 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 
 	identity.record = func(user, login string) { adminhandler.RecordLogin(dataDir, user, login) }
 
-	// Initialize update checker with 1 hour interval
-	upd := updater.NewUpdater("Yu-Jack", "sim-gui", "main", 1*time.Hour)
-	upd.Start()
-	defer upd.Stop()
-	log.Println("Update checker started (checks every 1 hour)")
-
-	svc, err := service.NewWithRuntime(nil, dataDir, upd, runtimeName)
+	svc, err := service.NewWithRuntime(nil, dataDir, runtimeName)
 	if err != nil {
 		return err
 	}

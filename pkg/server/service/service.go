@@ -16,7 +16,6 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 	"github.com/Yu-Jack/sim-gui/pkg/server/store"
-	"github.com/Yu-Jack/sim-gui/pkg/updater"
 )
 
 const DefaultExecCacheMaxMB = 128
@@ -31,7 +30,6 @@ type Service struct {
 	Runtime          simruntime.Runtime
 	Kubernetes       *simruntime.Kubernetes
 	EditorProjectDir string
-	Updater          *updater.Updater
 	ExecCache        *executor.ExecCache
 
 	wsLockMu            sync.Mutex
@@ -44,13 +42,13 @@ type Service struct {
 }
 
 // Scoped creates a user's independent store, locks and executor cache while
-// sharing the installation's runtime and updater.
+// sharing the installation's runtime.
 func (s *Service) Scoped(st store.Storage, dataDir, userKey string, restrictImportPaths bool) *Service {
 	scoped := &Service{
 		Store: st, DataDir: dataDir, UserKey: userKey, Docker: s.Docker,
 		Runtime: s.Runtime, Kubernetes: s.Kubernetes,
-		EditorProjectDir: filepath.Join(s.DataDir, "code-server-project"),
-		Updater:          s.Updater, RestrictImportPaths: restrictImportPaths,
+		EditorProjectDir:    filepath.Join(s.DataDir, "code-server-project"),
+		RestrictImportPaths: restrictImportPaths,
 	}
 	if s.ExecCache != nil {
 		scoped.ExecCache = executor.NewExecCache(ParseExecCacheMaxBytes())
@@ -97,7 +95,7 @@ func (s *Service) LockWorkspace(name string) func() {
 	return mu.Unlock
 }
 
-func New(st store.Storage, dataDir string, upd *updater.Updater) (*Service, error) {
+func New(st store.Storage, dataDir string) (*Service, error) {
 	cli, err := docker.NewClient(context.Background())
 	if err != nil {
 		return nil, err
@@ -116,15 +114,14 @@ func New(st store.Storage, dataDir string, upd *updater.Updater) (*Service, erro
 		DataDir:   dataDir,
 		Docker:    cli,
 		Runtime:   simruntime.NewDocker(cli),
-		Updater:   upd,
 		ExecCache: executor.NewExecCache(ParseExecCacheMaxBytes()),
 	}, nil
 }
 
-func NewWithRuntime(st store.Storage, dataDir string, upd *updater.Updater, runtimeName string) (*Service, error) {
+func NewWithRuntime(st store.Storage, dataDir, runtimeName string) (*Service, error) {
 	switch runtimeName {
 	case "docker":
-		return New(st, dataDir, upd)
+		return New(st, dataDir)
 	case "kubernetes":
 		rt, err := simruntime.NewInCluster(context.Background(), dataDir)
 		if err != nil {
@@ -132,7 +129,6 @@ func NewWithRuntime(st store.Storage, dataDir string, upd *updater.Updater, runt
 		}
 		return &Service{
 			Store: st, DataDir: dataDir, Runtime: rt, Kubernetes: rt,
-			Updater:   upd,
 			ExecCache: executor.NewExecCache(ParseExecCacheMaxBytes()),
 		}, nil
 	default:

@@ -1,6 +1,5 @@
 import React from 'react';
 import { Link, Outlet } from 'react-router-dom';
-import { UpdateNotification } from './UpdateNotification';
 
 export const Layout: React.FC = () => {
   return (
@@ -23,7 +22,6 @@ export const Layout: React.FC = () => {
           </div>
         </div>
       </header>
-      <UpdateNotification />
       <main className="flex-1 flex flex-col">
         <Outlet />
       </main>

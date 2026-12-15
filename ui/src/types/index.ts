@@ -22,14 +22,6 @@ export interface SimulatorStatus {
   slowStartup: boolean;
 }
 
-export interface UpdateStatus {
-  updateAvailable: boolean;
-  currentCommit: string;
-  latestCommit: string;
-  lastChecked: string;
-  message: string;
-}
-
 export interface ResourceHistorySelection {
   namespace: string;
   resourceType: string;

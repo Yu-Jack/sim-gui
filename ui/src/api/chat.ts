@@ -1,8 +1,25 @@
 import { API_BASE } from './http';
 
+export interface ChatEvidence {
+  id: string;
+  tool: string;
+  workspace?: string;
+  versionID?: string;
+  versionIDs?: string[];
+  namespace?: string;
+  vmName?: string;
+  podName?: string;
+  node?: string;
+  resourceType?: string;
+  resourceName?: string;
+  error?: boolean;
+  truncated?: boolean;
+}
+
 export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'tool'; name: string }
+  | { type: 'evidence'; evidence: ChatEvidence }
   | { type: 'done' }
   | { type: 'error'; message: string };
 

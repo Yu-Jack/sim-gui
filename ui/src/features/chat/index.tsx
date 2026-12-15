@@ -3,10 +3,12 @@ import { Check, Copy, Loader2, Maximize2, MessageSquare, MessageSquarePlus, Mini
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createChatSession, deleteChatSession, getChatScope, getServerCapabilities, sendChatMessage } from '../../api';
+import type { ChatEvidence } from '../../api/chat';
 
 interface Message {
   role: 'user' | 'assistant';
   text: string;
+  evidence?: ChatEvidence[];
 }
 
 interface SavedChat {
@@ -43,6 +45,31 @@ function saveChat(storageKey: string, saved: SavedChat | null) {
   } catch (err) {
     console.error('Failed to save chat', err);
   }
+}
+
+function evidenceLink(source: ChatEvidence, pathname: string): string | null {
+  const modules: Record<string, string> = {
+    sim_diagnostics_overview: 'overview',
+    sim_diagnostics_storage: 'storage',
+    sim_diagnostics_upgrade: 'upgrade',
+    sim_diagnostics_network: 'network',
+    sim_diagnostics_drain: 'drain',
+    sim_diagnostics_vm: 'vm',
+  };
+  const module = modules[source.tool];
+  if (!module || !source.workspace || !source.versionID) return null;
+  if (module === 'vm' && (!source.namespace || !source.vmName)) return null;
+  const workspace = encodeURIComponent(source.workspace);
+  const scoped = pathname.startsWith('/admin/') || pathname.startsWith('/shared/');
+  if (scoped && !pathname.endsWith(`/workspaces/${workspace}`)) return null;
+  const base = scoped ? pathname : `/workspaces/${workspace}`;
+  const params = new URLSearchParams({ tab: 'diagnostics', module, version: source.versionID });
+  if (module === 'vm' && source.namespace && source.vmName) {
+    params.set('ns', source.namespace);
+    params.set('vm', source.vmName);
+  }
+  if (module === 'drain' && source.node) params.set('node', source.node);
+  return `${base}?${params.toString()}`;
 }
 
 export function Chat({ pathname }: { pathname: string }) {
@@ -163,6 +190,9 @@ export function Chat({ pathname }: { pathname: string }) {
             index === old.length - 1 ? { ...item, text: item.text + message.text } : item));
         } else if (message.type === 'tool') {
           setStatus(`Running ${message.name}...`);
+        } else if (message.type === 'evidence') {
+          setMessages((old) => old.map((item, index) =>
+            index === old.length - 1 ? { ...item, evidence: [...(item.evidence ?? []), message.evidence] } : item));
         }
       }, scope.apiBase);
     } catch (err) {
@@ -279,6 +309,36 @@ export function Chat({ pathname }: { pathname: string }) {
                       ? <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown></div>
                       : isStreaming ? '...' : ''
                     : message.text}
+                  {message.role === 'assistant' && message.evidence && message.evidence.length > 0 && (
+                    <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-2 text-xs text-slate-700">
+                      <summary className="cursor-pointer font-semibold">Evidence sources ({message.evidence.length})</summary>
+                      <p className="mt-2 text-slate-500">Tool calls during this reply. Source identifiers are saved in this browser with the conversation; a reference does not guarantee a claim is correct.</p>
+                      <ul className="mt-2 space-y-2">
+                        {message.evidence.map((source) => (
+                          <li key={source.id} className="break-words border-t border-slate-200 pt-2">
+                            <span className="font-mono font-semibold">{source.id}</span>{' · '}{source.tool}
+                            {source.workspace && <> · workspace: {source.workspace}</>}
+                            {source.versionID && <> · version: {source.versionID}</>}
+                            {source.versionIDs && source.versionIDs.length > 0 && <> · versions: {source.versionIDs.join(', ')}</>}
+                            {source.namespace && <> · namespace: {source.namespace}</>}
+                            {source.vmName && <> · VM: {source.vmName}</>}
+                            {source.podName && <> · Pod: {source.podName}</>}
+                            {source.node && <> · node: {source.node}</>}
+                            {source.resourceType && <> · resource type: {source.resourceType}</>}
+                            {source.resourceName && <> · resource: {source.resourceName}</>}
+                            {source.error && <span className="ml-1 font-semibold text-red-700">Failed</span>}
+                            {source.truncated && <span className="ml-1 font-semibold text-amber-700">Result truncated by chat</span>}
+                            {evidenceLink(source, pathname) && (
+                              <a href={evidenceLink(source, pathname) ?? undefined} target="_blank" rel="noopener noreferrer"
+                                className="mt-1 block font-medium text-blue-700 underline">
+                                Open diagnostic (runs again; results may differ)
+                              </a>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {message.role === 'assistant' && message.text && !isStreaming && (
                     <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 pt-2">
                       <button type="button" onClick={() => void copyReply(message.text, index)}
@@ -303,6 +363,7 @@ export function Chat({ pathname }: { pathname: string }) {
             {error && <p role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
           </div>
           <form onSubmit={submit} className="border-t border-gray-200 p-3">
+            <p className="mb-2 text-xs text-gray-500">Questions and tool results are sent to the configured AI provider. Review sensitive information before sending.</p>
             {referenceAttached && (
               <p className="mb-2 text-xs text-blue-700">The previous reply is attached as a reference. Enter your new question at the top.</p>
             )}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,8 +23,16 @@ func TestPiIntegration(t *testing.T) {
 		t.Skip("set SIM_GUI_PI_INTEGRATION_TEST=1 after building pi-agent")
 	}
 	requests := 0
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var followUp string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
+		if requests == 2 {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read follow-up request: %v", err)
+			}
+			followUp = string(body)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requests == 1 {
 			fmt.Fprintln(w, `data: {"id":"example","object":"chat.completion.chunk","created":1,"model":"example","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"sim_list_workspaces","arguments":"{}"}}]},"finish_reason":null}]}`)
@@ -84,5 +93,10 @@ func TestPiIntegration(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("expected a model request and a tool follow-up, got %d", requests)
+	}
+	if !strings.Contains(got.Body.String(), `"type":"evidence"`) ||
+		!strings.Contains(got.Body.String(), `"id":"E1"`) ||
+		!strings.Contains(followUp, "[Evidence E1; tool: sim_list_workspaces]") {
+		t.Fatal("tool evidence was not delivered to both the browser and the model")
 	}
 }

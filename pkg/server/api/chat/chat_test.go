@@ -148,10 +148,15 @@ func TestScopedSessionAndToolLoop(t *testing.T) {
 	if got := request(userB, http.MethodPost, path, `{"text":"hello"}`); got.Code != http.StatusNotFound {
 		t.Fatalf("other user accessed session: %d", got.Code)
 	}
-	for range 2 {
+	for i := 1; i <= 2; i++ {
 		got := request(userA, http.MethodPost, path, `{"text":"hello"}`)
 		if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "No workspaces.") || !strings.Contains(got.Body.String(), `"type":"done"`) {
 			t.Fatalf("tool loop: %d %s", got.Code, got.Body)
+		}
+		if !strings.Contains(got.Body.String(), `"type":"evidence"`) ||
+			!strings.Contains(got.Body.String(), `"tool":"sim_list_workspaces"`) ||
+			!strings.Contains(got.Body.String(), fmt.Sprintf(`"id":"E%d"`, i)) {
+			t.Fatalf("missing tool evidence: %s", got.Body)
 		}
 	}
 	if got := request(userB, http.MethodDelete, "/api/chat/sessions/"+id, ""); got.Code != http.StatusNotFound {
@@ -209,6 +214,9 @@ func TestToolErrorsAreReported(t *testing.T) {
 	got := request(userA, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"private prompt"}`)
 	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"type":"done"`) {
 		t.Fatalf("tool error handling: %d %s", got.Code, got.Body)
+	}
+	if !strings.Contains(got.Body.String(), `"type":"evidence"`) || !strings.Contains(got.Body.String(), `"error":true`) {
+		t.Fatalf("tool failure not marked in evidence: %s", got.Body)
 	}
 	if !strings.Contains(logs.String(), "chat failure: diagnostic tool") || strings.Contains(logs.String(), "private prompt") || strings.Contains(logs.String(), "No workspaces.") {
 		t.Fatalf("unexpected failure event: %q", logs.String())

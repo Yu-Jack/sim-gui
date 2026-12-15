@@ -38,26 +38,44 @@ type Manager struct {
 }
 
 type session struct {
-	id      string
-	owner   string
-	conn    *websocket.Conn
-	client  *sdk.ClientSession
-	tools   mcp.ChatToolPolicy
-	timer   *time.Timer
-	expires time.Time
-	busy    bool
-	turns   int
-	bytes   int
+	id            string
+	owner         string
+	conn          *websocket.Conn
+	client        *sdk.ClientSession
+	tools         mcp.ChatToolPolicy
+	timer         *time.Timer
+	expires       time.Time
+	busy          bool
+	turns         int
+	bytes         int
+	evidenceCount int
+}
+
+type evidenceReference struct {
+	ID           string   `json:"id"`
+	Tool         string   `json:"tool"`
+	Workspace    string   `json:"workspace,omitempty"`
+	VersionID    string   `json:"versionID,omitempty"`
+	VersionIDs   []string `json:"versionIDs,omitempty"`
+	Namespace    string   `json:"namespace,omitempty"`
+	VMName       string   `json:"vmName,omitempty"`
+	PodName      string   `json:"podName,omitempty"`
+	Node         string   `json:"node,omitempty"`
+	ResourceType string   `json:"resourceType,omitempty"`
+	ResourceName string   `json:"resourceName,omitempty"`
+	Error        bool     `json:"error,omitempty"`
+	Truncated    bool     `json:"truncated,omitempty"`
 }
 
 type wireMessage struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	Message   string          `json:"message,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Error     bool            `json:"error,omitempty"`
+	Type      string             `json:"type"`
+	Text      string             `json:"text,omitempty"`
+	Message   string             `json:"message,omitempty"`
+	ID        string             `json:"id,omitempty"`
+	Name      string             `json:"name,omitempty"`
+	Arguments json.RawMessage    `json:"arguments,omitempty"`
+	Error     bool               `json:"error,omitempty"`
+	Evidence  *evidenceReference `json:"evidence,omitempty"`
 }
 
 func NewManager(piURL string) *Manager {
@@ -364,6 +382,24 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 			if !writeEvent(r.Context(), w, flusher, wireMessage{Type: "tool", Name: msg.Name}) {
 				return
 			}
+			s.evidenceCount++
+			evidence := evidenceReference{ID: fmt.Sprintf("E%d", s.evidenceCount), Tool: msg.Name}
+			var source struct {
+				Workspace    string   `json:"workspace"`
+				VersionID    string   `json:"versionID"`
+				VersionIDs   []string `json:"versionIDs"`
+				Namespace    string   `json:"namespace"`
+				VMName       string   `json:"vmName"`
+				PodName      string   `json:"podName"`
+				Node         string   `json:"node"`
+				ResourceType string   `json:"resourceType"`
+				Name         string   `json:"name"`
+			}
+			if err := json.Unmarshal(msg.Arguments, &source); err == nil {
+				evidence.Workspace, evidence.VersionID, evidence.VersionIDs = source.Workspace, source.VersionID, source.VersionIDs
+				evidence.Namespace, evidence.VMName, evidence.PodName, evidence.Node = source.Namespace, source.VMName, source.PodName, source.Node
+				evidence.ResourceType, evidence.ResourceName = source.ResourceType, source.Name
+			}
 			result, err := s.client.CallTool(ctx, &sdk.CallToolParams{Name: msg.Name, Arguments: msg.Arguments})
 			reply := wireMessage{Type: "tool_result", ID: msg.ID}
 			if err != nil {
@@ -384,11 +420,17 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 				}
 				if len(reply.Text) > 128<<10 {
 					reply.Text = reply.Text[:128<<10] + "\n[Result truncated]"
+					evidence.Truncated = true
 				}
 			}
+			evidence.Error = reply.Error
 			if reply.Error && r.Context().Err() == nil {
 				log.Print("chat failure: diagnostic tool")
 			}
+			if !writeEvent(r.Context(), w, flusher, wireMessage{Type: "evidence", Evidence: &evidence}) {
+				return
+			}
+			reply.Text = fmt.Sprintf("[Evidence %s; tool: %s]\n%s", evidence.ID, evidence.Tool, reply.Text)
 			s.bytes += len(reply.Text)
 			if s.bytes > maxContext {
 				writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Conversation limit reached; start a new conversation"})

@@ -5,9 +5,11 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 )
 
 const cacheEntryOverheadBytes = 128
+const execCacheTTL = 30 * time.Minute
 
 // CacheStats reports current memory usage and hit/miss counters for ExecCache.
 type CacheStats struct {
@@ -25,6 +27,7 @@ type cacheEntry struct {
 	stdout    string
 	stderr    string
 	sizeBytes int64
+	expiresAt time.Time
 }
 
 // ExecCache is a thread-safe, byte-bounded LRU cache for read-only command outputs.
@@ -40,7 +43,7 @@ type ExecCache struct {
 	evictions uint64
 }
 
-// NewExecCache creates an LRU cache bounded by maxBytes.
+// NewExecCache creates an LRU cache bounded by maxBytes with a 30-minute TTL.
 // If maxBytes <= 0, caching is disabled.
 func NewExecCache(maxBytes int64) *ExecCache {
 	if maxBytes < 0 {
@@ -67,9 +70,14 @@ func (c *ExecCache) Get(key string) (string, string, bool) {
 		c.misses++
 		return "", "", false
 	}
+	entry := elem.Value.(*cacheEntry)
+	if !time.Now().Before(entry.expiresAt) {
+		c.removeElementLocked(elem)
+		c.misses++
+		return "", "", false
+	}
 	c.ll.MoveToFront(elem)
 	c.hits++
-	entry := elem.Value.(*cacheEntry)
 	return entry.stdout, entry.stderr, true
 }
 
@@ -86,12 +94,14 @@ func (c *ExecCache) Set(scope, key, stdout, stderr string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	expiresAt := time.Now().Add(execCacheTTL)
 	if elem, ok := c.entries[key]; ok {
 		entry := elem.Value.(*cacheEntry)
 		c.curBytes -= entry.sizeBytes
 		entry.stdout = stdout
 		entry.stderr = stderr
 		entry.sizeBytes = size
+		entry.expiresAt = expiresAt
 		c.curBytes += size
 		c.ll.MoveToFront(elem)
 	} else {
@@ -101,6 +111,7 @@ func (c *ExecCache) Set(scope, key, stdout, stderr string) {
 			stdout:    stdout,
 			stderr:    stderr,
 			sizeBytes: size,
+			expiresAt: expiresAt,
 		}
 		elem := c.ll.PushFront(entry)
 		c.entries[key] = elem

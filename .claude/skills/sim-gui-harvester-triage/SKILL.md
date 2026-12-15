@@ -22,6 +22,7 @@ Use this skill whenever investigating a Harvester support bundle or live cluster
    - Resource history across versions: `curl -s -X POST "http://localhost:8080/api/workspaces/<ws>/resource-history" -H "Content-Type: application/json" -d '{"resource":"<ns>/<type>/<name>"}'`
    - List VMs: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/vms"`
    - Overview: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/overview?format=markdown"`
+   - Overview comparison: `curl -sG "http://localhost:8080/api/workspaces/<ws>/diagnostics/overview/compare" --data-urlencode "versionIDs=<v1>" --data-urlencode "versionIDs=<v2>"` (repeat `versionIDs` in comparison order; add `--data-urlencode "refresh=true"` to bypass cached kubectl output)
    - VM 360°: `curl -sG "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/vm" --data-urlencode "namespace=<ns>" --data-urlencode "vmName=<vm>" --data-urlencode "format=markdown"`
    - Storage: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/storage?format=markdown"`
    - Upgrade: `curl -s "http://localhost:8080/api/workspaces/<ws>/versions/<ver>/diagnostics/upgrade?format=markdown"`
@@ -54,7 +55,7 @@ Each tool description starts with its layer: `[Setup]` (workspace/simulator mana
 | `sim_import_bundles` | `paths` (array), `workspace` (existing) | `autoStart` (default true), `waitReady` |
 | `sim_start_version` | `versionID` | `waitReady` |
 | `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`; `json` on diagnostics tools also returns MCP `structuredContent`), `refresh` |
-| `sim_diagnostics_overview_compare` | – (no `versionID`) | `versionIDs` (array, in order; default: every running version), `refresh`. Markdown only; reports new/changed/ongoing/not-observed/cannot-compare/confirmed-resolved statuses. MCP-only; there is no REST equivalent |
+| `sim_diagnostics_overview_compare` | – (no `versionID`) | `versionIDs` (array, in order; default: every running version), `refresh`. Markdown only; reports new/changed/ongoing/not-observed/cannot-compare/confirmed-resolved statuses. REST equivalent: `/api/workspaces/<ws>/diagnostics/overview/compare` (repeat required `versionIDs` query parameter) |
 | `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
 | `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
 | `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |

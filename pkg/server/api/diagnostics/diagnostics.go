@@ -22,6 +22,7 @@ func NewHandler(svc *service.Service) *Handler {
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/diagnostics/schema", h.handleGetDiagnosticsSchema)
+	mux.HandleFunc("GET /api/workspaces/{name}/diagnostics/overview/compare", h.handleGetDiagnosticsOverviewCompare)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/overview", h.handleGetDiagnosticsOverview)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/vms", h.handleGetDiagnosticsVMs)
 	mux.HandleFunc("GET /api/workspaces/{name}/versions/{versionID}/diagnostics/migration-vms", h.handleGetDiagnosticsMigrationVMs)

@@ -373,6 +373,8 @@ func TestAdminWorkspaceReadOnlyRequestPolicy(t *testing.T) {
 	}{
 		{http.MethodGet, "/workspaces/example", true},
 		{http.MethodGet, "/workspaces/example/namespaces", true},
+		{http.MethodGet, "/workspaces/example/diagnostics/overview/compare", true},
+		{http.MethodPost, "/workspaces/example/diagnostics/overview/compare", false},
 		{http.MethodGet, "/workspaces/example/versions/v1/diagnostics/logs/content", true},
 		{http.MethodPost, "/workspaces/example/resource-history", true},
 		{http.MethodPost, "/workspaces/example/vm-pods", true},

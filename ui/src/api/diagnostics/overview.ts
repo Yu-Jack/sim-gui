@@ -1,4 +1,5 @@
 import { buildDiagnosticApiUrl, fetchDiagnostic, fetchDiagnosticMarkdown } from './types';
+import { httpClient, workspaceApiPath } from '../http';
 
 export interface OverviewSummary {
   nodesTotal: number;
@@ -130,3 +131,28 @@ export const getDiagnosticsOverviewApiUrl = (
   versionID: string,
   format: 'json' | 'markdown' = 'markdown'
 ) => buildDiagnosticApiUrl(workspaceName, versionID, 'overview', undefined, format);
+
+const overviewComparisonPath = (workspaceName: string) =>
+  workspaceApiPath(`/workspaces/${encodeURIComponent(workspaceName)}/diagnostics/overview/compare`);
+
+const overviewComparisonParams = (versionIDs: string[], refresh: boolean) => {
+  const params = new URLSearchParams();
+  for (const versionID of versionIDs) {
+    params.append('versionIDs', versionID);
+  }
+  if (refresh) params.set('refresh', 'true');
+  return params;
+};
+
+export const getDiagnosticsOverviewComparisonMarkdown = async (
+  workspaceName: string,
+  versionIDs: string[],
+  refresh = false
+) => {
+  const params = overviewComparisonParams(versionIDs, refresh);
+  const response = await httpClient.get<string>(
+    `${overviewComparisonPath(workspaceName)}?${params.toString()}`,
+    { responseType: 'text' }
+  );
+  return response.data;
+};

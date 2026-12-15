@@ -399,6 +399,9 @@ func adminWorkspaceReadOnlyRequest(method, path string) bool {
 				return true
 			}
 		}
+		if len(parts) == 5 && parts[2] == "diagnostics" && parts[3] == "overview" {
+			return parts[4] == "compare"
+		}
 		if len(parts) == 5 && parts[2] == "versions" && parts[3] != "" {
 			return parts[4] == "status" || parts[4] == "resource-yaml"
 		}

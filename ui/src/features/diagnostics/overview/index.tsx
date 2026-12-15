@@ -20,6 +20,7 @@ import { OverviewVolumesTab } from './OverviewVolumesTab';
 import { OverviewVMsTab } from './OverviewVMsTab';
 import { OverviewUpgradesTab } from './OverviewUpgradesTab';
 import { OverviewEventsTab } from './OverviewEventsTab';
+import { OverviewComparison } from './OverviewComparison';
 
 interface ClusterOverviewProps {
   workspaceName: string;
@@ -30,7 +31,54 @@ interface ClusterOverviewProps {
   onViewResourceYaml?: (target: ResourceYamlTarget) => void;
 }
 
-export const ClusterOverview: React.FC<ClusterOverviewProps> = ({
+export const ClusterOverview: React.FC<ClusterOverviewProps> = (props) => {
+  const [viewMode, setViewMode] = useState<'snapshot' | 'compare'>('snapshot');
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div>
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+            Overview lens
+          </p>
+          <p className="mt-1 text-sm text-slate-600">Inspect one snapshot or follow changes across versions.</p>
+        </div>
+        <div role="tablist" aria-label="Overview display mode" className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'snapshot'}
+            onClick={() => setViewMode('snapshot')}
+            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors ${
+              viewMode === 'snapshot' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Single snapshot
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'compare'}
+            onClick={() => setViewMode('compare')}
+            disabled={props.versions.length < 2}
+            className={`rounded px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              viewMode === 'compare' ? 'bg-[#18252d] text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Compare versions
+          </button>
+        </div>
+      </div>
+      {viewMode === 'compare' ? (
+        <OverviewComparison key={props.workspaceName} workspaceName={props.workspaceName} versions={props.versions} />
+      ) : (
+        <SingleVersionOverview {...props} />
+      )}
+    </div>
+  );
+};
+
+const SingleVersionOverview: React.FC<ClusterOverviewProps> = ({
   workspaceName,
   versions,
   selectedVersion,

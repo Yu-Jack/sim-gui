@@ -1,7 +1,6 @@
 package diagnostics
 
 import (
-	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,17 +9,71 @@ import (
 	"testing"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
 type stubStore struct {
 	workspaces []model.Workspace
 }
 
-func (s *stubStore) ListWorkspaces() ([]model.Workspace, error)      { return s.workspaces, nil }
-func (s *stubStore) GetWorkspace(_ string) (*model.Workspace, error) { return &s.workspaces[0], nil }
+func (s *stubStore) ListWorkspaces() ([]model.Workspace, error)                     { return s.workspaces, nil }
+func (s *stubStore) GetWorkspace(_ string) (*model.Workspace, error)                { return &s.workspaces[0], nil }
 func (s *stubStore) CreateWorkspace(_ model.Workspace) error                        { return nil }
 func (s *stubStore) MutateWorkspace(_ string, _ func(*model.Workspace) error) error { return nil }
 func (s *stubStore) DeleteWorkspace(_ string) error                                 { return nil }
+
+func TestHandleGetDiagnosticsOverviewCompare(t *testing.T) {
+	h := NewHandler(&service.Service{
+		Store: &stubStore{
+			workspaces: []model.Workspace{{
+				Name: "example",
+				Versions: []model.Version{
+					{ID: "v1", Type: model.VersionTypeSupportBundle},
+					{ID: "v2", Type: model.VersionTypeSupportBundle},
+				},
+			}},
+		},
+	})
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/workspaces/example/diagnostics/overview/compare?versionIDs=v1&versionIDs=v2", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+		t.Errorf("expected Markdown content type, got %q", rec.Header().Get("Content-Type"))
+	}
+	for _, expected := range []string{
+		"# Overview Comparison: `example` (v1 → v2)",
+		"### `v1` → `v2`",
+		"- **Cannot compare (1)**",
+	} {
+		if !strings.Contains(rec.Body.String(), expected) {
+			t.Errorf("expected response to contain %q, got:\n%s", expected, rec.Body.String())
+		}
+	}
+}
+
+func TestHandleGetDiagnosticsOverviewCompareRequiresDistinctVersions(t *testing.T) {
+	h := NewHandler(&service.Service{})
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+
+	for _, query := range []string{"", "?versionIDs=v1", "?versionIDs=v1&versionIDs=v1"} {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/workspaces/example/diagnostics/overview/compare"+query, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("query %q: expected 400 Bad Request, got %d: %s", query, rec.Code, rec.Body.String())
+		}
+	}
+}
 
 func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -28,6 +81,7 @@ func TestHandleGetDiagnosticsLogContent_JSONAndMarkdown(t *testing.T) {
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := os.WriteFile(filepath.Join(logDir, "kubelet.log"), []byte("a\nb\nc\nd\ne\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

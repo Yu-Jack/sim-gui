@@ -76,7 +76,7 @@ func (h *handler) registerDiagnosticTools(registry *toolRegistry) {
 
 	addTool(registry, true, &sdkmcp.Tool{
 		Name:        "sim_diagnostics_overview_compare",
-		Description: "[Triage] Use instead of calling sim_diagnostics_overview once per version when a workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade): runs overview on every running version (or versionIDs) and returns a side-by-side summary table, finding changes between consecutive versions (new/changed/resolved), and nodes whose status, kubelet, OS image, or kernel changed. Markdown only; use sim_diagnostics_overview for one version's full report.",
+		Description: "[Triage] Use instead of calling sim_diagnostics_overview once per version when a workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade): runs overview on every running version (or versionIDs) and returns a side-by-side summary table, adjacent-version finding statuses (new, changed, ongoing, not observed, cannot compare, confirmed resolved), and nodes whose status, kubelet, OS image, or kernel changed. Failed versions are not skipped when comparing; confirmed resolved requires sufficient coverage and affirmative recovery evidence. Markdown only; use sim_diagnostics_overview for one version's full report.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in overviewCompareInput) (*sdkmcp.CallToolResult, any, error) {
 		return h.runOverviewCompare(ctx, in)
 	})

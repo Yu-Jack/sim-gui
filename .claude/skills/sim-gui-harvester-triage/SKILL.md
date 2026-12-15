@@ -54,7 +54,7 @@ Each tool description starts with its layer: `[Setup]` (workspace/simulator mana
 | `sim_import_bundles` | `paths` (array), `workspace` (existing) | `autoStart` (default true), `waitReady` |
 | `sim_start_version` | `versionID` | `waitReady` |
 | `sim_list_vms`, `sim_diagnostics_overview`, `sim_diagnostics_storage`, `sim_diagnostics_upgrade`, `sim_diagnostics_network` | `versionID` | `format` (`markdown`/`json`; `json` on diagnostics tools also returns MCP `structuredContent`), `refresh` |
-| `sim_diagnostics_overview_compare` | – (no `versionID`) | `versionIDs` (array, in order; default: every running version), `refresh`. Markdown only. MCP-only; there is no REST equivalent |
+| `sim_diagnostics_overview_compare` | – (no `versionID`) | `versionIDs` (array, in order; default: every running version), `refresh`. Markdown only; reports new/changed/ongoing/not-observed/cannot-compare/confirmed-resolved statuses. MCP-only; there is no REST equivalent |
 | `sim_diagnostics_drain` | `versionID` | `node`, `format`, `refresh` |
 | `sim_diagnostics_vm` | `versionID`, `namespace`, `vmName` | `format`, `refresh` |
 | `sim_live_migration_check` | `versionID`, `namespace`, and one of `vmName` / `podName` | – |
@@ -78,7 +78,7 @@ instead reports a failure to start.
 1. **Identify Workspace & Version**
    - Call `sim_list_workspaces` (or `GET /api/workspaces`) to confirm the exact `workspace` name and `versionID`.
 2. **Start with Cluster Health Overview**
-   - Call `sim_diagnostics_overview` first. When the workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade), call `sim_diagnostics_overview_compare` once instead of one overview per version: it returns a side-by-side summary (versions, node OS/kernel, VM states, default CPU model support, upgrades, events), finding changes between consecutive versions, and nodes whose status/kubelet/OS/kernel changed. Then drill into a single version with `sim_diagnostics_overview`.
+   - Call `sim_diagnostics_overview` first. When the workspace holds several bundles of the same cluster (e.g. pre/mid/post upgrade), call `sim_diagnostics_overview_compare` once instead of one overview per version: it returns a side-by-side summary (versions, node OS/kernel, VM states, default CPU model support, upgrades, events), adjacent-version finding statuses (new, changed, ongoing, not observed, cannot compare, confirmed resolved), and node changes. Failed versions are not skipped. Treat absence as resolved only when the newer overview has sufficient evidence coverage and affirmative recovery evidence; otherwise use the emitted not-observed or cannot-compare status. Then drill into a single version with `sim_diagnostics_overview`.
    - Check:
      - Overall status, Harvester/K8s versions, and **Collected vs Uncollected Namespaces** (do not treat resources in uncollected namespaces as missing on the real cluster). Markdown lists only the uncollected names plus a collected count; the full list is in JSON `bundleContext.collectedNamespaces`. The Harvester Upgrades table shows the newest upgrade plus any not Succeeded; older succeeded ones are only in JSON `data.upgrades`.
      - An uncollected namespace that still has PVCs bound to cluster-scoped PVs / Longhorn volumes, or that the bundle issue description mentions, gets its own `warning` finding (`namespace/<ns>`, `data.uncollectedNamespaces[].pvcs`): the issue's key resources are likely missing, so ask for a new bundle including it. The remaining uncollected namespaces stay one `info` finding.

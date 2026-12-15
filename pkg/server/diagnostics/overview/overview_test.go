@@ -193,6 +193,9 @@ func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
 			"kubectl get nodes -o json": {
 				Stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
 			},
+			"kubectl get namespaces -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "default"}}]}`,
+			},
 			"kubectl get pods -A -o json": {
 				Stdout: `{"items": []}`,
 			},
@@ -229,6 +232,54 @@ func TestRunOverview_GracefulMissingCRDs(t *testing.T) {
 	if len(report.Warnings) != 0 {
 		t.Errorf("expected no warnings for missing optional CRDs, got %v", report.Warnings)
 	}
+}
+
+func TestRunOverview_NamespaceQueryFailureWarns(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get nodes -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
+			},
+			"kubectl get namespaces -o json": {
+				Stderr: "connection timed out",
+				Err:    fmt.Errorf("exit status 1"),
+			},
+		},
+	}
+
+	report, err := RunOverview(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "example")
+	if err != nil {
+		t.Fatalf("expected partial overview despite namespace query failure, got error: %v", err)
+	}
+	found := false
+	for _, warning := range report.Warnings {
+		found = found || strings.HasPrefix(warning, "namespaces:")
+	}
+	if !found {
+		t.Fatalf("expected namespace query warning, got %v", report.Warnings)
+	}
+}
+
+func TestRunOverview_InvalidNamespaceInventoryWarns(t *testing.T) {
+	exec := &common.MockExecutor{
+		Responses: map[string]common.MockResponse{
+			"kubectl get nodes -o json": {
+				Stdout: `{"items": [{"metadata": {"name": "node-1"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}]}`,
+			},
+			"kubectl get namespaces -o json": {Stdout: "not json"},
+		},
+	}
+
+	report, err := RunOverview(exec, model.Version{ID: "v1", Type: model.VersionTypeRuntime}, "example")
+	if err != nil {
+		t.Fatalf("expected partial overview despite invalid namespace inventory, got error: %v", err)
+	}
+	for _, warning := range report.Warnings {
+		if strings.Contains(warning, "incomplete namespace inventory") {
+			return
+		}
+	}
+	t.Fatalf("expected incomplete namespace inventory warning, got %v", report.Warnings)
 }
 
 func TestAnalyzeUpgrades_SortedByTargetVersionDesc(t *testing.T) {

@@ -68,9 +68,21 @@ func RunOverview(exec executor.Executor, version model.Version, workspaceName st
 	}
 
 	// 1b. Compare cluster namespaces vs collected bundle namespaces
-	if namespacesRes.Err == nil && strings.TrimSpace(namespacesRes.Stdout) != "" && report.BundleContext != nil {
+	if namespacesRes.Err != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("namespaces: %s", common.FormatKubectlErr(namespacesRes.Err, namespacesRes.Stderr)))
+	} else if strings.TrimSpace(namespacesRes.Stdout) == "" {
+		report.Warnings = append(report.Warnings, "namespaces: query returned no data")
+	} else {
 		clusterNS := common.ParseMetadataNames(namespacesRes.Stdout)
-		report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
+		inventoryComplete := len(clusterNS) > 0
+		for _, namespace := range clusterNS {
+			inventoryComplete = inventoryComplete && strings.TrimSpace(namespace) != ""
+		}
+		if !inventoryComplete {
+			report.Warnings = append(report.Warnings, "namespaces: query returned an incomplete namespace inventory")
+		} else if report.BundleContext != nil {
+			report.BundleContext.PopulateUncollectedNamespaces(clusterNS)
+		}
 	}
 	if pvRes.Err != nil && strings.TrimSpace(pvRes.Stdout) == "" {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("persistentvolumes: %s", common.FormatKubectlErr(pvRes.Err, pvRes.Stderr)))

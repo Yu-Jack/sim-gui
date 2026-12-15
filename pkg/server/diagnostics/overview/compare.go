@@ -19,10 +19,33 @@ type VersionReport struct {
 
 var digitsRe = regexp.MustCompile(`[0-9]+`)
 
-// findingKey identifies "the same finding" across versions even when counts in
-// its title or resource change (e.g. "10 VMs ..." vs "34 VMs ...").
+// findingKey identifies findings across versions while only normalizing counts
+// in aggregate resources; per-resource names remain exact.
 func findingKey(f common.Finding) string {
-	return f.Category + "|" + digitsRe.ReplaceAllString(f.Resource, "#") + "|" + digitsRe.ReplaceAllString(f.Title, "#")
+	resource := f.Resource
+	switch f.Category {
+	case "pod":
+		if strings.HasPrefix(resource, "pods (") {
+			resource = digitsRe.ReplaceAllString(resource, "#")
+		}
+	case "storage":
+		if strings.HasPrefix(resource, "longhorn-volumes (") {
+			resource = digitsRe.ReplaceAllString(resource, "#")
+		}
+	case "vm":
+		if strings.HasPrefix(resource, "virtualmachines (") {
+			resource = digitsRe.ReplaceAllString(resource, "#")
+		}
+	case "event":
+		if strings.HasPrefix(resource, "events (") {
+			resource = digitsRe.ReplaceAllString(resource, "#")
+		}
+	case "bundle":
+		if strings.HasPrefix(resource, "namespaces (") {
+			resource = digitsRe.ReplaceAllString(resource, "#")
+		}
+	}
+	return f.Category + "|" + resource + "|" + digitsRe.ReplaceAllString(f.Title, "#")
 }
 
 func overviewData(r *common.DiagnosticReport) *OverviewData {
@@ -34,8 +57,7 @@ func overviewData(r *common.DiagnosticReport) *OverviewData {
 }
 
 // FormatComparisonMarkdown renders overviews of several versions side by side:
-// a summary table, finding changes between consecutive versions, and nodes
-// whose OS image, kernel, kubelet, or readiness changed.
+// a summary table, finding changes between adjacent versions, and node changes.
 func FormatComparisonMarkdown(workspace string, versions []VersionReport) string {
 	var b strings.Builder
 	ids := make([]string, len(versions))
@@ -44,21 +66,22 @@ func FormatComparisonMarkdown(workspace string, versions []VersionReport) string
 	}
 	fmt.Fprintf(&b, "# Overview Comparison: `%s` (%s)\n\n", workspace, strings.Join(ids, " → "))
 
-	var ok []VersionReport
 	for _, v := range versions {
 		if v.Report == nil {
-			fmt.Fprintf(&b, "- **`%s`**: overview failed: %s\n", v.VersionID, v.Err)
-			continue
+			err := strings.TrimSpace(v.Err)
+			if err == "" {
+				err = "overview report unavailable"
+			}
+			fmt.Fprintf(&b, "- **`%s`**: overview failed: %s\n", v.VersionID, err)
 		}
-		ok = append(ok, v)
 	}
-	if len(ok) == 0 {
+	if len(versions) == 0 {
 		return b.String()
 	}
 
-	writeComparisonSummary(&b, ok)
-	writeFindingChanges(&b, ok)
-	writeNodeChanges(&b, ok)
+	writeComparisonSummary(&b, versions)
+	writeFindingChanges(&b, versions)
+	writeNodeChanges(&b, versions)
 	return b.String()
 }
 
@@ -180,39 +203,87 @@ func writeFindingChanges(b *strings.Builder, versions []VersionReport) {
 	b.WriteString("\n## Finding Changes\n")
 	for i := 1; i < len(versions); i++ {
 		prev, cur := versions[i-1], versions[i]
+		fmt.Fprintf(b, "\n### `%s` → `%s`\n\n", prev.VersionID, cur.VersionID)
+		if prev.Report == nil || cur.Report == nil {
+			var reasons []string
+			if prev.Report == nil {
+				reasons = append(reasons, overviewFailure(prev))
+			}
+			if cur.Report == nil {
+				reasons = append(reasons, overviewFailure(cur))
+			}
+			writeList(b, "Cannot compare", []string{strings.Join(reasons, "; ")})
+			continue
+		}
+
 		before := map[string]common.Finding{}
 		for _, f := range prev.Report.Findings {
 			before[findingKey(f)] = f
 		}
-		var added, changed []string
+		var added, changed, ongoing, notObserved, cannotCompare, resolved []string
 		seen := map[string]bool{}
 		for _, f := range cur.Report.Findings {
 			k := findingKey(f)
 			seen[k] = true
 			old, existed := before[k]
-			switch {
-			case !existed:
-				added = append(added, fmt.Sprintf("[%s] %s", f.Severity, f.Title))
-			case old.Title != f.Title || old.Severity != f.Severity:
-				changed = append(changed, fmt.Sprintf("[%s → %s] %s → %s", old.Severity, f.Severity, old.Title, f.Title))
+			if !existed {
+				coverage := assessFindingCoverage(prev.Report, f)
+				if coverage.state == coverageComplete {
+					added = append(added, describeFinding(f))
+				} else {
+					cannotCompare = append(cannotCompare, describeFinding(f)+" (previous version: "+coverage.reason+")")
+				}
+				continue
 			}
-		}
-		var resolved []string
-		for _, f := range prev.Report.Findings {
-			if !seen[findingKey(f)] {
-				resolved = append(resolved, fmt.Sprintf("[%s] %s", f.Severity, f.Title))
+			if old.Title != f.Title || old.Severity != f.Severity || old.Message != f.Message {
+				changed = append(changed, fmt.Sprintf("[%s → %s] %s → %s", old.Severity, f.Severity, old.Title, f.Title))
+			} else {
+				ongoing = append(ongoing, describeFinding(f))
 			}
 		}
 
-		fmt.Fprintf(b, "\n### `%s` → `%s`\n\n", prev.VersionID, cur.VersionID)
-		if len(added)+len(changed)+len(resolved) == 0 {
+		for _, f := range prev.Report.Findings {
+			if seen[findingKey(f)] {
+				continue
+			}
+			coverage := assessFindingCoverage(cur.Report, f)
+			switch coverage.state {
+			case coveragePartial:
+				notObserved = append(notObserved, describeFinding(f)+" ("+coverage.reason+")")
+			case coverageComplete:
+				if confirmsFindingResolved(f, cur.Report) {
+					resolved = append(resolved, describeFinding(f))
+				} else {
+					notObserved = append(notObserved, describeFinding(f)+" (no affirmative recovery evidence in the newer overview)")
+				}
+			default:
+				cannotCompare = append(cannotCompare, describeFinding(f)+" ("+coverage.reason+")")
+			}
+		}
+
+		if len(added)+len(changed)+len(ongoing)+len(notObserved)+len(cannotCompare)+len(resolved) == 0 {
 			b.WriteString("_No finding changes._\n")
 			continue
 		}
 		writeList(b, "New", added)
 		writeList(b, "Changed", changed)
-		writeList(b, "Resolved", resolved)
+		writeList(b, "Ongoing", ongoing)
+		writeList(b, "Not observed in newer version", notObserved)
+		writeList(b, "Cannot compare", cannotCompare)
+		writeList(b, "Confirmed resolved", resolved)
 	}
+}
+
+func overviewFailure(version VersionReport) string {
+	err := strings.TrimSpace(version.Err)
+	if err == "" {
+		err = "overview report unavailable"
+	}
+	return fmt.Sprintf("`%s`: %s", version.VersionID, err)
+}
+
+func describeFinding(f common.Finding) string {
+	return fmt.Sprintf("[%s] %s", f.Severity, f.Title)
 }
 
 func writeList(b *strings.Builder, title string, items []string) {
@@ -244,7 +315,11 @@ func writeNodeChanges(b *strings.Builder, versions []VersionReport) {
 	perNode := map[string][]string{}
 	var names []string
 	for i, v := range versions {
-		for _, n := range overviewData(v.Report).Nodes {
+		data := overviewData(v.Report)
+		if data == nil {
+			continue
+		}
+		for _, n := range data.Nodes {
 			if _, ok := perNode[n.Name]; !ok {
 				perNode[n.Name] = make([]string, len(versions))
 				names = append(names, n.Name)
@@ -257,12 +332,20 @@ func writeNodeChanges(b *strings.Builder, versions []VersionReport) {
 	var rows []string
 	for _, name := range names {
 		cells := perNode[name]
-		changed := false
-		for i := range cells {
-			if cells[i] == "" {
+		for i, version := range versions {
+			if version.Report == nil || overviewData(version.Report) == nil {
+				cells[i] = "unavailable"
+			} else if cells[i] == "" {
 				cells[i] = "(absent)"
 			}
-			if cells[i] != cells[0] {
+		}
+		changed := false
+		for i := 1; i < len(versions); i++ {
+			if versions[i-1].Report == nil || versions[i].Report == nil ||
+				overviewData(versions[i-1].Report) == nil || overviewData(versions[i].Report) == nil {
+				continue
+			}
+			if cells[i] != cells[i-1] {
 				changed = true
 			}
 		}
@@ -273,10 +356,10 @@ func writeNodeChanges(b *strings.Builder, versions []VersionReport) {
 
 	b.WriteString("\n## Node Changes\n\n")
 	if len(rows) == 0 {
-		b.WriteString("_No node status, kubelet, OS image, or kernel changes._\n")
+		b.WriteString("_No node changes observed between adjacent versions with successful overviews._\n")
 		return
 	}
-	b.WriteString("Each cell: status / kubelet / OS image / kernel.\n\n| Node |")
+	b.WriteString("Each cell: status / kubelet / OS image / kernel. `unavailable` means that version could not be compared.\n\n| Node |")
 	for _, v := range versions {
 		fmt.Fprintf(b, " `%s` |", v.VersionID)
 	}

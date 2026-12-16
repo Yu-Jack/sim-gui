@@ -1,3 +1,7 @@
+{{- $accessMode := required "persistence.accessMode is required" .Values.persistence.accessMode }}
+{{- if not (has $accessMode (list "ReadWriteOnce" "ReadWriteMany")) }}
+{{- fail "persistence.accessMode must be ReadWriteOnce or ReadWriteMany" }}
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -7,7 +11,7 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [{{ $accessMode }}]
   storageClassName: {{ .Values.persistence.storageClass | quote }}
   resources:
     requests:

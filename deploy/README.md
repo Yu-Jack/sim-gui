@@ -8,8 +8,14 @@ your environment.
 
 - Docker with Buildx and access to a registry that the cluster can pull from.
 - `kubectl` configured for the target cluster and Helm 3.
-- A Longhorn storage class (`harvester-longhorn` by default) that supports
-  `ReadWriteOnce` volumes, with enough space for bundles and extraction.
+- Longhorn CSI (`driver.longhorn.io`) for the chart-managed StorageClass, or an
+  existing StorageClass supporting `ReadWriteMany` volumes, with enough space
+  for bundles and extraction. In a Harvester guest cluster using Harvester CSI,
+  configure the Harvester RWX network and a guest StorageClass backed by a host
+  RWX StorageClass; disable `persistence.createLonghornStorageClass` and set
+  `persistence.storageClass` to the guest StorageClass name. Follow the
+  Harvester version's CSI documentation and confirm the NFS client and network
+  are available on every node.
 - Traefik with its Kubernetes CRD provider, Middleware and IngressRouteTCP
   CRDs, and a TLS-enabled `websecure` entrypoint. The web Ingress hostname
   must resolve to Traefik and its certificate must match the hostname.
@@ -21,9 +27,41 @@ your environment.
 - Permission for the server service account to manage the chart's resources,
   including Pods.
 
-The chart uses one server replica and a shared RWO PVC. Server, simulator,
-and editor Pods are scheduled on the same node. The server and simulator
+The chart uses one server replica and a shared RWX PVC. The scheduler may place
+server, simulator, and editor Pods on different nodes. The server and simulator
 images use UID/GID 1000 and the PVC must be writable by that UID/GID.
+Set `persistence.accessMode=ReadWriteOnce` to use an RWO PVC instead; simulator
+and editor Pods are then pinned to the server's node.
+
+The existing PVC's access mode cannot be changed in place by a Helm upgrade.
+For RWX testing, use a new release or namespace and an RWX-capable StorageClass.
+Do not delete the existing PVC or PV without first deciding how to retain its data.
+RWX alone does not make the server safe for multiple replicas: the JSON store
+and upload coordination are process-local. Keep the server at one replica.
+
+### Longhorn RWX StorageClass
+
+By default, the chart creates and uses a non-migratable StorageClass named
+`sim-gui-longhorn-rwx` for Longhorn's NFS-backed RWX volumes. Installing it
+requires cluster-scoped permission to create StorageClasses. StorageClasses are
+cluster-scoped, so other Helm releases must either use a different
+`persistence.storageClass` name or set `persistence.createLonghornStorageClass`
+to `false` to use an existing class without taking ownership. For example:
+
+```yaml
+persistence:
+  createLonghornStorageClass: false
+  storageClass: guest-rwx
+```
+
+The chart-managed class does not change the cluster's default StorageClass or
+existing PVCs. It requests three Longhorn replicas and has `reclaimPolicy:
+Delete`: deleting a PVC may delete its backing volume and data. Adjust the
+template before installation if needed. Helm keeps the StorageClass on uninstall
+because the PVC is also kept; remove it manually only when no PVC needs it. A
+pre-existing PVC cannot be switched to this StorageClass in place; create a new
+PVC for testing. Verify that the mounted volume is writable by UID/GID 1000,
+since RWX does not guarantee filesystem permissions.
 
 ## Optional dashboard AI assistant
 
@@ -368,11 +406,14 @@ helm upgrade --install sim-gui ./deploy/sim-gui \
   --set-string image.repository=jk82421/sim-gui \
   --set-string image.tag=v4 \
   --set-string simulatorImage.repository=jk82421/sim-gui-simulator \
-  --set-string simulatorImage.tag=v4
+  --set-string simulatorImage.tag=v4 \
+  --set persistence.createLonghornStorageClass=false \
+  --set-string persistence.storageClass=guest-rwx
 ```
 
-The node IP and registry above are examples: use your own reachable node
-address and registry. The configured image tags must match the images you pushed.
+The node IP, registry, and StorageClass above are examples: use your own
+reachable node address, registry, and RWX-capable StorageClass. The configured
+image tags must match the images you pushed.
 For each later release, choose a **new tag** and update it in both commands;
 the chart defaults to `image.pullPolicy: IfNotPresent`, so reusing a tag can
 leave cached images running. Updating the configured simulator image does not
@@ -432,8 +473,9 @@ route, and simulator state but preserves the bundle.
 
 The Kubernetes runtime has been smoke-tested with a synthetic bundle on one
 Harvester/Longhorn cluster; other configurations and real bundles need further
-validation. Recovery after node failure is not guaranteed because the RWO
-volume may remain attached to the old node.
+validation. RWX availability and recovery depend on the storage provider and
+network; test cross-node access, Pod replacement, and storage failure with the
+actual Harvester and CSI driver versions before relying on them.
 
 **Security:** OAuth is disabled by default. In OAuth mode the backend verifies
 sessions even for direct Service/Pod requests, except for the explicitly

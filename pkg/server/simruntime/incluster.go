@@ -53,21 +53,16 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get data PVC: %w", err)
 	}
-	rwo := false
-	for _, mode := range claim.Spec.AccessModes {
-		if mode == corev1.ReadWriteOnce {
-			rwo = true
-		}
-	}
-	if !rwo {
-		return nil, fmt.Errorf("data PVC must support ReadWriteOnce")
+	nodeName, err := dataVolumeNode(claim.Spec.AccessModes, pod.Spec.NodeName)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateDataMount(pod, containerName, claimName, dataDir); err != nil {
 		return nil, err
 	}
 	rt, err := NewKubernetes(client, config, KubernetesConfig{
 		Namespace: namespace, ClaimName: claimName, DataDir: dataDir,
-		NodeName: pod.Spec.NodeName, Image: image,
+		NodeName: nodeName, Image: image,
 		EditorBasePath:        strings.TrimSpace(os.Getenv("SIM_GUI_CODE_SERVER_BASE_PATH")),
 		EditorOAuthEnabled:    strings.TrimSpace(os.Getenv("SIM_GUI_AUTH_MODE")) == "oauth",
 		SimulatorDomain:       strings.TrimSpace(os.Getenv("SIM_GUI_SIMULATOR_DOMAIN")),
@@ -78,10 +73,24 @@ func NewInCluster(ctx context.Context, dataDir string) (*Kubernetes, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rt.ReconcileNode(ctx); err != nil {
+	if err := rt.ReconcileNodePlacement(ctx); err != nil {
 		return nil, err
 	}
 	return rt, nil
+}
+
+func dataVolumeNode(modes []corev1.PersistentVolumeAccessMode, podNode string) (string, error) {
+	for _, mode := range modes {
+		if mode == corev1.ReadWriteMany {
+			return "", nil
+		}
+	}
+	for _, mode := range modes {
+		if mode == corev1.ReadWriteOnce {
+			return podNode, nil
+		}
+	}
+	return "", fmt.Errorf("data PVC must support ReadWriteOnce or ReadWriteMany")
 }
 
 func validateDataMount(pod *corev1.Pod, containerName, claimName, dataDir string) error {
@@ -106,9 +115,8 @@ func validateDataMount(pod *corev1.Pod, containerName, claimName, dataDir string
 	return fmt.Errorf("data directory %s must mount the root of PVC %s read-write", dataDir, claimName)
 }
 
-// ReconcileNode moves managed deployments to the node hosting this sim-gui
-// instance after it has been rescheduled.
-func (k *Kubernetes) ReconcileNode(ctx context.Context) error {
+// ReconcileNodePlacement updates managed deployments for the data PVC's access mode.
+func (k *Kubernetes) ReconcileNodePlacement(ctx context.Context) error {
 	deployments := k.client.AppsV1().Deployments(k.config.Namespace)
 	list, err := deployments.List(ctx, metav1.ListOptions{
 		LabelSelector: managedByLabel + "=sim-gui",
@@ -125,7 +133,7 @@ func (k *Kubernetes) ReconcileNode(ctx context.Context) error {
 		}
 		deployment.Spec.Template.Spec.NodeName = k.config.NodeName
 		if _, err := deployments.Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("move deployment %s to node %s: %w", deployment.Name, k.config.NodeName, err)
+			return fmt.Errorf("update node placement for deployment %s: %w", deployment.Name, err)
 		}
 	}
 	return nil

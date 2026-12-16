@@ -180,6 +180,78 @@ func TestValidateDataMount(t *testing.T) {
 	}
 }
 
+func TestDataVolumeNode(t *testing.T) {
+	tests := []struct {
+		name    string
+		modes   []corev1.PersistentVolumeAccessMode
+		want    string
+		wantErr bool
+	}{
+		{name: "RWO", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, want: "node-1"},
+		{name: "RWX", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}},
+		{name: "RWX preferred", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadWriteMany}},
+		{name: "read only", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}, wantErr: true},
+		{name: "single pod", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := dataVolumeNode(tt.modes, "node-1")
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("dataVolumeNode() = %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRWXDeploymentPlacement(t *testing.T) {
+	ctx := context.Background()
+	rt, client, bundlePath := testKubernetes(t)
+	rt.config.NodeName = ""
+	var err error
+	rt, err = NewKubernetes(client, nil, rt.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(ctx, "example-v1", bundlePath); err != nil {
+		t.Fatal(err)
+	}
+	name := rt.objectName("example-v1")
+	deployment, err := client.AppsV1().Deployments("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Template.Spec.NodeName != "" || rt.codeServerDeployment().Spec.Template.Spec.NodeName != "" {
+		t.Fatal("RWX simulator and editor must be scheduled without a node pin")
+	}
+
+	deployment.Spec.Template.Spec.NodeName = "node-1"
+	if _, err := client.AppsV1().Deployments("default").Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.ReconcileNodePlacement(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deployment, err = client.AppsV1().Deployments("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Template.Spec.NodeName != "" {
+		t.Fatalf("RWX reconciliation retained node pin %q", deployment.Spec.Template.Spec.NodeName)
+	}
+
+	rt.config.NodeName = "node-2"
+	if err := rt.ReconcileNodePlacement(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deployment, err = client.AppsV1().Deployments("default").Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Template.Spec.NodeName != "node-2" {
+		t.Fatalf("RWO reconciliation did not pin deployment: %q", deployment.Spec.Template.Spec.NodeName)
+	}
+}
+
 func TestKubernetesCleanRetriesAfterDeploymentDeletion(t *testing.T) {
 	ctx := context.Background()
 	rt, client, bundlePath := testKubernetes(t)

@@ -16,7 +16,10 @@ simulatorIngress:
   ingressClass: traefik
 
 persistence:
-  storageClass: harvester-longhorn
+  # Disable to use an existing StorageClass instead of creating a Longhorn class.
+  createLonghornStorageClass: true
+  storageClass: sim-gui-longhorn-rwx
+  accessMode: ReadWriteMany
   size: 20Gi
 
 service:

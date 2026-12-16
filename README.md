@@ -247,8 +247,9 @@ The `server` command starts the API and UI server.
 
 ### Kubernetes runtime
 
-The Kubernetes runtime uses a single server replica and a shared Longhorn RWO
-PVC for the server, simulators, and editor. Each simulator uses a ClusterIP
+The Kubernetes runtime uses a single server replica and a shared RWX PVC for
+the server, simulators, and editor. An RWO PVC is also supported with all
+consumers on the server's node. Each simulator uses a ClusterIP
 Service and a Traefik TCP passthrough route; no
 Docker socket or per-bundle image build is needed.
 

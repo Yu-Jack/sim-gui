@@ -34,19 +34,42 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		return err
 	}
 
-	identity.record = func(user, login string) { adminhandler.RecordLogin(dataDir, user, login) }
-
 	svc, err := service.NewWithRuntime(nil, dataDir, runtimeName)
 	if err != nil {
 		return err
 	}
 	defer svc.Close()
 
+	state, err := newStateBackend(dataDir, runtimeName)
+	if err != nil {
+		return err
+	}
+
+	if state.uploads != nil {
+		svc.UploadStates = state.uploads
+		svc.UploadHolder = uploadHolderID()
+	}
+
 	mux := http.NewServeMux()
 	users := &userHandlers{
 		handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity,
 		runtime: runtimeName, admin: adminhandler.NewHandler(dataDir, svc),
-		shares: sharestore.NewStore(dataDir),
+		shares: sharestore.NewStore(dataDir), openStore: state.openStore,
+	}
+	if state.shares != nil {
+		users.shares = state.shares
+	}
+	if state.profiles != nil {
+		users.profiles = state.profiles
+		users.admin.SetProfileStore(state.profiles)
+	}
+	profiles := adminhandler.ProfileStore(adminhandler.NewFileProfiles(dataDir))
+	if state.profiles != nil {
+		profiles = state.profiles
+	}
+	identity.record = profiles.Record
+	if state.workspaces != nil {
+		users.admin.SetWorkspaceSource(state.workspaces)
 	}
 	users.admins = make(map[string]bool)
 	for _, id := range strings.Split(os.Getenv("SIM_GUI_ADMIN_GITHUB_IDS"), ",") {
@@ -75,6 +98,13 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	var controllerErr <-chan error
+	if state.controller != nil {
+		result := make(chan error, 1)
+		controllerErr = result
+		go func() { result <- state.controller(ctx, svc.UploadHolder, users.reconcileUpload) }()
+	}
 
 	go func() {
 		users.cleanupUploads()
@@ -106,7 +136,19 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 
 	select {
 	case err := <-errCh:
+		stop()
+		if controllerErr != nil {
+			<-controllerErr
+		}
 		return err
+	case err := <-controllerErr:
+		stop()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if shutdownErr := httpServer.Shutdown(shutdownCtx); shutdownErr != nil {
+			return errors.Join(err, shutdownErr)
+		}
+		return errors.Join(err, <-errCh)
 	case <-ctx.Done():
 		log.Println("Shutting down server...")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -114,7 +156,11 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			return err
 		}
-		return <-errCh
+		err := <-errCh
+		if controllerErr != nil {
+			err = errors.Join(err, <-controllerErr)
+		}
+		return err
 	}
 }
 

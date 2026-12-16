@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,21 +22,27 @@ import (
 	simmcp "github.com/Yu-Jack/sim-gui/pkg/server/mcp"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
+	"github.com/Yu-Jack/sim-gui/pkg/server/store"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 )
 
 type userHandlers struct {
-	mu             sync.Mutex
-	handlers       map[string]http.Handler
-	uploadCleaners map[string]func() error
-	root           string
-	admin          *adminhandler.Handler
-	base           *service.Service
-	identity       *identityResolver
-	runtime        string
-	chat           *chat.Manager
-	shares         *sharestore.Store
-	admins         map[string]bool
+	mu                sync.Mutex
+	handlers          map[string]http.Handler
+	uploadCleaners    map[string]func() error
+	uploadReconcilers map[string]func(string) error
+	root              string
+	admin             *adminhandler.Handler
+	base              *service.Service
+	identity          *identityResolver
+	runtime           string
+	chat              *chat.Manager
+	shares            sharestore.Store
+	admins            map[string]bool
+	// profiles resolves logins for sharing; nil selects the per-user profile files.
+	profiles adminhandler.ProfileStore
+	// openStore opens a user's workspace store; nil selects the per-user JSON file.
+	openStore func(user string) (store.Storage, error)
 }
 
 func (u *userHandlers) handler(user string) (http.Handler, error) {
@@ -52,7 +59,14 @@ func (u *userHandlers) handler(user string) (http.Handler, error) {
 	apiServer := api.NewServer(svc, u.shares)
 	apiServer.RegisterRoutes(mux)
 	if u.identity.mode == "oauth" && u.shares != nil {
-		apisharing.NewHandler(svc, u.shares, u.root).RegisterRoutes(mux)
+		shareHandler := apisharing.NewHandler(svc, u.shares, u.root)
+		if u.openStore != nil {
+			shareHandler.SetStoreOpener(u.openStore)
+		}
+		if u.profiles != nil {
+			shareHandler.SetProfileStore(u.profiles)
+		}
+		shareHandler.RegisterRoutes(mux)
 	}
 	if u.chat != nil {
 		u.chat.Register(mux, user, svc)
@@ -73,12 +87,38 @@ func (u *userHandlers) handler(user string) (http.Handler, error) {
 		u.uploadCleaners = make(map[string]func() error)
 	}
 	u.uploadCleaners[user] = apiServer.CleanupUploads
+	if u.uploadReconcilers == nil {
+		u.uploadReconcilers = make(map[string]func(string) error)
+	}
+	u.uploadReconcilers[user] = apiServer.ReconcileUpload
 	return mux, nil
+}
+
+func (u *userHandlers) reconcileUpload(ctx context.Context, user, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := u.handler(user); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	reconcile := u.uploadReconcilers[user]
+	u.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return reconcile(id)
 }
 
 func (u *userHandlers) scopedService(user string) (*service.Service, error) {
 	dir := filepath.Join(u.root, "users", user)
-	st, err := jsonstore.NewJSONStore(filepath.Join(dir, "data.json"))
+	open := u.openStore
+	if open == nil {
+		open = func(user string) (store.Storage, error) {
+			return jsonstore.NewJSONStore(filepath.Join(u.root, "users", user, "data.json"))
+		}
+	}
+	st, err := open(user)
 	if err != nil {
 		return nil, fmt.Errorf("load user store: %w", err)
 	}

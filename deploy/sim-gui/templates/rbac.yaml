@@ -34,6 +34,17 @@ rules:
     resources: ["persistentvolumeclaims"]
     resourceNames: [{{ printf "%s-data" (include "sim-gui.name" .) | quote }}]
     verbs: ["get"]
+  {{- if eq (.Values.state.backend | default "json") "crd" }}
+  - apiGroups: ["sim-gui.io"]
+    resources: ["workspaces", "workspaceshares", "userprofiles", "uploadsessions"]
+    verbs: ["get", "list", "create", "update", "delete"]
+  - apiGroups: ["sim-gui.io"]
+    resources: ["uploadsessions"]
+    verbs: ["watch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -49,3 +60,36 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "sim-gui.name" . }}
+{{- if and (eq (.Values.state.backend | default "json") "crd") .Values.state.installCRDs }}
+---
+# CRDs are cluster-scoped, so installing them at server start needs a ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s-crd" (include "sim-gui.name" .) .Release.Namespace }}
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["create"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["workspaces.sim-gui.io", "workspaceshares.sim-gui.io", "userprofiles.sim-gui.io", "uploadsessions.sim-gui.io"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-crd" (include "sim-gui.name" .) .Release.Namespace }}
+  labels:
+    {{- include "sim-gui.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sim-gui.name" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-%s-crd" (include "sim-gui.name" .) .Release.Namespace }}
+{{- end }}

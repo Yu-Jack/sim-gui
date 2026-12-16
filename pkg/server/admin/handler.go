@@ -24,11 +24,41 @@ type Handler struct {
 	storageMu sync.Mutex
 	storage   *storageSnapshot
 	storageAt time.Time
+	// workspaces returns a user's stored workspaces; it defaults to reading data.json.
+	workspaces func(user string) ([]model.Workspace, error)
+	profiles   ProfileStore
 }
 
 // NewHandler creates an administration handler rooted at the shared data directory.
 func NewHandler(root string, base *service.Service) *Handler {
-	return &Handler{root: root, base: base}
+	h := &Handler{root: root, base: base, profiles: NewFileProfiles(root)}
+	h.workspaces = h.readWorkspaceFile
+	return h
+}
+
+// SetProfileStore replaces where user logins are read from.
+func (h *Handler) SetProfileStore(profiles ProfileStore) { h.profiles = profiles }
+
+// SetWorkspaceSource replaces where workspace metadata is read from. The
+// source returns os.ErrNotExist for a user without a workspace store.
+func (h *Handler) SetWorkspaceSource(source func(user string) ([]model.Workspace, error)) {
+	h.workspaces = source
+}
+
+func (h *Handler) readWorkspaceFile(user string) ([]model.Workspace, error) {
+	data, err := os.ReadFile(filepath.Join(h.root, "users", user, "data.json"))
+	if err != nil {
+		return nil, err
+	}
+	var stored map[string]model.Workspace
+	if err := json.Unmarshal(data, &stored); err != nil || stored == nil {
+		return nil, errors.New("invalid workspace store")
+	}
+	result := make([]model.Workspace, 0, len(stored))
+	for _, ws := range stored {
+		result = append(result, ws)
+	}
+	return result, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,20 +78,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !entry.IsDir() || (entry.Name() != "local" && !userDirectory.MatchString(entry.Name())) {
 			continue
 		}
-		user := User{User: entry.Name(), Login: ReadLogin(h.root, entry.Name()), Workspaces: []Workspace{}}
+		user := User{User: entry.Name(), Login: h.profiles.Login(entry.Name()), Workspaces: []Workspace{}}
 		storage := storageSnapshot.users[entry.Name()]
 		if storage != nil {
 			user.StorageBytes = &storage.userBytes
 			userOtherBytes := storage.userBytes
 			user.OtherStorageBytes = &userOtherBytes
 		}
-		data, err := os.ReadFile(filepath.Join(h.root, "users", entry.Name(), "data.json"))
+		workspaces, err := h.workspaces(entry.Name())
 		if errors.Is(err, os.ErrNotExist) {
 			response.Users = append(response.Users, user)
 			continue
 		}
-		var workspaces map[string]model.Workspace
-		if err != nil || json.Unmarshal(data, &workspaces) != nil || workspaces == nil {
+		if err != nil {
 			log.Printf("admin: unable to read workspace store for %s", entry.Name())
 			user.Error = true
 			response.Users = append(response.Users, user)
@@ -137,7 +166,11 @@ func (h *Handler) storageSnapshotFor(entries []os.DirEntry) *storageSnapshot {
 			continue
 		}
 		snapshot.users[entry.Name()] = nil
-		storage, err := scanUserStorage(h.root, entry.Name())
+		var uploads service.UploadStateStore
+		if h.base != nil {
+			uploads = h.base.UploadStates
+		}
+		storage, err := scanUserStorage(h.root, entry.Name(), uploads)
 		if err != nil {
 			log.Printf("admin: storage unavailable for %s: %v", entry.Name(), err)
 			continue

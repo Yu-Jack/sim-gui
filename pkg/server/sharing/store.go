@@ -20,16 +20,28 @@ type Grant struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-type Store struct {
+// Store records which users may read which workspaces.
+type Store interface {
+	// Add returns ErrAlreadyShared when the grant exists.
+	Add(owner, workspace, recipient string) (Grant, error)
+	Revoke(owner, workspace, recipient string) (bool, error)
+	RevokeWorkspace(owner, workspace string) error
+	ListForWorkspace(owner, workspace string) ([]Grant, error)
+	ListForRecipient(recipient string) ([]Grant, error)
+	HasAccess(owner, workspace, recipient string) (bool, error)
+}
+
+// FileStore keeps grants in one JSON file owned by a single server process.
+type FileStore struct {
 	path string
 	mu   sync.Mutex
 }
 
-func NewStore(root string) *Store {
-	return &Store{path: filepath.Join(root, "workspace-shares.json")}
+func NewStore(root string) *FileStore {
+	return &FileStore{path: filepath.Join(root, "workspace-shares.json")}
 }
 
-func (s *Store) Add(owner, workspace, recipient string) (Grant, error) {
+func (s *FileStore) Add(owner, workspace, recipient string) (Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -50,7 +62,7 @@ func (s *Store) Add(owner, workspace, recipient string) (Grant, error) {
 	return grant, nil
 }
 
-func (s *Store) Revoke(owner, workspace, recipient string) (bool, error) {
+func (s *FileStore) Revoke(owner, workspace, recipient string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -75,7 +87,7 @@ func (s *Store) Revoke(owner, workspace, recipient string) (bool, error) {
 	return removed, nil
 }
 
-func (s *Store) RevokeWorkspace(owner, workspace string) error {
+func (s *FileStore) RevokeWorkspace(owner, workspace string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -98,7 +110,7 @@ func (s *Store) RevokeWorkspace(owner, workspace string) error {
 	return nil
 }
 
-func (s *Store) ListForWorkspace(owner, workspace string) ([]Grant, error) {
+func (s *FileStore) ListForWorkspace(owner, workspace string) ([]Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -118,7 +130,7 @@ func (s *Store) ListForWorkspace(owner, workspace string) ([]Grant, error) {
 	return result, nil
 }
 
-func (s *Store) ListForRecipient(recipient string) ([]Grant, error) {
+func (s *FileStore) ListForRecipient(recipient string) ([]Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -138,7 +150,7 @@ func (s *Store) ListForRecipient(recipient string) ([]Grant, error) {
 	return result, nil
 }
 
-func (s *Store) HasAccess(owner, workspace, recipient string) (bool, error) {
+func (s *FileStore) HasAccess(owner, workspace, recipient string) (bool, error) {
 	grants, err := s.ListForWorkspace(owner, workspace)
 	if err != nil {
 		return false, err
@@ -151,7 +163,7 @@ func (s *Store) HasAccess(owner, workspace, recipient string) (bool, error) {
 	return false, nil
 }
 
-func (s *Store) read() ([]Grant, error) {
+func (s *FileStore) read() ([]Grant, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Grant{}, nil
@@ -169,7 +181,7 @@ func (s *Store) read() ([]Grant, error) {
 	return grants, nil
 }
 
-func (s *Store) write(grants []Grant) error {
+func (s *FileStore) write(grants []Grant) error {
 	data, err := json.MarshalIndent(grants, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode workspace shares: %w", err)

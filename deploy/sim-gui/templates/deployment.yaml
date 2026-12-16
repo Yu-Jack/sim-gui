@@ -32,6 +32,10 @@ spec:
           env:
             - name: SIM_GUI_CACHE_MAX_MB
               value: {{ .Values.cache.maxMemoryMB | quote }}
+            - name: SIM_GUI_STATE_BACKEND
+              value: {{ .Values.state.backend | default "json" | quote }}
+            - name: SIM_GUI_INSTALL_CRDS
+              value: {{ .Values.state.installCRDs | default false | quote }}
             - name: SIM_GUI_AI_ENABLED
               value: {{ $ai.enabled | default false | quote }}
             - name: SIM_GUI_AUTH_MODE

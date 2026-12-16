@@ -20,8 +20,8 @@ type Server struct {
 	codeserver  *codeserver.Handler
 }
 
-func NewServer(svc *service.Service, stores ...*sharestore.Store) *Server {
-	var shares *sharestore.Store
+func NewServer(svc *service.Service, stores ...sharestore.Store) *Server {
+	var shares sharestore.Store
 	if len(stores) > 0 {
 		shares = stores[0]
 	}
@@ -44,4 +44,8 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 func (s *Server) CleanupUploads() error {
 	return s.version.CleanupUploads()
+}
+
+func (s *Server) ReconcileUpload(id string) error {
+	return s.version.ReconcileUpload(id)
 }

@@ -39,6 +39,10 @@ type Service struct {
 	startMu             sync.Mutex
 	starts              map[string]bool
 	RestrictImportPaths bool
+	// UploadStates, when set, shares resumable upload state between server
+	// processes; UploadHolder identifies this process in import claims.
+	UploadStates UploadStateStore
+	UploadHolder string
 }
 
 // Scoped creates a user's independent store, locks and executor cache while
@@ -49,6 +53,7 @@ func (s *Service) Scoped(st store.Storage, dataDir, userKey string, restrictImpo
 		Runtime: s.Runtime, Kubernetes: s.Kubernetes,
 		EditorProjectDir:    filepath.Join(s.DataDir, "code-server-project"),
 		RestrictImportPaths: restrictImportPaths,
+		UploadStates:        s.UploadStates, UploadHolder: s.UploadHolder,
 	}
 	if s.ExecCache != nil {
 		scoped.ExecCache = executor.NewExecCache(ParseExecCacheMaxBytes())

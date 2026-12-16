@@ -126,7 +126,7 @@ func (h *Handler) deleteUpload(w http.ResponseWriter, r *http.Request) {
 		uploadError(w, os.ErrNotExist)
 		return
 	}
-	if h.uploadJobs[s.ID] || s.State == "complete" {
+	if h.uploadJobs[s.ID] || s.State == "complete" || (h.UploadStates != nil && s.State == "processing") {
 		http.Error(w, "upload is processing or complete", http.StatusConflict)
 		return
 	}
@@ -134,11 +134,10 @@ func (h *Handler) deleteUpload(w http.ResponseWriter, r *http.Request) {
 		uploadError(w, err)
 		return
 	}
-	if err := os.RemoveAll(h.uploadStorage.Dir(s.ID)); err != nil {
+	if err := h.uploadStorage.Remove(s.ID); err != nil {
 		uploadError(w, err)
 		return
 	}
-	h.uploadStorage.Forget(s.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -175,8 +174,11 @@ func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !h.uploadJobs[s.ID] {
-		h.startUploadJob(s)
+	if h.UploadStates == nil && !h.uploadJobs[s.ID] {
+		if err := h.startUploadJob(s); err != nil {
+			uploadError(w, err)
+			return
+		}
 	}
 	writeUploadJSON(w, http.StatusAccepted, s)
 }

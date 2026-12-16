@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -30,6 +31,15 @@ func (svc *Service) CleanUploads(storage *UploadStorage, active map[string]bool)
 			continue
 		}
 		s, err := storage.Load(entry.Name())
+		if err != nil && storage.state != nil && errors.Is(err, os.ErrNotExist) {
+			// No registered session: a create that failed halfway, or a delete on another process.
+			if info, infoErr := entry.Info(); infoErr == nil && time.Since(info.ModTime()) > staleTempAge {
+				if err := os.RemoveAll(filepath.Join(storage.Root(), entry.Name())); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
 		if err != nil {
 			log.Printf("verify upload %s: %v", entry.Name(), err)
 			s, err = storage.LoadMetadata(entry.Name())
@@ -43,10 +53,9 @@ func (svc *Service) CleanUploads(storage *UploadStorage, active map[string]bool)
 			if err := svc.RemoveUploadOrphans(s); err != nil {
 				return nil, err
 			}
-			if err := os.RemoveAll(storage.Dir(s.ID)); err != nil {
+			if err := storage.Remove(s.ID); err != nil {
 				return nil, err
 			}
-			storage.Forget(s.ID)
 			continue
 		}
 		if s.State == "complete" && !active[s.ID] {
@@ -56,6 +65,9 @@ func (svc *Service) CleanUploads(storage *UploadStorage, active map[string]bool)
 			storage.Forget(s.ID)
 		}
 		sessions = append(sessions, s)
+	}
+	if err := storage.removeStatesWithoutDirectory(); err != nil {
+		return nil, err
 	}
 	return sessions, nil
 }

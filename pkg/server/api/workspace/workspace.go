@@ -16,10 +16,10 @@ import (
 
 type Handler struct {
 	*service.Service
-	shares *sharestore.Store
+	shares sharestore.Store
 }
 
-func NewHandler(svc *service.Service, stores ...*sharestore.Store) *Handler {
+func NewHandler(svc *service.Service, stores ...sharestore.Store) *Handler {
 	handler := &Handler{Service: svc}
 	if len(stores) > 0 {
 		handler.shares = stores[0]

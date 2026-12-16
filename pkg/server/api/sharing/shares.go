@@ -16,13 +16,17 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	sharestore "github.com/Yu-Jack/sim-gui/pkg/server/sharing"
+	"github.com/Yu-Jack/sim-gui/pkg/server/store"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
 )
 
 type Handler struct {
-	service *service.Service
-	shares  *sharestore.Store
-	root    string
+	service  *service.Service
+	shares   sharestore.Store
+	root     string
+	profiles admin.ProfileStore
+	// openStore opens an owner's workspace store; it defaults to the JSON file.
+	openStore func(owner string) (store.Storage, error)
 }
 
 type ShareRecipient struct {
@@ -42,8 +46,20 @@ type createShareRequest struct {
 	RecipientLogin string `json:"recipientLogin"`
 }
 
-func NewHandler(svc *service.Service, shares *sharestore.Store, root string) *Handler {
-	return &Handler{service: svc, shares: shares, root: root}
+func NewHandler(svc *service.Service, shares sharestore.Store, root string) *Handler {
+	h := &Handler{service: svc, shares: shares, root: root, profiles: admin.NewFileProfiles(root)}
+	h.openStore = func(owner string) (store.Storage, error) {
+		return jsonstore.NewJSONStore(filepath.Join(root, "users", owner, "data.json"))
+	}
+	return h
+}
+
+// SetProfileStore replaces where user logins are resolved.
+func (h *Handler) SetProfileStore(profiles admin.ProfileStore) { h.profiles = profiles }
+
+// SetStoreOpener replaces how an owner's workspace store is opened.
+func (h *Handler) SetStoreOpener(open func(owner string) (store.Storage, error)) {
+	h.openStore = open
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -68,7 +84,7 @@ func (h *Handler) handleList(w http.ResponseWriter, r *http.Request) {
 	for _, grant := range grants {
 		result = append(result, ShareRecipient{
 			User:      grant.Recipient,
-			Login:     admin.ReadLogin(h.root, grant.Recipient),
+			Login:     h.profiles.Login(grant.Recipient),
 			CreatedAt: grant.CreatedAt,
 		})
 	}
@@ -94,7 +110,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := strings.TrimSpace(request.RecipientLogin)
-	recipient, ok, err := admin.FindUserByLogin(h.root, login)
+	recipient, ok, err := h.profiles.FindByLogin(login)
 	if err != nil {
 		http.Error(w, "failed to resolve GitHub user", http.StatusInternalServerError)
 		return
@@ -118,7 +134,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, ShareRecipient{
 		User:      grant.Recipient,
-		Login:     admin.ReadLogin(h.root, grant.Recipient),
+		Login:     h.profiles.Login(grant.Recipient),
 		CreatedAt: grant.CreatedAt,
 	})
 }
@@ -164,7 +180,7 @@ func (h *Handler) handleSharedWithMe(w http.ResponseWriter, r *http.Request) {
 		}
 		result = append(result, SharedWorkspace{
 			Owner:      grant.Owner,
-			OwnerLogin: admin.ReadLogin(h.root, grant.Owner),
+			OwnerLogin: h.profiles.Login(grant.Owner),
 			Workspace:  RedactWorkspacePaths(workspace),
 			SharedAt:   grant.CreatedAt,
 		})
@@ -196,7 +212,7 @@ func (h *Handler) loadSharedWorkspace(grant sharestore.Grant) (model.Workspace, 
 	if !info.IsDir() {
 		return model.Workspace{}, fmt.Errorf("workspace owner path is not a directory")
 	}
-	store, err := jsonstore.NewJSONStore(filepath.Join(ownerDir, "data.json"))
+	store, err := h.openStore(grant.Owner)
 	if err != nil {
 		return model.Workspace{}, fmt.Errorf("open workspace store: %w", err)
 	}

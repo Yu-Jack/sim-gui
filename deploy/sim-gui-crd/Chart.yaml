@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sim-gui-crd
+description: Custom resource definitions used by the sim-gui chart when state.backend is crd
+type: application
+version: 0.1.0
+appVersion: "dev"

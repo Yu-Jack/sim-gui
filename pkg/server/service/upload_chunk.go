@@ -60,7 +60,7 @@ func (u *UploadStorage) SaveChunk(s *UploadSession, file, chunk int, size int64,
 			return ErrUploadChunkConflict
 		}
 		s.ExpiresAt = time.Now().UTC().Add(UploadLifetime)
-		return u.Save(s)
+		return u.touch(s)
 	}
 	path := filepath.Join(u.Dir(s.ID), fmt.Sprintf("chunk-%d-%d-%s", file, chunk, digest))
 	if err := os.Rename(tempPath, path); err != nil {
@@ -72,8 +72,8 @@ func (u *UploadStorage) SaveChunk(s *UploadSession, file, chunk int, size int64,
 	s.Chunks[key] = digest
 	s.SavedBytes += size
 	s.ExpiresAt = time.Now().UTC().Add(UploadLifetime)
-	if err := u.Save(s); err != nil {
-		return fmt.Errorf("save upload manifest: %w", err)
+	if err := u.touch(s); err != nil {
+		return fmt.Errorf("save upload metadata: %w", err)
 	}
 	u.markVerified(s.ID, key)
 	return nil

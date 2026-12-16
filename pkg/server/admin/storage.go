@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 )
 
 func filesystemStorage(root string) (*Storage, error) {
@@ -31,7 +33,7 @@ func filesystemStorage(root string) (*Storage, error) {
 	}, nil
 }
 
-func scanUserStorage(root, user string) (*userStorage, error) {
+func scanUserStorage(root, user string, uploads service.UploadStateStore) (*userStorage, error) {
 	storage := &userStorage{
 		workspaceBytes:     make(map[string]uint64),
 		pendingUploadBytes: make(map[string]uint64),
@@ -45,7 +47,7 @@ func scanUserStorage(root, user string) (*userStorage, error) {
 	if err := addStorageTree(storage, editorDir, 0); err != nil {
 		return nil, err
 	}
-	if err := addUploadStorage(storage, filepath.Join(root, "uploads"), user); err != nil {
+	if err := addUploadStorage(storage, filepath.Join(root, "uploads"), user, uploads); err != nil {
 		return nil, err
 	}
 	return storage, nil
@@ -108,7 +110,27 @@ func addStorageTree(storage *userStorage, treeRoot string, workspaceOffset int) 
 	})
 }
 
-func addUploadStorage(storage *userStorage, uploadRoot, user string) error {
+func addUploadStorage(storage *userStorage, uploadRoot, user string, uploads service.UploadStateStore) error {
+	if uploads != nil {
+		sessions, err := uploads.List(user)
+		if err != nil {
+			return fmt.Errorf("list upload sessions: %w", err)
+		}
+		for _, session := range sessions {
+			if !service.ValidUploadDigest(session.ID) {
+				return fmt.Errorf("invalid upload session ID %q", session.ID)
+			}
+			sessionDir := filepath.Join(uploadRoot, session.ID)
+			before := storage.userBytes
+			if err := addStorageTree(storage, sessionDir, -1); err != nil {
+				return err
+			}
+			storage.pendingUploadBytes[session.Workspace] += storage.userBytes - before
+		}
+		return nil
+	}
+
+	// The JSON backend keeps upload ownership in each on-disk manifest.
 	entries, err := os.ReadDir(uploadRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

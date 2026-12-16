@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,20 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
 )
 
-// UploadStorage stores manifests and verifies chunks. Its mutable operations
+// UploadStorage stores upload metadata and verifies chunks. Its mutable operations
 // must be serialized by the upload coordinator.
 type UploadStorage struct {
 	root     string
 	owner    string
 	verified map[string]map[string]bool
+	// state is shared between server processes; nil keeps everything in manifest.json.
+	state  UploadStateStore
+	holder string
 }
+
+// staleTempAge is how old a leftover temporary file must be before it is
+// removed, so a file another process is still writing is never deleted.
+const staleTempAge = 2 * time.Hour
 
 func NewUploadStorage(dataDir, owner string) *UploadStorage {
 	return &UploadStorage{root: filepath.Join(dataDir, "uploads"), owner: owner}
@@ -40,7 +48,10 @@ func SyncUploadDir(path string) error {
 }
 
 func (u *UploadStorage) Save(s *UploadSession) error {
-	return saveUploadAt(s, u.Dir(s.ID))
+	if u.state == nil {
+		return saveUploadAt(s, u.Dir(s.ID))
+	}
+	return u.saveState(s)
 }
 
 func (u *UploadStorage) Create(workspace string, files []UploadFile, total int64, mode string, options *UploadImportOptions) (*UploadSession, error) {
@@ -59,14 +70,24 @@ func (u *UploadStorage) Create(workspace string, files []UploadFile, total int64
 		return nil, err
 	}
 	defer os.RemoveAll(tempDir)
-	if err := saveUploadAt(s, tempDir); err != nil {
-		return nil, err
+	if u.state == nil {
+		if err := saveUploadAt(s, tempDir); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.Rename(tempDir, u.Dir(s.ID)); err != nil {
 		return nil, err
 	}
 	if err := SyncUploadDir(u.Root()); err != nil {
 		return nil, err
+	}
+	if u.state != nil {
+		if err := u.state.Create(uploadStateOf(s)); err != nil {
+			if rmErr := os.RemoveAll(u.Dir(s.ID)); rmErr != nil {
+				log.Printf("remove upload directory after failed registration: %v", rmErr)
+			}
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -101,6 +122,28 @@ func (u *UploadStorage) LoadMetadata(id string) (*UploadSession, error) {
 	if !ValidUploadDigest(id) {
 		return nil, os.ErrNotExist
 	}
+	if u.state != nil {
+		state, err := u.state.Get(u.owner, id)
+		if err != nil {
+			return nil, err
+		}
+		session := uploadSessionFromState(state)
+		if err := u.validateMetadata(session, id); err != nil {
+			return nil, err
+		}
+		return session, nil
+	}
+	s, err := u.readManifest(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := u.validateMetadata(s, id); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (u *UploadStorage) readManifest(id string) (*UploadSession, error) {
 	b, err := os.ReadFile(filepath.Join(u.Dir(id), "manifest.json"))
 	if err != nil {
 		return nil, err
@@ -109,16 +152,20 @@ func (u *UploadStorage) LoadMetadata(id string) (*UploadSession, error) {
 	if err = json.Unmarshal(b, &s); err != nil {
 		return nil, err
 	}
+	return &s, nil
+}
+
+func (u *UploadStorage) validateMetadata(s *UploadSession, id string) error {
 	if s.ID != id || s.Owner != u.owner {
-		return nil, os.ErrNotExist
+		return os.ErrNotExist
 	}
 	if s.ChunkSize != UploadChunkSize {
-		return nil, fmt.Errorf("invalid upload manifest")
+		return fmt.Errorf("invalid upload metadata")
 	}
 	if err := utils.ValidateWorkspaceName(s.Workspace); err != nil {
-		return nil, fmt.Errorf("invalid upload workspace: %w", err)
+		return fmt.Errorf("invalid upload workspace: %w", err)
 	}
-	return &s, nil
+	return nil
 }
 
 func (u *UploadStorage) Load(id string) (*UploadSession, error) {
@@ -149,6 +196,13 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".chunk-") || strings.HasPrefix(name, ".manifest-") {
+			if u.state != nil {
+				// Another process may be writing this file right now.
+				info, err := entry.Info()
+				if err != nil || time.Since(info.ModTime()) < staleTempAge {
+					continue
+				}
+			}
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 				return nil, err
 			}
@@ -215,7 +269,11 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 		s.SavedBytes += size
 	}
 	if changed {
-		if err := u.Save(&s); err != nil {
+		if u.state == nil {
+			if err := u.Save(&s); err != nil {
+				return nil, err
+			}
+		} else if err := u.touch(&s); err != nil {
 			return nil, err
 		}
 	}

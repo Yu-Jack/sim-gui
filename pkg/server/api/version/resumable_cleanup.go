@@ -9,8 +9,10 @@ func (h *Handler) CleanupUploads() error {
 		return err
 	}
 	for _, s := range sessions {
-		if s.State == "processing" && !h.uploadJobs[s.ID] {
-			h.startUploadJob(s)
+		if h.UploadStates == nil && s.State == "processing" && !h.uploadJobs[s.ID] {
+			if err := h.startUploadJob(s); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

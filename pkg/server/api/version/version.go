@@ -25,10 +25,11 @@ type Handler struct {
 }
 
 func NewHandler(svc *service.Service) *Handler {
-	return &Handler{
-		Service: svc, uploadSlots: make(chan struct{}, 1),
-		uploadStorage: service.NewUploadStorage(svc.DataDir, svc.UserKey),
+	storage := service.NewUploadStorage(svc.DataDir, svc.UserKey)
+	if svc.UploadStates != nil {
+		storage.WithState(svc.UploadStates, svc.UploadHolder)
 	}
+	return &Handler{Service: svc, uploadSlots: make(chan struct{}, 1), uploadStorage: storage}
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {

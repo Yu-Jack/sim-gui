@@ -39,6 +39,69 @@ Do not delete the existing PVC or PV without first deciding how to retain its da
 RWX alone does not make the server safe for multiple replicas: the JSON store
 and upload coordination are process-local. Keep the server at one replica.
 
+### Workspace metadata backend (`state.backend`)
+
+By default the server keeps workspace metadata in per-user `data.json` files on
+the data volume (`state.backend: json`). Setting `state.backend: crd` stores it
+in Kubernetes custom resources instead, so the metadata no longer depends on one
+Pod's files:
+
+| Resource | Content |
+| --- | --- |
+| `Workspace` | one per user workspace, including its versions |
+| `WorkspaceShare` | one per owner, workspace and recipient |
+| `UserProfile` | one per GitHub user: public numeric ID and login |
+| `UploadSession` | full resumable-upload metadata, chunk digests, status, expiry and import result |
+
+Bundle contents, extracted data, editor files and upload chunk contents stay on
+the RWX volume.
+Credentials, kubeconfig contents and bundle data are never written to a custom
+resource. Updates use `resourceVersion` conflict detection with bounded retries,
+and authorization is decided from the resource's `spec` rather than labels.
+
+Before enabling it:
+
+- With `state.installCRDs: true` the server creates or updates
+  the four CRDs every time it starts, so a new server version brings its
+  schema with it and a failure stops startup. This adds a ClusterRole with
+  `create` on CustomResourceDefinitions and `get`/`update` on only the four
+  sim-gui CRDs. Only schema and annotations are reconciled; stored objects are
+  never touched.
+- To manage CRDs with Helm instead, set `state.installCRDs: false` and install
+  the separate `sim-gui-crd` chart first
+  (`helm upgrade --install sim-gui-crd ./deploy/sim-gui-crd --namespace sim-gui`).
+  Do not use both on the same cluster: Helm refuses to adopt CRDs the server
+  created.
+- The CRD manifests are generated from the Go types in
+  `pkg/apis/simgui/v1alpha1` by `make generate` (embedded in the server and
+  copied to `deploy/sim-gui-crd`); do not edit them by hand. They carry
+  `helm.sh/resource-policy: keep` and are never deleted automatically, so
+  workspace metadata survives an uninstall. Delete them manually only when the
+  data is no longer needed.
+- The server's Role gains `get/list/create/update/delete` on those resources,
+  `watch` on upload sessions and Lease access in its own namespace.
+- **Existing JSON data is not imported.** After switching, users no longer see
+  workspaces from `data.json` or shares from `workspace-shares.json`; their
+  files remain on the volume. Back up `/data/users` first, and ask users to
+  re-upload what they need. Switching back to `json` shows the old files again.
+
+Resumable upload file lists, chunks and import results remain on the volume.
+For the CRD backend, a Lease-elected Wrangler controller watches upload sessions,
+reconciles existing sessions on startup and requeues active sessions approximately
+every 10 seconds. It records advisory chunk counts and bytes in
+the CR and dispatches imports after completion is requested. The progress scan
+checks filenames and sizes, not content digests; upload queries and completion
+still perform their existing verification. A process interruption after an
+import is claimed is marked failed once the claim expires; check the workspace
+and upload again rather than automatically taking over the import.
+
+The controller does **not** yet reconcile simulator desired state or fence
+filesystem operations. The import heartbeat does not prevent an old process
+from continuing after its claim expires.
+Quota reservations, chunk publication and cleanup are also not safe across
+server Pods. Keep `replicas: 1` and the existing Recreate strategy until these
+paths and leader transitions have been implemented and verified.
+
 ### Longhorn RWX StorageClass
 
 By default, the chart creates and uses a non-migratable StorageClass named

@@ -22,6 +22,17 @@ persistence:
   accessMode: ReadWriteMany
   size: 20Gi
 
+# Where workspace metadata is stored. "json" keeps per-user data.json files on
+# the data volume. "crd" stores Workspace custom resources instead; existing
+# JSON data is not imported. Install the sim-gui-crd chart first; see
+# deploy/README.md before switching.
+state:
+  backend: json
+  # With the crd backend the server creates or updates its CRDs at start, which
+  # needs cluster-wide CustomResourceDefinition access. Set to false when the
+  # sim-gui-crd chart manages them instead.
+  installCRDs: false
+
 service:
   type: ClusterIP
   port: 8080

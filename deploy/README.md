@@ -40,8 +40,14 @@ RWX alone does not make the server safe for multiple replicas: the JSON store
 and upload coordination are process-local. The chart keeps one desired replica,
 but its RollingUpdate strategy temporarily runs old and new Pods together.
 Avoid writes and uploads during updates until cross-Pod coordination is implemented.
-The TCP readiness probe checks that the server is listening, not that every
-dependency is healthy, so this strategy does not guarantee uninterrupted service.
+The HTTP readiness probe checks `/api/healthz` after server initialization, but does
+not check external dependencies. During termination the server continues
+serving for 10 seconds before shutdown to allow endpoint updates to propagate;
+the Pod has a 45-second termination grace period, including that wait and the
+server's 10-second graceful shutdown. These measures reduce disruption but do
+not guarantee uninterrupted service or preserve all long-running connections.
+Deploy a server image that includes this endpoint with the updated chart;
+older images cannot pass the readiness probe.
 With RWO storage, rollout can stall if the replacement Pod is scheduled on a
 different node and the volume cannot be attached there.
 

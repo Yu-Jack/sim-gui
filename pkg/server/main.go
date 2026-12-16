@@ -50,7 +50,6 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		svc.UploadHolder = uploadHolderID()
 	}
 
-	mux := http.NewServeMux()
 	users := &userHandlers{
 		handlers: make(map[string]http.Handler), root: dataDir, base: svc, identity: identity,
 		runtime: runtimeName, admin: adminhandler.NewHandler(dataDir, svc),
@@ -82,18 +81,14 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		users.chat = chat.NewManager("ws://127.0.0.1:8765")
 		defer users.chat.Close()
 	}
-	mux.Handle("/api/", users)
-	mux.Handle("/mcp", users)
-
-	if !dev {
-		if err := registerUIHandler(mux); err != nil {
-			return err
-		}
+	handler, err := newHTTPHandler(users, dev)
+	if err != nil {
+		return err
 	}
 
 	httpServer := &http.Server{
 		Addr:    addr,
-		Handler: enableCors(mux, dev),
+		Handler: handler,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -162,6 +157,21 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		}
 		return err
 	}
+}
+
+func newHTTPHandler(users http.Handler, dev bool) (http.Handler, error) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("/api/", users)
+	mux.Handle("/mcp", users)
+	if !dev {
+		if err := registerUIHandler(mux); err != nil {
+			return nil, err
+		}
+	}
+	return enableCors(mux, dev), nil
 }
 
 func registerUIHandler(mux *http.ServeMux) error {

@@ -26,6 +26,7 @@ spec:
         {{- include "sim-gui.labels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "sim-gui.name" . }}
+      terminationGracePeriodSeconds: 45
       securityContext:
         fsGroup: 1000
       containers:
@@ -73,8 +74,13 @@ spec:
             - name: http
               containerPort: 8080
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /api/healthz
               port: http
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sleep", "10"]
           volumeMounts:
             - name: data
               mountPath: /data

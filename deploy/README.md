@@ -37,7 +37,13 @@ The existing PVC's access mode cannot be changed in place by a Helm upgrade.
 For RWX testing, use a new release or namespace and an RWX-capable StorageClass.
 Do not delete the existing PVC or PV without first deciding how to retain its data.
 RWX alone does not make the server safe for multiple replicas: the JSON store
-and upload coordination are process-local. Keep the server at one replica.
+and upload coordination are process-local. The chart keeps one desired replica,
+but its RollingUpdate strategy temporarily runs old and new Pods together.
+Avoid writes and uploads during updates until cross-Pod coordination is implemented.
+The TCP readiness probe checks that the server is listening, not that every
+dependency is healthy, so this strategy does not guarantee uninterrupted service.
+With RWO storage, rollout can stall if the replacement Pod is scheduled on a
+different node and the volume cannot be attached there.
 
 ### Workspace metadata backend (`state.backend`)
 
@@ -99,8 +105,8 @@ The controller does **not** yet reconcile simulator desired state or fence
 filesystem operations. The import heartbeat does not prevent an old process
 from continuing after its claim expires.
 Quota reservations, chunk publication and cleanup are also not safe across
-server Pods. Keep `replicas: 1` and the existing Recreate strategy until these
-paths and leader transitions have been implemented and verified.
+server Pods. Keep `replicas: 1` and avoid writes during RollingUpdate overlap
+until these paths and leader transitions have been implemented and verified.
 
 ### Longhorn RWX StorageClass
 

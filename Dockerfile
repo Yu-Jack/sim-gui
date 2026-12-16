@@ -5,7 +5,7 @@ RUN yarn install --frozen-lockfile
 COPY ui/ ./
 RUN yarn build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS backend
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS backend
 ARG TARGETARCH
 WORKDIR /app
 COPY go.mod go.sum ./

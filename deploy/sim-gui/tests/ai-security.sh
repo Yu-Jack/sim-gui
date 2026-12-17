@@ -80,6 +80,16 @@ if grep -Fq 'name: pi-auth' <<< "$disabled"; then
   echo "Disabled AI must not mount a Copilot credential volume" >&2
   exit 1
 fi
+service="$(helm template sim-gui "$chart" -s templates/service.yaml \
+  --set ai.enabled=true \
+  --set-string ai.image.repository=example/pi-agent \
+  --set-string ai.image.tag=test \
+  --set-string ai.ollamaURL=http://ollama.example.com:11434/v1 \
+  --set-string ai.model=example-model)"
+if grep -Fq 'traefik.ingress.kubernetes.io/service.sticky.cookie' <<< "$service"; then
+  echo "AI sessions must not require sticky sessions" >&2
+  exit 1
+fi
 if helm template sim-gui "$chart" \
     --set ai.enabled=true --set-string ai.provider=unknown >/dev/null 2>&1; then
   echo "Unknown AI providers must be rejected" >&2

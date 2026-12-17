@@ -17,6 +17,7 @@ import (
 	"github.com/Yu-Jack/sim-gui/pkg/server/mcp"
 	"github.com/gorilla/websocket"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -35,6 +36,7 @@ type Manager struct {
 	sessions map[string]*session
 	creating map[string]int
 	piURL    string
+	shared   *sharedSessions
 }
 
 type session struct {
@@ -49,6 +51,7 @@ type session struct {
 	turns         int
 	bytes         int
 	evidenceCount int
+	lockToken     string
 }
 
 type evidenceReference struct {
@@ -76,10 +79,17 @@ type wireMessage struct {
 	Arguments json.RawMessage    `json:"arguments,omitempty"`
 	Error     bool               `json:"error,omitempty"`
 	Evidence  *evidenceReference `json:"evidence,omitempty"`
+	History   json.RawMessage    `json:"history,omitempty"`
 }
 
 func NewManager(piURL string) *Manager {
 	return &Manager{sessions: make(map[string]*session), creating: make(map[string]int), piURL: piURL}
+}
+
+func NewSharedManager(piURL string, state *redis.Client) *Manager {
+	manager := NewManager(piURL)
+	manager.shared = &sharedSessions{client: state}
+	return manager
 }
 
 func (m *Manager) Close() {
@@ -120,13 +130,25 @@ func (m *Manager) expireSession(id string) {
 
 func (m *Manager) Register(mux *http.ServeMux, owner string, backend mcp.Backend) {
 	mux.HandleFunc("POST /api/chat/sessions", func(w http.ResponseWriter, r *http.Request) {
-		m.create(w, r, owner, backend)
+		if m.shared != nil {
+			m.createShared(w, r, owner, backend)
+		} else {
+			m.create(w, r, owner, backend)
+		}
 	})
 	mux.HandleFunc("POST /api/chat/sessions/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
-		m.prompt(w, r, owner)
+		if m.shared != nil {
+			m.promptShared(w, r, owner, backend)
+		} else {
+			m.prompt(w, r, owner)
+		}
 	})
 	mux.HandleFunc("DELETE /api/chat/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
-		m.remove(w, r, owner)
+		if m.shared != nil {
+			m.removeShared(w, r, owner)
+		} else {
+			m.remove(w, r, owner)
+		}
 	})
 }
 
@@ -169,26 +191,49 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, b
 		}
 		m.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	s, err := m.openSession(r.Context(), owner, backend, nil)
+	if err != nil {
+		http.Error(w, "AI assistant could not initialize", http.StatusServiceUnavailable)
+		if r.Context().Err() == nil {
+			log.Printf("chat initialization: %v", err)
+		}
+		return
+	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		_ = s.conn.Close()
+		_ = s.client.Close()
+		http.Error(w, "failed to create session", http.StatusInternalServerError)
+		log.Printf("chat session ID: %v", err)
+		return
+	}
+	s.id = hex.EncodeToString(random[:])
+	m.mu.Lock()
+	m.sessions[s.id] = s
+	s.expires = time.Now().Add(idleTimeout)
+	s.timer = time.AfterFunc(idleTimeout, func() { m.expireSession(s.id) })
+	m.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(map[string]string{"id": s.id}); err != nil {
+		log.Printf("chat create response: %v", err)
+		m.closeSession(s.id)
+	}
+}
+
+func (m *Manager) openSession(parent context.Context, owner string, backend mcp.Backend, history json.RawMessage) (*session, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	serverTransport, clientTransport := sdk.NewInMemoryTransports()
 	mcpServer, chatTools := mcp.NewServerWithChatTools(backend)
 	serverSession, err := mcpServer.Connect(ctx, serverTransport, nil)
 	if err != nil {
-		http.Error(w, "failed to initialize diagnostic tools", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: diagnostic tools initialization")
-		}
-		return
+		return nil, fmt.Errorf("initialize diagnostic tools: %w", err)
 	}
 	client, err := sdk.NewClient(&sdk.Implementation{Name: "sim-gui-chat", Version: "1"}, nil).Connect(ctx, clientTransport, nil)
 	if err != nil {
 		_ = serverSession.Close()
-		http.Error(w, "failed to initialize diagnostic tools", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: diagnostic tools initialization")
-		}
-		return
+		return nil, fmt.Errorf("initialize diagnostic client: %w", err)
 	}
 	keep := false
 	defer func() {
@@ -199,36 +244,28 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, b
 	}()
 	result, err := client.ListTools(ctx, nil)
 	if err != nil {
-		http.Error(w, "failed to load diagnostic tools", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: diagnostic tools initialization")
-		}
-		return
+		return nil, fmt.Errorf("load diagnostic tools: %w", err)
 	}
 	tools, err := chatTools.Select(result.Tools)
 	if err != nil {
-		http.Error(w, "diagnostic tools are unavailable", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: diagnostic tools initialization")
-		}
-		return
+		return nil, fmt.Errorf("select diagnostic tools: %w", err)
 	}
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, m.piURL, nil)
 	if err != nil {
-		http.Error(w, "AI assistant is unavailable", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: sidecar connection")
-		}
-		return
+		return nil, fmt.Errorf("connect sidecar: %w", err)
 	}
 	defer func() {
 		if !keep {
 			_ = conn.Close()
 		}
 	}()
-	conn.SetReadLimit(maxPayload)
+	conn.SetReadLimit(maxContext + maxPayload)
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	if err = conn.WriteJSON(map[string]any{"type": "init", "tools": tools}); err == nil {
+	init := map[string]any{"type": "init", "tools": tools}
+	if len(history) > 0 {
+		init["history"] = history
+	}
+	if err = conn.WriteJSON(init); err == nil {
 		var reply wireMessage
 		err = conn.ReadJSON(&reply)
 		if err == nil && reply.Type != "ready" {
@@ -236,32 +273,11 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request, owner string, b
 		}
 	}
 	if err != nil {
-		http.Error(w, "AI assistant could not initialize", http.StatusServiceUnavailable)
-		if r.Context().Err() == nil {
-			log.Print("chat failure: sidecar initialization")
-		}
-		return
+		return nil, fmt.Errorf("initialize sidecar: %w", err)
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		http.Error(w, "failed to create session", http.StatusInternalServerError)
-		log.Printf("chat session ID: %v", err)
-		return
-	}
-	s := &session{id: hex.EncodeToString(random[:]), owner: owner, conn: conn, client: client, tools: chatTools}
-	m.mu.Lock()
-	m.sessions[s.id] = s
-	s.expires = time.Now().Add(idleTimeout)
-	s.timer = time.AfterFunc(idleTimeout, func() { m.expireSession(s.id) })
-	m.mu.Unlock()
 	keep = true
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(map[string]string{"id": s.id}); err != nil {
-		log.Printf("chat create response: %v", err)
-		m.closeSession(s.id)
-	}
+	return &session{owner: owner, conn: conn, client: client, tools: chatTools}, nil
 }
 
 func (m *Manager) remove(w http.ResponseWriter, r *http.Request, owner string) {
@@ -443,6 +459,18 @@ func (m *Manager) prompt(w http.ResponseWriter, r *http.Request, owner string) {
 				return
 			}
 		case "done":
+			if m.shared != nil {
+				if len(msg.History) == 0 || len(msg.History) > maxContext || !json.Valid(msg.History) {
+					writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Invalid session history"})
+					return
+				}
+				if err := m.shared.save(r.Context(), s, msg.History); err != nil {
+					log.Printf("save chat session: %v", err)
+					writeEvent(r.Context(), w, flusher, wireMessage{Type: "error", Message: "Could not save conversation"})
+					return
+				}
+			}
+			msg.History = nil
 			if writeEvent(r.Context(), w, flusher, msg) {
 				success = true
 			}

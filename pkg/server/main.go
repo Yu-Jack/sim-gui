@@ -79,7 +79,7 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		}
 	}
 	if runtimeName == "kubernetes" && strings.EqualFold(strings.TrimSpace(os.Getenv("SIM_GUI_AI_ENABLED")), "true") {
-		users.chat = chat.NewManager("ws://127.0.0.1:8765")
+		users.chat = chat.NewSharedManager("ws://127.0.0.1:8765", svc.StateRedis())
 		defer users.chat.Close()
 	}
 	handler, err := newHTTPHandler(users, dev)

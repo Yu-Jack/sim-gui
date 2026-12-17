@@ -16,6 +16,8 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestPiIntegration(t *testing.T) {
@@ -23,7 +25,7 @@ func TestPiIntegration(t *testing.T) {
 		t.Skip("set SIM_GUI_PI_INTEGRATION_TEST=1 after building pi-agent")
 	}
 	requests := 0
-	var followUp string
+	var followUp, resumed string
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		if requests == 2 {
@@ -32,6 +34,12 @@ func TestPiIntegration(t *testing.T) {
 				t.Errorf("read follow-up request: %v", err)
 			}
 			followUp = string(body)
+		} else if requests == 3 {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read resumed request: %v", err)
+			}
+			resumed = string(body)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requests == 1 {
@@ -82,7 +90,14 @@ func TestPiIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := NewManager("ws://127.0.0.1:8765")
+	redisAddr := os.Getenv("SIM_GUI_TEST_REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = miniredis.RunT(t).Addr()
+	}
+	clientA := redis.NewClient(&redis.Options{Addr: redisAddr})
+	clientB := redis.NewClient(&redis.Options{Addr: redisAddr})
+	t.Cleanup(func() { _ = clientA.Close(); _ = clientB.Close() })
+	manager := NewSharedManager("ws://127.0.0.1:8765", clientA)
 	defer manager.Close()
 	mux := http.NewServeMux()
 	manager.Register(mux, "user-a", &service.Service{Store: store})
@@ -98,5 +113,21 @@ func TestPiIntegration(t *testing.T) {
 		!strings.Contains(got.Body.String(), `"id":"E1"`) ||
 		!strings.Contains(followUp, "[Evidence E1; tool: sim_list_workspaces]") {
 		t.Fatal("tool evidence was not delivered to both the browser and the model")
+	}
+	manager.Close()
+	other := NewSharedManager("ws://127.0.0.1:8765", clientB)
+	defer other.Close()
+	otherMux := http.NewServeMux()
+	other.Register(otherMux, "user-a", &service.Service{Store: store})
+	got = request(otherMux, http.MethodPost, "/api/chat/sessions/"+id+"/messages", `{"text":"Explain again"}`)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"type":"done"`) {
+		t.Fatalf("Pi resumed: %d %s", got.Code, got.Body)
+	}
+	if requests != 3 || !strings.Contains(resumed, "List workspaces") ||
+		!strings.Contains(resumed, "[Evidence E1; tool: sim_list_workspaces]") {
+		t.Fatalf("conversation was not restored without replaying tools: requests=%d", requests)
+	}
+	if got := request(otherMux, http.MethodDelete, "/api/chat/sessions/"+id, ""); got.Code != http.StatusNoContent {
+		t.Fatalf("delete resumed session: %d", got.Code)
 	}
 }

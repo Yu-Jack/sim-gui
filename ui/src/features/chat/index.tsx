@@ -3,7 +3,7 @@ import { Check, Copy, Loader2, Maximize2, MessageSquare, MessageSquarePlus, Mini
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createChatSession, deleteChatSession, getChatScope, getServerCapabilities, sendChatMessage } from '../../api';
-import type { ChatEvidence } from '../../api/chat';
+import { ChatSessionExpiredError, ChatSessionLimitError, type ChatEvidence } from '../../api/chat';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -21,7 +21,7 @@ interface SavedChat {
 // The server closes idle sessions after 30 minutes, so older saved chats are stale.
 const SAVED_CHAT_TTL_MS = 30 * 60 * 1000;
 const MAX_CHAT_MESSAGE_BYTES = 32 * 1024;
-const INTERRUPTED = 'Conversation interrupted. Start a new conversation to continue.';
+const INTERRUPTED = 'The reply was interrupted. You can continue from the last saved turn; the interrupted reply may have completed.';
 
 function loadSavedChat(storageKey: string): SavedChat | null {
   try {
@@ -75,19 +75,18 @@ function evidenceLink(source: ChatEvidence, pathname: string): string | null {
 export function Chat({ pathname }: { pathname: string }) {
   const scope = getChatScope(pathname);
   const [saved] = useState(() => loadSavedChat(scope.storageKey));
-  // A request that was still running when the page closed ended the server session.
   const interrupted = saved?.busy ?? false;
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [messages, setMessages] = useState<Message[]>(saved?.messages ?? []);
+  const [messages, setMessages] = useState<Message[]>(interrupted ? saved?.messages.slice(0, -2) ?? [] : saved?.messages ?? []);
   const [input, setInput] = useState('');
   const [referenceAttached, setReferenceAttached] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState(interrupted ? INTERRUPTED : '');
-  const session = useRef<string | null>(interrupted ? null : saved?.id ?? null);
+  const session = useRef<string | null>(saved?.id ?? null);
   const lastActivity = useRef(saved?.updatedAt ?? 0);
   const busySaved = useRef(false);
   const controller = useRef<AbortController | null>(null);
@@ -115,13 +114,6 @@ export function Chat({ pathname }: { pathname: string }) {
   }, [expanded]);
 
   useEffect(() => {
-    if (interrupted && saved) {
-      // Delete the dead session so it does not count against the per-user limit.
-      void deleteChatSession(saved.id, scope.apiBase).catch((err: unknown) => console.error('Failed to close chat session', err));
-    }
-  }, [interrupted, saved, scope.apiBase]);
-
-  useEffect(() => {
     // While a reply streams, the busy marker saved at its start is enough.
     if (busy && busySaved.current) return;
     busySaved.current = busy;
@@ -132,13 +124,7 @@ export function Chat({ pathname }: { pathname: string }) {
 
   useEffect(() => () => {
     controller.current?.abort();
-    if (scope.apiBase !== '/api') {
-      const id = session.current;
-      session.current = null;
-      saveChat(scope.storageKey, null);
-      if (id) void deleteChatSession(id, scope.apiBase).catch((err: unknown) => console.error('Failed to close scoped chat session', err));
-    }
-  }, [scope.apiBase, scope.storageKey]);
+  }, []);
 
   function closeSession() {
     controller.current?.abort();
@@ -198,10 +184,16 @@ export function Chat({ pathname }: { pathname: string }) {
     } catch (err) {
       if (controller.current !== abort) return;
       const cancelled = abort.signal.aborted;
-      closeSession();
-      setError(cancelled
-        ? 'Conversation stopped. Start a new conversation to continue.'
-        : `${err instanceof Error ? err.message : 'Chat request failed'}. Start a new conversation to continue.`);
+      setMessages((old) => old.slice(0, -2));
+      if (err instanceof ChatSessionExpiredError) {
+        session.current = null;
+        setError('The conversation has expired. Start a new conversation to continue.');
+      } else if (err instanceof ChatSessionLimitError) {
+        closeSession();
+        setError(err.message);
+      } else {
+        setError(cancelled ? INTERRUPTED : `${err instanceof Error ? err.message : 'Chat request failed'}. ${INTERRUPTED}`);
+      }
     } finally {
       if (controller.current === abort || controller.current === null) {
         lastActivity.current = Date.now();
@@ -379,10 +371,7 @@ export function Chat({ pathname }: { pathname: string }) {
             <div className="mt-2 flex justify-end">
               {busy ? (
                 <button type="button" onClick={() => {
-                  closeSession();
-                  setBusy(false);
-                  setStatus('');
-                  setError('Conversation stopped. Start a new conversation to continue.');
+                  controller.current?.abort();
                 }} className="flex items-center gap-1 rounded bg-gray-600 px-3 py-2 text-sm text-white hover:bg-gray-700">
                   <Square size={14} /> Stop
                 </button>

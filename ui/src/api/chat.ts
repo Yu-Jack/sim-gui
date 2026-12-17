@@ -29,6 +29,18 @@ export interface ChatScope {
   promptContext: string;
 }
 
+export class ChatSessionExpiredError extends Error {
+  constructor() {
+    super('The conversation has expired');
+  }
+}
+
+export class ChatSessionLimitError extends Error {
+  constructor() {
+    super('Conversation limit reached; start a new conversation');
+  }
+}
+
 function decodeSegment(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -66,6 +78,9 @@ export function getChatScope(pathname: string): ChatScope {
 async function checkResponse(response: Response): Promise<void> {
   if (!response.ok) {
     const message = await response.text();
+    if (response.status === 400 && message.trim() === 'conversation limit reached; start a new conversation') {
+      throw new ChatSessionLimitError();
+    }
     throw new Error(message.trim() || `Request failed (${response.status})`);
   }
 }
@@ -91,7 +106,7 @@ export async function sendChatMessage(
   const response = await fetch(`${apiBase}/chat/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal,
   });
-  if (response.status === 404) throw new Error('The conversation has expired');
+  if (response.status === 404) throw new ChatSessionExpiredError();
   await checkResponse(response);
   if (!response.body) throw new Error('Chat streaming is unavailable');
   const reader = response.body.getReader();

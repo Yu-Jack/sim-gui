@@ -37,6 +37,13 @@ service:
   type: ClusterIP
   port: 8080
 
+# Redis is required by the Kubernetes server.
+redis:
+  enabled: true
+  image: redis:8.2.4-alpine
+  cacheMaxMemoryMB: 256
+  stateMaxMemoryMB: 128
+
 # Per-user memory limit for cached support-bundle simulator kubectl results. Set to 0 to disable.
 cache:
   maxMemoryMB: 128

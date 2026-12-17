@@ -41,6 +41,9 @@ jobs:
       - name: Verify Pi sidecar security context
         run: bash deploy/sim-gui/tests/ai-security.sh
 
+      - name: Verify Redis chart resources
+        run: bash deploy/sim-gui/tests/redis.sh
+
       - name: Embed UI assets
         run: |
           rm -rf pkg/server/static/*

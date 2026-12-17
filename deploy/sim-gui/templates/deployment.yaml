@@ -34,6 +34,12 @@ spec:
           image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            {{- if .Values.redis.enabled }}
+            - name: SIM_GUI_REDIS_STATE_ADDR
+              value: {{ printf "%s-redis-state:6379" (include "sim-gui.name" . | trunc 51 | trimSuffix "-") | quote }}
+            - name: SIM_GUI_REDIS_CACHE_ADDR
+              value: {{ printf "%s-redis-cache:6379" (include "sim-gui.name" . | trunc 51 | trimSuffix "-") | quote }}
+            {{- end }}
             - name: SIM_GUI_CACHE_MAX_MB
               value: {{ .Values.cache.maxMemoryMB | quote }}
             - name: SIM_GUI_STATE_BACKEND

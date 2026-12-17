@@ -1,0 +1,98 @@
+{{- if .Values.redis.enabled }}
+{{- $name := include "sim-gui.name" . | trunc 51 | trimSuffix "-" }}
+{{- $image := required "redis.image is required" .Values.redis.image }}
+{{- range $instance := list (dict "name" "cache" "memory" $.Values.redis.cacheMaxMemoryMB "policy" "allkeys-lru") (dict "name" "state" "memory" $.Values.redis.stateMaxMemoryMB "policy" "noeviction") }}
+{{- if not (and $instance.memory (gt (int $instance.memory) 0)) }}
+{{- fail (printf "redis.%sMaxMemoryMB must be greater than zero" $instance.name) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-redis-%s" $name $instance.name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sim-gui-redis
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+      app.kubernetes.io/component: {{ $instance.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sim-gui-redis
+        app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+        app.kubernetes.io/component: {{ $instance.name }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: {{ $image | quote }}
+          command:
+            - redis-server
+            - --bind
+            - 0.0.0.0
+            - --protected-mode
+            - "no"
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+            - --maxmemory
+            - {{ printf "%dmb" (int $instance.memory) | quote }}
+            - --maxmemory-policy
+            - {{ $instance.policy | quote }}
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-redis-%s" $name $instance.name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sim-gui-redis
+    app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+    app.kubernetes.io/component: {{ $instance.name }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-redis" $name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sim-gui-redis
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "sim-gui.labels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 6379
+{{- end }}

@@ -1,6 +1,7 @@
 package version
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,8 +25,34 @@ type Handler struct {
 	uploadStorage *service.UploadStorage
 }
 
+func (h *Handler) lockUploads(ctx context.Context) (func(), error) {
+	h.uploadMu.Lock()
+	unlock, err := h.LockUploads(ctx)
+	if err != nil {
+		h.uploadMu.Unlock()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		h.uploadMu.Unlock()
+	}, nil
+}
+
+func (h *Handler) lockUploadsRequest(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	unlock, err := h.lockUploads(r.Context())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "acquire upload lock: %v\n", err)
+		http.Error(w, "upload coordination unavailable", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	return unlock, true
+}
+
 func NewHandler(svc *service.Service) *Handler {
 	storage := service.NewUploadStorage(svc.DataDir, svc.UserKey)
+	if cache := svc.CacheRedis(); cache != nil {
+		storage.WithCache(cache)
+	}
 	if svc.UploadStates != nil {
 		storage.WithState(svc.UploadStates, svc.UploadHolder)
 	}

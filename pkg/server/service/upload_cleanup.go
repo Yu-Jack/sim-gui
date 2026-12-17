@@ -46,10 +46,14 @@ func (svc *Service) CleanUploads(storage *UploadStorage, active map[string]bool)
 			if err != nil {
 				return nil, fmt.Errorf("load upload %s: %w", entry.Name(), err)
 			}
-			s.State = "failed"
-			s.Error = "Saved upload data is damaged. Cancel this session and select the files again."
+			if s.State != "processing" {
+				s.State = "failed"
+				s.Error = "Saved upload data is damaged. Cancel this session and select the files again."
+			}
 		}
-		if time.Now().After(s.ExpiresAt) && !active[s.ID] {
+		// Processing sessions may be actively imported by another Pod.
+		// Their reconciler must finish or mark them failed before cleanup.
+		if time.Now().After(s.ExpiresAt) && !active[s.ID] && s.State != "processing" {
 			if err := svc.RemoveUploadOrphans(s); err != nil {
 				return nil, err
 			}

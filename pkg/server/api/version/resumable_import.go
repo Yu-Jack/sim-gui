@@ -1,6 +1,7 @@
 package version
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -9,11 +10,20 @@ import (
 )
 
 func (h *Handler) startUploadJob(s *uploadSession) error {
+	unlockImport, acquired, err := h.TryLockUploadImport(context.Background(), s.ID)
+	if err != nil {
+		return fmt.Errorf("coordinate upload import %s: %w", s.ID, err)
+	}
+	if !acquired {
+		return nil
+	}
 	claimed, err := h.uploadStorage.ClaimImport(s.ID)
 	if err != nil {
+		unlockImport()
 		return fmt.Errorf("claim upload import %s: %w", s.ID, err)
 	}
 	if !claimed {
+		unlockImport()
 		return nil
 	}
 	if h.uploadJobs == nil {
@@ -22,6 +32,7 @@ func (h *Handler) startUploadJob(s *uploadSession) error {
 	h.uploadJobs[s.ID] = true
 	stopHeartbeat := h.keepImportClaim(s.ID)
 	go func() {
+		defer unlockImport()
 		defer stopHeartbeat()
 		var versionID string
 		var result *service.ImportBundlesResult
@@ -31,8 +42,17 @@ func (h *Handler) startUploadJob(s *uploadSession) error {
 		} else {
 			versionID, err = h.ImportResumableUpload(s)
 		}
-		h.uploadMu.Lock()
-		defer h.uploadMu.Unlock()
+		var unlock func()
+		for {
+			var lockErr error
+			unlock, lockErr = h.lockUploads(context.Background())
+			if lockErr == nil {
+				break
+			}
+			log.Printf("coordinate completed upload %s: %v", s.ID, lockErr)
+			time.Sleep(5 * time.Second)
+		}
+		defer unlock()
 		defer delete(h.uploadJobs, s.ID)
 		current, loadErr := h.uploadStorage.Load(s.ID)
 		if loadErr != nil {
@@ -94,6 +114,14 @@ func (h *Handler) recoverUploadJob(s *uploadSession) error {
 		return nil
 	}
 	if s.Mode == "mcp" {
+		unlockImport, acquired, err := h.TryLockUploadImport(context.Background(), s.ID)
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			return nil
+		}
+		defer unlockImport()
 		s.State = "failed"
 		s.Error = "Server restarted during batch import; versions may have been imported. Check the workspace before retrying."
 		if err := h.uploadStorage.Save(s); err != nil {
@@ -107,8 +135,11 @@ func (h *Handler) recoverUploadJob(s *uploadSession) error {
 
 // ReconcileUpload handles a persisted import intent for the CRD backend.
 func (h *Handler) ReconcileUpload(id string) error {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, err := h.lockUploads(context.Background())
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if h.UploadStates == nil {
 		return fmt.Errorf("upload state store is not configured")
 	}
@@ -130,6 +161,14 @@ func (h *Handler) ReconcileUpload(id string) error {
 		if time.Since(st.ImportHeartbeatAt) < service.UploadClaimTTL {
 			return nil
 		}
+		unlockImport, acquired, err := h.TryLockUploadImport(context.Background(), id)
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			return nil
+		}
+		defer unlockImport()
 		return h.UploadStates.Update(h.UserKey, id, func(current *service.UploadState) error {
 			if current.State == "processing" && current.ImportHolder == st.ImportHolder &&
 				time.Since(current.ImportHeartbeatAt) >= service.UploadClaimTTL {

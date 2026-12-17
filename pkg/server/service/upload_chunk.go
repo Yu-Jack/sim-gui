@@ -75,6 +75,10 @@ func (u *UploadStorage) SaveChunk(s *UploadSession, file, chunk int, size int64,
 	if err := u.touch(s); err != nil {
 		return fmt.Errorf("save upload metadata: %w", err)
 	}
-	u.markVerified(s.ID, key)
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	u.markVerified(s.ID, key, digest, info)
 	return nil
 }

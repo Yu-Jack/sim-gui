@@ -32,8 +32,11 @@ func (h *Handler) putUploadChunk(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "another chunk is being received", http.StatusTooManyRequests)
 		return
 	}
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, locked := h.lockUploadsRequest(w, r)
+	if !locked {
+		return
+	}
+	defer unlock()
 	s, err := h.authorizedUpload(r)
 	if err != nil {
 		uploadError(w, err)

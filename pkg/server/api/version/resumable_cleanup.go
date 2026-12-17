@@ -1,9 +1,14 @@
 package version
 
+import "context"
+
 // CleanupUploads expires inactive sessions and restarts interrupted imports.
 func (h *Handler) CleanupUploads() error {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, err := h.lockUploads(context.Background())
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	sessions, err := h.CleanUploads(h.uploadStorage, h.uploadJobs)
 	if err != nil {
 		return err

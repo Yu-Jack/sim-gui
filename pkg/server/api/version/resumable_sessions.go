@@ -10,8 +10,11 @@ import (
 )
 
 func (h *Handler) listUploads(w http.ResponseWriter, r *http.Request) {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, ok := h.lockUploadsRequest(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	mode := r.URL.Query().Get("mode")
 	if mode != "" && mode != "mcp" {
 		http.Error(w, "invalid upload mode", http.StatusBadRequest)
@@ -43,8 +46,11 @@ func (h *Handler) listUploads(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createUpload(w http.ResponseWriter, r *http.Request) {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, ok := h.lockUploadsRequest(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	if _, err := h.Store.GetWorkspace(r.PathValue("name")); err != nil {
 		uploadError(w, err)
 		return
@@ -96,8 +102,11 @@ func (h *Handler) createUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getUpload(w http.ResponseWriter, r *http.Request) {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, ok := h.lockUploadsRequest(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	s, err := h.authorizedUpload(r)
 	if err != nil {
 		uploadError(w, err)
@@ -111,8 +120,11 @@ func (h *Handler) getUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteUpload(w http.ResponseWriter, r *http.Request) {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, ok := h.lockUploadsRequest(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	if _, err := h.Store.GetWorkspace(r.PathValue("name")); err != nil {
 		uploadError(w, err)
 		return
@@ -142,8 +154,11 @@ func (h *Handler) deleteUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request) {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
+	unlock, ok := h.lockUploadsRequest(w, r)
+	if !ok {
+		return
+	}
+	defer unlock()
 	s, err := h.authorizedUpload(r)
 	if err != nil {
 		uploadError(w, err)

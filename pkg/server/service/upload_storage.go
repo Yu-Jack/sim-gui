@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,14 +15,17 @@ import (
 	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/utils"
+	"github.com/redis/go-redis/v9"
 )
 
 // UploadStorage stores upload metadata and verifies chunks. Its mutable operations
 // must be serialized by the upload coordinator.
 type UploadStorage struct {
-	root     string
-	owner    string
-	verified map[string]map[string]bool
+	root         string
+	owner        string
+	verified     map[string]map[string]bool
+	cache        *redis.Client
+	cacheRetryAt time.Time
 	// state is shared between server processes; nil keeps everything in manifest.json.
 	state  UploadStateStore
 	holder string
@@ -33,6 +37,12 @@ const staleTempAge = 2 * time.Hour
 
 func NewUploadStorage(dataDir, owner string) *UploadStorage {
 	return &UploadStorage{root: filepath.Join(dataDir, "uploads"), owner: owner}
+}
+
+// WithCache shares verified chunk fingerprints between Kubernetes Pods.
+func (u *UploadStorage) WithCache(cache *redis.Client) *UploadStorage {
+	u.cache = cache
+	return u
 }
 
 func (u *UploadStorage) Root() string         { return u.root }
@@ -182,10 +192,10 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 	if s.Chunks == nil {
 		s.Chunks = make(map[string]string)
 	}
-	if u.verified == nil {
+	if u.cache == nil && u.verified == nil {
 		u.verified = make(map[string]map[string]bool)
 	}
-	if u.verified[id] == nil {
+	if u.cache == nil && u.verified[id] == nil {
 		u.verified[id] = make(map[string]bool)
 	}
 	entries, err := os.ReadDir(dir)
@@ -228,7 +238,7 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 		if old, exists := s.Chunks[key]; exists && old != digest {
 			return nil, fmt.Errorf("conflicting stored chunk")
 		}
-		if !u.verified[id][key] {
+		if !u.isVerified(id, key, digest, info) {
 			f, err := os.Open(filepath.Join(dir, name))
 			if err != nil {
 				return nil, err
@@ -245,7 +255,7 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 			if hex.EncodeToString(hash.Sum(nil)) != digest {
 				return nil, fmt.Errorf("stored chunk checksum mismatch")
 			}
-			u.verified[id][key] = true
+			u.markVerified(id, key, digest, info)
 		}
 		if _, exists := s.Chunks[key]; !exists {
 			s.Chunks[key] = digest
@@ -280,7 +290,41 @@ func (u *UploadStorage) Load(id string) (*UploadSession, error) {
 	return &s, nil
 }
 
-func (u *UploadStorage) markVerified(id, key string) {
+func (u *UploadStorage) verifiedKey(id, key, digest string, info os.FileInfo) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%d", u.owner, id, key, digest, info.Size(), info.ModTime().UnixNano())))
+	return "sim-gui:upload-verified:" + hex.EncodeToString(sum[:])
+}
+
+func (u *UploadStorage) isVerified(id, key, digest string, info os.FileInfo) bool {
+	if u.cache != nil {
+		if time.Now().Before(u.cacheRetryAt) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		result, err := u.cache.Get(ctx, u.verifiedKey(id, key, digest, info)).Result()
+		if err != nil && err != redis.Nil {
+			log.Printf("upload verification cache read: %v", err)
+			u.cacheRetryAt = time.Now().Add(5 * time.Second)
+		}
+		return err == nil && result == "verified"
+	}
+	return u.verified[id][key]
+}
+
+func (u *UploadStorage) markVerified(id, key, digest string, info os.FileInfo) {
+	if u.cache != nil {
+		if time.Now().Before(u.cacheRetryAt) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := u.cache.Set(ctx, u.verifiedKey(id, key, digest, info), "verified", UploadLifetime).Err(); err != nil {
+			log.Printf("upload verification cache write: %v", err)
+			u.cacheRetryAt = time.Now().Add(5 * time.Second)
+		}
+		return
+	}
 	if u.verified == nil {
 		u.verified = make(map[string]map[string]bool)
 	}

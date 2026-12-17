@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 type memState struct {
@@ -128,6 +132,44 @@ func TestSharedUploadVisibleAcrossProcesses(t *testing.T) {
 	other, err := NewUploadStorage(a.root[:len(a.root)-len("/uploads")], "user-b").WithState(a.state, "pod-c").Load(s.ID)
 	if err == nil {
 		t.Fatalf("another owner loaded the session: %+v", other)
+	}
+}
+
+func TestSharedUploadVerificationCache(t *testing.T) {
+	first, second, _ := twoProcesses(t)
+	server := miniredis.RunT(t)
+	clientA := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	clientB := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	t.Cleanup(func() { _ = clientA.Close(); _ = clientB.Close() })
+	first.WithCache(clientA)
+	second.WithCache(clientB)
+	data := []byte("example")
+	s := newSharedSession(t, first, data)
+	loaded, err := first.Load(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := chunkDigest(data)
+	if err := first.SaveChunk(loaded, 0, 0, int64(len(data)), digest, bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(first.Dir(s.ID), "chunk-0-0-"+digest)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.isVerified(s.ID, "0-0", digest, info) {
+		t.Fatal("second process did not see verified fingerprint")
+	}
+	server.Close()
+	if _, err := second.Load(s.ID); err != nil {
+		t.Fatalf("cache outage should rehash the chunk: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Load(s.ID); err == nil {
+		t.Fatal("damaged chunk was accepted when cache was unavailable")
 	}
 }
 
@@ -284,6 +326,108 @@ func TestCleanUploadsHandlesSharedStateLeftovers(t *testing.T) {
 	}
 	if _, err := state.Get("user-a", hex64('c')); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("state without files was kept")
+	}
+}
+
+func TestCleanUploadsKeepsExpiredProcessingSession(t *testing.T) {
+	storage, _, state := twoProcesses(t)
+	s := newSharedSession(t, storage, []byte("example"))
+	if err := state.Update("user-a", s.ID, func(st *UploadState) error {
+		st.State = "processing"
+		st.ExpiresAt = time.Now().Add(-time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := (&Service{}).CleanUploads(storage, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].ID != s.ID {
+		t.Fatal("an expired session being imported by another process was removed")
+	}
+	if _, err := os.Stat(storage.Dir(s.ID)); err != nil {
+		t.Fatalf("processing upload directory was removed: %v", err)
+	}
+}
+
+func TestCleanUploadsKeepsDamagedProcessingSession(t *testing.T) {
+	storage, _, state := twoProcesses(t)
+	s := newSharedSession(t, storage, []byte("example"))
+	if err := state.Update("user-a", s.ID, func(st *UploadState) error {
+		st.State = "processing"
+		st.ExpiresAt = time.Now().Add(-time.Hour)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storage.Dir(s.ID), "chunk-0-0-invalid"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := (&Service{}).CleanUploads(storage, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].State != "processing" {
+		t.Fatalf("processing session not preserved: %+v", sessions)
+	}
+}
+
+func TestConcurrentUploadQuotaAcrossProcesses(t *testing.T) {
+	firstStorage, secondStorage, _ := twoProcesses(t)
+	for i := 0; i < UploadMaxSessions-1; i++ {
+		newSharedSession(t, firstStorage, []byte("example"))
+	}
+	server := miniredis.RunT(t)
+	clientA := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	clientB := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() {
+		_ = clientA.Close()
+		_ = clientB.Close()
+	})
+	type worker struct {
+		svc     *Service
+		storage *UploadStorage
+	}
+	workers := []worker{
+		{&Service{workspaceRedis: clientA, UserKey: "user-a"}, firstStorage},
+		{&Service{workspaceRedis: clientB, UserKey: "user-a"}, secondStorage},
+	}
+	results := make(chan error, len(workers))
+	start := make(chan struct{})
+	for _, w := range workers {
+		go func() {
+			<-start
+			unlock, err := w.svc.LockUploads(context.Background())
+			if err != nil {
+				results <- err
+				return
+			}
+			defer unlock()
+			sessions, err := w.svc.CleanUploads(w.storage, nil)
+			if err == nil {
+				err = CheckUploadQuota(sessions, 1)
+			}
+			if err == nil {
+				_, err = w.storage.Create("example", []UploadFile{{Name: "bundle.zip", Size: 1, SHA256: chunkDigest([]byte("x"))}}, 1, "", nil)
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	succeeded, rejected := 0, 0
+	for range workers {
+		switch err := <-results; {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrUploadQuota):
+			rejected++
+		default:
+			t.Fatalf("unexpected upload error: %v", err)
+		}
+	}
+	if succeeded != 1 || rejected != 1 {
+		t.Fatalf("quota results: succeeded=%d rejected=%d", succeeded, rejected)
 	}
 }
 

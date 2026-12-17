@@ -6,6 +6,7 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSession,
+  type FileEntry,
   type ResourceLoader,
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
@@ -66,11 +67,11 @@ interface ToolSpec {
   inputSchema: Record<string, unknown>;
 }
 type Message =
-  | { type: 'init'; tools: ToolSpec[] }
+  | { type: 'init'; tools: ToolSpec[]; history?: FileEntry[] }
   | { type: 'prompt'; text: string }
   | { type: 'tool_result'; id: string; text: string; error?: boolean };
 
-const server = new WebSocketServer({ host: '127.0.0.1', port: 8765, maxPayload: 1024 * 1024 });
+const server = new WebSocketServer({ host: '127.0.0.1', port: 8765, maxPayload: 24 * 1024 * 1024 });
 server.on('connection', (ws) => {
   let session: AgentSession | undefined;
   let initializing = false;
@@ -88,6 +89,9 @@ server.on('connection', (ws) => {
       const message = JSON.parse(data.toString()) as Message;
       if (message.type === 'init') {
         if (session || initializing || !Array.isArray(message.tools)) throw new Error('Invalid initialization');
+        if (message.history !== undefined && (!Array.isArray(message.history) || message.history[0]?.type !== 'session')) {
+          throw new Error('Invalid session history');
+        }
         initializing = true;
         if (provider === 'github-copilot' && !(await models.checkAuth(provider))) {
           throw new Error('GitHub Copilot is not signed in; an administrator must run the sidecar login command');
@@ -115,7 +119,7 @@ server.on('connection', (ws) => {
         }));
         const created = await createAgentSession({
           model, modelRuntime: models, thinkingLevel: 'off', resourceLoader: loader,
-          sessionManager: SessionManager.inMemory(),
+          sessionManager: SessionManager.inMemory(undefined, undefined, message.history),
           settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
           tools: tools.map((tool) => tool.name), customTools: tools,
         });
@@ -143,7 +147,11 @@ server.on('connection', (ws) => {
         try {
           await session.prompt(message.text, { expandPromptTemplates: false });
           if (lastError) fail(lastError);
-          else send({ type: 'done' });
+          else {
+            const header = session.sessionManager.getHeader();
+            if (!header) throw new Error('Session history is unavailable');
+            send({ type: 'done', history: [header, ...session.sessionManager.getEntries()] });
+          }
         } finally {
           running = false;
         }

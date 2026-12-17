@@ -70,7 +70,7 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
     }),
     once(child, 'exit').then(() => { throw new Error(`sidecar exited: ${stderr}`); }),
   ]);
-  const socket = new WebSocket('ws://127.0.0.1:8765');
+  let socket = new WebSocket('ws://127.0.0.1:8765');
   await once(socket, 'open');
   t.after(() => socket.close());
   const messages = [];
@@ -93,7 +93,19 @@ test('Pi runs a tool call and retains an in-memory conversation', { timeout: 300
   assert.equal(call.name, 'sim_list_workspaces');
   socket.send(JSON.stringify({ type: 'tool_result', id: call.id, text: 'No workspaces found.' }));
   assert.deepEqual(await next(), { type: 'delta', text: 'No workspaces.' });
-  assert.equal((await next()).type, 'done');
+  const completed = await next();
+  assert.equal(completed.type, 'done');
+  assert.ok(completed.history.some((entry) => entry.type === 'message' && entry.message.role === 'toolResult'));
+  socket.close();
+  await once(socket, 'close');
+  socket = new WebSocket('ws://127.0.0.1:8765');
+  await once(socket, 'open');
+  socket.on('message', (data) => messages.push(JSON.parse(data.toString())));
+  socket.send(JSON.stringify({
+    type: 'init', history: completed.history,
+    tools: [{ name: 'sim_list_workspaces', description: 'List workspaces', inputSchema: { type: 'object', properties: {} } }],
+  }));
+  assert.equal((await next()).type, 'ready');
   socket.send(JSON.stringify({ type: 'prompt', text: 'Explain again' }));
   assert.deepEqual(await next(), { type: 'delta', text: 'No workspaces.' });
   assert.equal((await next()).type, 'done');

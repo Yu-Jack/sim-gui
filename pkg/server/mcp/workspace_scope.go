@@ -73,10 +73,11 @@ func (b workspaceScopedBackend) CodeServerPath(workspace, versionID string) stri
 	return b.Backend.CodeServerPath(workspace, versionID)
 }
 
-func (b workspaceScopedBackend) InvalidateVersionCache(workspace, versionID string) {
+func (b workspaceScopedBackend) InvalidateVersionCache(workspace, versionID string) error {
 	if b.inScope(workspace) {
-		b.Backend.InvalidateVersionCache(workspace, versionID)
+		return b.Backend.InvalidateVersionCache(workspace, versionID)
 	}
+	return nil
 }
 
 func (b workspaceScopedBackend) BuildWorkspaceKubeconfig(string, string) ([]byte, []string, error) {

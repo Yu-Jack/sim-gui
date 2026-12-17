@@ -28,7 +28,10 @@ func (svc *Service) RemoveUploadOrphans(s *UploadSession) error {
 	if err := svc.validateUploadSession(s); err != nil {
 		return err
 	}
-	unlock := svc.LockWorkspace(s.Workspace)
+	unlock, err := svc.LockWorkspace(context.Background(), s.Workspace)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	ws, err := svc.Store.GetWorkspace(s.Workspace)
 	if err != nil && !os.IsNotExist(err) {
@@ -135,7 +138,10 @@ func (svc *Service) ImportResumableUpload(s *UploadSession) (string, error) {
 		version.SupportBundleName = displayName
 	}
 
-	unlock := svc.LockWorkspace(s.Workspace)
+	unlock, err := svc.LockWorkspace(context.Background(), s.Workspace)
+	if err != nil {
+		return "", err
+	}
 	defer unlock()
 	ws, err = svc.Store.GetWorkspace(s.Workspace)
 	if err != nil {

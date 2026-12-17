@@ -61,22 +61,40 @@ func versionCacheScope(workspaceName, versionID string) string {
 	return fmt.Sprintf("%s/%s", workspaceName, versionID)
 }
 
-func (s *Service) InvalidateVersionCache(workspaceName, versionID string) {
+func (s *Service) InvalidateVersionCache(workspaceName, versionID string) error {
+	if s.redisExecCache != nil {
+		return s.invalidateRedisExecCache()
+	}
 	if s.ExecCache != nil {
 		s.ExecCache.InvalidateScope(versionCacheScope(workspaceName, versionID))
 	}
+	return nil
 }
 
-func (s *Service) InvalidateWorkspaceCache(workspaceName string) {
+func (s *Service) InvalidateWorkspaceCache(workspaceName string) error {
+	if s.redisExecCache != nil {
+		return s.invalidateRedisExecCache()
+	}
 	if s.ExecCache != nil {
 		s.ExecCache.InvalidatePrefix(workspaceName + "/")
 	}
+	return nil
 }
 
-func (s *Service) ClearExecCache() {
+func (s *Service) ClearExecCache() error {
+	if s.redisExecCache != nil {
+		return s.invalidateRedisExecCache()
+	}
 	if s.ExecCache != nil {
 		s.ExecCache.Clear()
 	}
+	return nil
+}
+
+func (s *Service) invalidateRedisExecCache() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.redisExecCache.Invalidate(ctx)
 }
 
 func (s *Service) ResetVersionReadyState(workspaceName, versionID string) error {
@@ -144,7 +162,16 @@ func (s *Service) GetExecutorContext(ctx context.Context, workspaceName, version
 			return nil, fmt.Errorf("simulator runtime is not initialized")
 		}
 		containerExec := &simruntime.Executor{Runtime: s.Runtime, Name: instanceName}
-		if s.ExecCache != nil {
+		if s.redisExecCache != nil {
+			start := ""
+			if targetVersion.StartTime != nil {
+				start = targetVersion.StartTime.UTC().Format(time.RFC3339Nano)
+			}
+			scope := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t",
+				versionCacheScope(workspaceName, versionID),
+				targetVersion.CreatedAt.UTC().Format(time.RFC3339Nano), start, targetVersion.StartPhase, targetVersion.Ready)
+			exec = executor.NewRedisCachedExecutor(containerExec, s.redisExecCache, scope)
+		} else if s.ExecCache != nil {
 			exec = executor.NewCachedExecutor(containerExec, s.ExecCache, versionCacheScope(workspaceName, versionID))
 		} else {
 			exec = containerExec
@@ -280,7 +307,10 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	unlock := s.LockWorkspace(workspaceName)
+	unlock, err := s.LockWorkspace(ctx, workspaceName)
+	if err != nil {
+		return err
+	}
 	version, err := s.GetVersion(workspaceName, versionID)
 	if err != nil {
 		unlock()
@@ -313,7 +343,12 @@ func (s *Service) StartVersionSimulator(ctx context.Context, workspaceName, vers
 	s.cancelReadyMonitor(workspaceName, versionID)
 	s.setStartInProgress(workspaceName, versionID, true)
 
-	s.InvalidateVersionCache(workspaceName, versionID)
+	if err := s.InvalidateVersionCache(workspaceName, versionID); err != nil {
+		stateErr := s.updateStart(workspaceName, versionID, started, "failed", false)
+		s.setStartInProgress(workspaceName, versionID, false)
+		unlock()
+		return errors.Join(err, stateErr)
+	}
 	if err := s.Runtime.Start(ctx, instanceName, version.BundlePath); err != nil {
 		stateErr := s.updateStart(workspaceName, versionID, started, "failed", false)
 		s.setStartInProgress(workspaceName, versionID, false)

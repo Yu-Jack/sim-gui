@@ -184,7 +184,10 @@ func (s *Service) ImportBundles(ctx context.Context, req ImportBundlesRequest) (
 		autoStart = *req.AutoStart
 	}
 
-	unlock := s.LockWorkspace(wsName)
+	unlock, err := s.LockWorkspace(ctx, wsName)
+	if err != nil {
+		return nil, err
+	}
 	createdWorkspace := false
 
 	ws, err := s.Store.GetWorkspace(wsName)

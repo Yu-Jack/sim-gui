@@ -6,11 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yu-Jack/sim-gui/pkg/executor"
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/simruntime"
 	jsonstore "github.com/Yu-Jack/sim-gui/pkg/server/store/json"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
 
 type fakeSimulatorRuntime struct {
@@ -64,6 +67,40 @@ func simulatorTestService(t *testing.T, runtime *fakeSimulatorRuntime) *Service 
 	return &Service{Store: st, Runtime: runtime}
 }
 
+func TestWorkspaceLockBypassesRedisExecutorCache(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	rt := &fakeSimulatorRuntime{}
+	svc := simulatorTestService(t, rt)
+	svc.workspaceRedis = client
+	svc.redisExecCache = executor.NewRedisExecCache(client, client, "user-a", 1<<20)
+	query := func() {
+		t.Helper()
+		exec, err := svc.GetExecutorContext(context.Background(), "example", "v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := exec.Exec([]string{"kubectl", "get", "pods"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query()
+	query()
+	unlock, err := svc.LockWorkspace(context.Background(), "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query()
+	query()
+	unlock()
+	query()
+	query()
+	if rt.execCalls != 4 {
+		t.Fatalf("workspace lock did not fence cache: calls=%d", rt.execCalls)
+	}
+}
+
 func TestSimulatorRuntimeStartAndExecutor(t *testing.T) {
 	rt := &fakeSimulatorRuntime{}
 	svc := simulatorTestService(t, rt)
@@ -107,12 +144,56 @@ func TestKubernetesSimulatorExecutorCacheAndInvalidation(t *testing.T) {
 		t.Fatalf("expected cached Kubernetes simulator output, got %d runtime calls", rt.execCalls)
 	}
 
-	svc.InvalidateVersionCache("example", "v1")
+	if err := svc.InvalidateVersionCache("example", "v1"); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := exec.Exec(command, nil); err != nil {
 		t.Fatal(err)
 	}
 	if rt.execCalls != 2 {
 		t.Fatalf("expected cache invalidation to execute again, got %d runtime calls", rt.execCalls)
+	}
+}
+
+func TestRedisExecutorCacheSeparatesVersionLifecycle(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	rt := &fakeSimulatorRuntime{}
+	svc := simulatorTestService(t, rt)
+	svc.redisExecCache = executor.NewRedisExecCache(client, client, "user-a", 1<<20)
+	command := []string{"kubectl", "get", "nodes"}
+	query := func() {
+		t.Helper()
+		exec, err := svc.GetExecutorContext(context.Background(), "example", "v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := exec.Exec(command, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query()
+	query()
+	if err := svc.Store.MutateWorkspace("example", func(ws *model.Workspace) error {
+		start := time.Date(2026, 1, 10, 8, 0, 0, 0, time.UTC)
+		ws.Versions[0].StartTime = &start
+		ws.Versions[0].StartPhase = "starting"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	query()
+	if err := svc.Store.MutateWorkspace("example", func(ws *model.Workspace) error {
+		ws.Versions[0].StartPhase = "ready"
+		ws.Versions[0].Ready = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	query()
+	if rt.execCalls != 3 {
+		t.Fatalf("cached output crossed simulator lifecycle: calls=%d", rt.execCalls)
 	}
 }
 

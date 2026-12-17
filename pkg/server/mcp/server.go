@@ -26,7 +26,7 @@ type Backend interface {
 	GetExecutorContext(ctx context.Context, workspaceName, versionID string) (executor.Executor, error)
 	GetCodeServerExecutorContext(ctx context.Context) executor.Executor
 	CodeServerPath(workspaceName, versionID string) string
-	InvalidateVersionCache(workspaceName, versionID string)
+	InvalidateVersionCache(workspaceName, versionID string) error
 	BuildWorkspaceKubeconfig(workspaceName, versionIDFilter string) ([]byte, []string, error)
 	CollectResourceHistory(ctx context.Context, workspaceName, resourceRef string) ([]service.ResourceVersionResult, error)
 	CheckLiveMigration(ctx context.Context, workspaceName, versionID, namespace, podName string) service.LiveMigrationCheckResult
@@ -136,7 +136,9 @@ func NewServerWithChatTools(backend Backend) (*sdkmcp.Server, ChatToolPolicy) {
 
 func (h *handler) runDiagnostic(ctx context.Context, workspace, versionID, format string, refresh bool, run diagnosticRunner) (*sdkmcp.CallToolResult, any, error) {
 	if refresh {
-		h.backend.InvalidateVersionCache(workspace, versionID)
+		if err := h.backend.InvalidateVersionCache(workspace, versionID); err != nil {
+			return nil, nil, err
+		}
 	}
 	version, err := h.backend.GetVersion(workspace, versionID)
 	if err != nil {

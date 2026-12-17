@@ -47,7 +47,9 @@ func (h *handler) registerDiagnosticTools(registry *toolRegistry) {
 		Description: "[Drill-down, read-only] List namespaces containing VirtualMachines and their VM names for a workspace version. Use to find the namespace/vmName for sim_diagnostics_vm or sim_live_migration_check.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in workspaceVersionInput) (*sdkmcp.CallToolResult, any, error) {
 		if in.Refresh {
-			h.backend.InvalidateVersionCache(in.Workspace, in.VersionID)
+			if err := h.backend.InvalidateVersionCache(in.Workspace, in.VersionID); err != nil {
+				return nil, nil, err
+			}
 		}
 		if _, err := h.backend.GetVersion(in.Workspace, in.VersionID); err != nil {
 			return nil, nil, err

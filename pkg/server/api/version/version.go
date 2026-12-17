@@ -115,7 +115,11 @@ func (h *Handler) handleUploadVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	ws, err := h.Store.GetWorkspace(name)
@@ -176,7 +180,11 @@ func (h *Handler) handleStartSimulator(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	version, err := h.GetVersion(name, versionID)
@@ -191,11 +199,14 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 
 	instanceName := h.InstanceName(name, versionID)
 
+	if err := h.InvalidateVersionCache(name, versionID); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if err := h.Runtime.Stop(r.Context(), instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to stop container: %v", err), http.StatusInternalServerError)
 		return
 	}
-	h.InvalidateVersionCache(name, versionID)
 	if err := h.ClearVersionStart(name, versionID); err != nil {
 		http.Error(w, fmt.Sprintf("Simulator stopped but failed to save its state: %v", err), http.StatusInternalServerError)
 		return
@@ -207,7 +218,11 @@ func (h *Handler) handleStopSimulator(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	version, err := h.GetVersion(name, versionID)
@@ -246,7 +261,10 @@ func (h *Handler) handleCleanVersionImage(w http.ResponseWriter, r *http.Request
 	}
 
 	// Use cleaner to clean and reset ready state
-	h.InvalidateVersionCache(name, versionID)
+	if err := h.InvalidateVersionCache(name, versionID); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to clean version: %v", err), http.StatusInternalServerError)
 		return
@@ -362,7 +380,11 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	versionID := r.PathValue("versionID")
 
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	ws, err := h.Store.GetWorkspace(name)
@@ -385,7 +407,10 @@ func (h *Handler) handleDeleteVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.InvalidateVersionCache(name, versionID)
+	if err := h.InvalidateVersionCache(name, versionID); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if targetVersion.Type != model.VersionTypeRuntime {
 		instanceName := h.InstanceName(name, versionID)
 		if err := h.Runtime.Clean(r.Context(), instanceName); err != nil {

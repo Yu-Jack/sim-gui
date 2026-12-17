@@ -42,7 +42,9 @@ func (h *Handler) prepareVersionExecutor(r *http.Request) (string, string, *mode
 	versionID := r.PathValue("versionID")
 
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true") {
-		h.InvalidateVersionCache(name, versionID)
+		if err := h.InvalidateVersionCache(name, versionID); err != nil {
+			return name, versionID, nil, nil, http.StatusServiceUnavailable, err
+		}
 	}
 
 	version, err := h.GetVersion(name, versionID)

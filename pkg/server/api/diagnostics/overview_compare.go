@@ -50,7 +50,10 @@ func (h *Handler) handleGetDiagnosticsOverviewCompare(w http.ResponseWriter, r *
 func (h *Handler) runOverviewComparisonVersion(ctx context.Context, workspaceName, versionID string, refresh bool) diagnosticsmodule.OverviewVersionReport {
 	result := diagnosticsmodule.OverviewVersionReport{VersionID: versionID}
 	if refresh {
-		h.InvalidateVersionCache(workspaceName, versionID)
+		if err := h.InvalidateVersionCache(workspaceName, versionID); err != nil {
+			result.Err = err.Error()
+			return result
+		}
 	}
 	version, err := h.GetVersion(workspaceName, versionID)
 	if err != nil {

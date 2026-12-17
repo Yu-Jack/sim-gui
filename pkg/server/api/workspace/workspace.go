@@ -158,7 +158,11 @@ func (h *Handler) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	// Get workspace to iterate through versions
@@ -169,7 +173,10 @@ func (h *Handler) handleCleanAllWorkspaceImages(w http.ResponseWriter, r *http.R
 	}
 
 	// Clean all versions and collect results
-	h.InvalidateWorkspaceCache(name)
+	if err := h.InvalidateWorkspaceCache(name); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var results []service.CleanVersionResult
 	for _, version := range ws.Versions {
 		if version.Type == model.VersionTypeRuntime {
@@ -206,10 +213,17 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Clean all versions across all workspaces
-	h.ClearExecCache()
+	if err := h.ClearExecCache(); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var results []service.CleanVersionResult
 	for _, ws := range workspaces {
-		unlock := h.LockWorkspace(ws.Name)
+		unlock, err := h.LockWorkspace(r.Context(), ws.Name)
+		if err != nil {
+			results = append(results, service.CleanVersionResult{VersionID: ws.Name, Error: err})
+			continue
+		}
 		current, err := h.Store.GetWorkspace(ws.Name)
 		if err != nil {
 			results = append(results, service.CleanVersionResult{VersionID: ws.Name, Error: err})
@@ -246,11 +260,19 @@ func (h *Handler) handleCleanAllImages(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 	ws, err := h.Store.GetWorkspace(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err := h.InvalidateWorkspaceCache(name); err != nil {
+		http.Error(w, "executor cache coordination unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if h.shares != nil {
@@ -261,7 +283,6 @@ func (h *Handler) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Cleanup all versions
-	h.InvalidateWorkspaceCache(name)
 	for _, v := range ws.Versions {
 		instanceName := h.InstanceName(name, v.ID)
 

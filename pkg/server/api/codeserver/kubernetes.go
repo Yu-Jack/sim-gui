@@ -13,7 +13,11 @@ import (
 )
 
 func (h *Handler) handleStartKubernetesCodeServer(w http.ResponseWriter, r *http.Request, name, versionID string) {
-	unlock := h.LockWorkspace(name)
+	unlock, err := h.LockWorkspace(r.Context(), name)
+	if err != nil {
+		http.Error(w, "workspace lock unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	defer unlock()
 
 	version, err := h.GetVersion(name, versionID)

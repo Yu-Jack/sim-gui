@@ -49,7 +49,10 @@ func (h *handler) runOverviewCompare(ctx context.Context, in overviewCompareInpu
 func (h *handler) runOverviewForCompare(ctx context.Context, wsName, versionID string, refresh bool) diagnostics.OverviewVersionReport {
 	res := diagnostics.OverviewVersionReport{VersionID: versionID}
 	if refresh {
-		h.backend.InvalidateVersionCache(wsName, versionID)
+		if err := h.backend.InvalidateVersionCache(wsName, versionID); err != nil {
+			res.Err = err.Error()
+			return res
+		}
 	}
 	version, err := h.backend.GetVersion(wsName, versionID)
 	if err != nil {

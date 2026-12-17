@@ -37,9 +37,9 @@ The existing PVC's access mode cannot be changed in place by a Helm upgrade.
 For RWX testing, use a new release or namespace and an RWX-capable StorageClass.
 Do not delete the existing PVC or PV without first deciding how to retain its data.
 RWX alone does not make the server safe for multiple replicas: the JSON store
-and upload coordination are process-local. The chart keeps one desired replica,
+uses process-local metadata snapshots. The chart keeps one desired replica,
 but its RollingUpdate strategy temporarily runs old and new Pods together.
-Avoid writes and uploads during updates until cross-Pod coordination is implemented.
+Avoid writes and uploads during updates until the complete multi-Pod flow is verified.
 The HTTP readiness probe checks `/api/healthz` after server initialization, but does
 not check external dependencies. During termination the server continues
 serving for 10 seconds before shutdown to allow endpoint updates to propagate;
@@ -50,6 +50,30 @@ Deploy a server image that includes this endpoint with the updated chart;
 older images cannot pass the readiness probe.
 With RWO storage, rollout can stall if the replacement Pod is scheduled on a
 different node and the volume cannot be attached there.
+
+### Redis integration
+
+The Kubernetes server requires the state Redis instance for workspace and
+resumable-upload coordination. The chart provisions separate state and cache
+Redis instances. OAuth identity, admin storage snapshots, executor outputs and
+upload verification fingerprints use the cache instance, and fall back to
+their sources if it is unavailable. Executor invalidation generations and
+completed AI chat history use the state instance. Redis evicts cache entries
+globally using `redis.cacheMaxMemoryMB`; `cache.maxMemoryMB` limits each executor
+result rather than a user's total cache usage in Kubernetes (`0` disables
+executor caching). Executor invalidation clears the owner's entire executor
+cache. Workspace operations also bypass that owner's executor cache until they
+finish. If a Pod crashes or Redis is unavailable during cleanup, the bypass
+persists until the next successful operation on the affected workspace.
+If `redis.enabled` is disabled, the
+chart does not configure the required Redis addresses and the Kubernetes server
+will fail to start.
+The cache instance evicts entries when full; the state instance does not evict
+keys. Both are single-replica and in-memory: restarting Redis loses its data,
+including active locks and AI conversations. A process that loses its lock may continue filesystem
+writes. They have no authentication or transport encryption; the chart adds an
+ingress NetworkPolicy that requires an enforcing network plugin. Do not use
+these instances where untrusted workloads can reach them.
 
 ### Workspace metadata backend (`state.backend`)
 
@@ -110,9 +134,11 @@ and upload again rather than automatically taking over the import.
 The controller does **not** yet reconcile simulator desired state or fence
 filesystem operations. The import heartbeat does not prevent an old process
 from continuing after its claim expires.
-Quota reservations, chunk publication and cleanup are also not safe across
-server Pods. Keep `replicas: 1` and avoid writes during RollingUpdate overlap
-until these paths and leader transitions have been implemented and verified.
+Quota reservations, chunk publication and cleanup are serialized by an
+owner-scoped Redis lock; imports also use a separate per-session lock. Their
+cross-Pod behavior and leader transitions still need cluster validation. Keep
+`replicas: 1` and avoid writes during RollingUpdate overlap until the complete
+multi-Pod flow has been verified.
 
 ### Longhorn RWX StorageClass
 
@@ -169,6 +195,15 @@ from the Pod; pull the configured model into Ollama separately. Use an
 endpoint trusted to receive user questions and diagnostic results. Plain
 HTTP is not encrypted. This first version does not configure Ollama
 authentication. Changes to model settings require a Pod restart.
+
+AI conversations are stored in the state Redis instance and can continue on
+another server Pod without sticky sessions. Only completed turns are saved;
+an interrupted streaming reply may be lost, or may have completed before the
+client disconnected. A busy session is locked across Pods. Conversations expire
+after 30 minutes of inactivity and are lost if state Redis restarts. If a Pod
+crashes during a turn, its session can remain reserved for up to 41 minutes
+from the start of that turn. Conversation history and diagnostic tool results
+are stored in Redis without encryption.
 
 ### GitHub Copilot
 
@@ -258,18 +293,18 @@ Only use information authorized for external processing; test with fictional
 or de-identified data, not real support bundles or credentials.
 
 The chat is disabled by default and is not available in Docker runtime.
-Sessions are scoped to the logged-in user and retained only in server memory;
-the Clear button, a 30-minute idle timeout, or a Pod restart ends them. Closing
+Sessions are scoped to the logged-in user and saved in state Redis;
+the Clear button, a 30-minute idle timeout, or a state Redis restart ends them. Closing
 the window or refreshing the page keeps the session, and the browser's
 `localStorage` keeps the question and answer text for up to 30 minutes on that
 browser (shared browsers can show it to the next user until then). A page
-refresh during an answer interrupts it and ends the session.
-At most four sessions per user and 64 per server are supported. The agent
+refresh during an answer interrupts the stream but retains the last completed
+turn. At most four sessions per user scope and 64 per installation are supported. The agent
 only exposes a whitelist of workspace, VM inventory and diagnostic tools;
 it cannot import bundles, start simulators, export kubeconfigs or run shell
 commands. Tool calls are limited to 100 per message and runs to ten minutes.
 Conversations are limited to 100 messages and approximately 20 MiB of
-questions, answers and tool results; reaching the limit ends the session.
+questions, answers and tool results; reaching the limit requires a new session.
 
 The sidecar listens on Pod-local `127.0.0.1:8765` with no service-to-service
 authentication. Other processes sharing the Pod network can access it;

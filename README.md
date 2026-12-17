@@ -106,7 +106,7 @@ Or run the binary directly, for example on Apple Silicon:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `SIM_GUI_CACHE_MAX_MB` | `128` | Per-user max memory (in MB) for the support bundle read-only `kubectl` LRU cache (`0` disables caching) |
+| `SIM_GUI_CACHE_MAX_MB` | `128` | Docker: per-user maximum `kubectl` LRU cache size in MiB. Kubernetes: maximum size of one cached `kubectl` result; Redis bounds the shared cache separately. `0` disables this cache. |
 | `SIM_GUI_AUTH_MODE` | `local` | Authentication mode: `local` or `oauth`. OAuth mode requires the OAuth proxy URL below. |
 | `SIM_GUI_OAUTH_AUTH_URL` | unset | OAuth proxy endpoint used to validate the signed-in user's session; required when `SIM_GUI_AUTH_MODE=oauth`. |
 | `SIM_GUI_ALLOW_UNAUTHENTICATED_MCP` | `false` | When explicitly `true` with OAuth mode, allows unauthenticated `/mcp` requests in the shared `local` scope. Treat this as a public write-capable endpoint. |

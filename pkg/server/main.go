@@ -39,6 +39,7 @@ func Run(addr string, dataDir string, dev bool, runtimeName string) error {
 		return err
 	}
 	defer svc.Close()
+	identity.cacheRedis = svc.CacheRedis()
 
 	state, err := newStateBackend(dataDir, runtimeName)
 	if err != nil {

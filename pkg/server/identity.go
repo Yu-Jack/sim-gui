@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 var errUnauthenticated = errors.New("authentication required")
@@ -21,9 +24,10 @@ type identityResolver struct {
 	client   *http.Client
 	allowMCP bool
 	// record is called after a fresh GitHub identity lookup, not on cache hits.
-	record func(user, login string)
-	mu     sync.Mutex
-	cache  map[[32]byte]cachedIdentity
+	record     func(user, login string)
+	mu         sync.Mutex
+	cache      map[[32]byte]cachedIdentity
+	cacheRedis *redis.Client
 }
 
 type cachedIdentity struct {
@@ -82,13 +86,27 @@ func (a *identityResolver) oauthUser(r *http.Request) (string, error) {
 		return "", fmt.Errorf("OAuth proxy did not provide an access token")
 	}
 	key := sha256.Sum256([]byte(token))
-	a.mu.Lock()
-	cached, ok := a.cache[key]
-	if ok && time.Now().Before(cached.expires) {
+	if a.cacheRedis != nil {
+		user, err := a.cacheRedis.Get(r.Context(), fmt.Sprintf("sim-gui:identity:%x", key)).Result()
+		if err == nil {
+			id, parseErr := strconv.ParseUint(strings.TrimPrefix(user, "github-"), 10, 64)
+			if strings.HasPrefix(user, "github-") && parseErr == nil && id != 0 {
+				return user, nil
+			}
+			log.Print("identity cache contained an invalid user ID")
+		}
+		if err != nil && !errors.Is(err, redis.Nil) && r.Context().Err() == nil {
+			log.Printf("identity cache read failed: %v", err)
+		}
+	} else {
+		a.mu.Lock()
+		cached, ok := a.cache[key]
+		if ok && time.Now().Before(cached.expires) {
+			a.mu.Unlock()
+			return cached.user, nil
+		}
 		a.mu.Unlock()
-		return cached.user, nil
 	}
-	a.mu.Unlock()
 	req, err = http.NewRequestWithContext(r.Context(), http.MethodGet, "https://api.github.com/user", nil)
 	if err != nil {
 		return "", fmt.Errorf("prepare GitHub identity lookup: %w", err)
@@ -117,11 +135,17 @@ func (a *identityResolver) oauthUser(r *http.Request) (string, error) {
 	if a.record != nil {
 		a.record(user, result.Login)
 	}
-	a.mu.Lock()
-	if len(a.cache) >= 1024 {
-		clear(a.cache)
+	if a.cacheRedis != nil {
+		if err := a.cacheRedis.Set(r.Context(), fmt.Sprintf("sim-gui:identity:%x", key), user, time.Minute).Err(); err != nil && r.Context().Err() == nil {
+			log.Printf("identity cache write failed: %v", err)
+		}
+	} else {
+		a.mu.Lock()
+		if len(a.cache) >= 1024 {
+			clear(a.cache)
+		}
+		a.cache[key] = cachedIdentity{user: user, expires: time.Now().Add(time.Minute)}
+		a.mu.Unlock()
 	}
-	a.cache[key] = cachedIdentity{user: user, expires: time.Now().Add(time.Minute)}
-	a.mu.Unlock()
 	return user, nil
 }

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Yu-Jack/sim-gui/pkg/server/model"
 	"github.com/Yu-Jack/sim-gui/pkg/server/service"
+	"github.com/redis/go-redis/v9"
 )
 
 const storageCacheTTL = 10 * time.Second
@@ -24,6 +26,7 @@ type Handler struct {
 	storageMu sync.Mutex
 	storage   *storageSnapshot
 	storageAt time.Time
+	cache     *redis.Client
 	// workspaces returns a user's stored workspaces; it defaults to reading data.json.
 	workspaces func(user string) ([]model.Workspace, error)
 	profiles   ProfileStore
@@ -32,6 +35,9 @@ type Handler struct {
 // NewHandler creates an administration handler rooted at the shared data directory.
 func NewHandler(root string, base *service.Service) *Handler {
 	h := &Handler{root: root, base: base, profiles: NewFileProfiles(root)}
+	if base != nil {
+		h.cache = base.CacheRedis()
+	}
 	h.workspaces = h.readWorkspaceFile
 	return h
 }
@@ -71,7 +77,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to list users", http.StatusInternalServerError)
 		return
 	}
-	storageSnapshot := h.storageSnapshotFor(entries)
+	storageSnapshot := h.storageSnapshotFor(r.Context(), entries)
 	response.Storage = storageSnapshot.filesystem
 	response.Users = make([]User, 0, len(entries))
 	for _, entry := range entries {
@@ -147,10 +153,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) storageSnapshotFor(entries []os.DirEntry) *storageSnapshot {
+func (h *Handler) storageSnapshotFor(ctx context.Context, entries []os.DirEntry) *storageSnapshot {
 	h.storageMu.Lock()
 	defer h.storageMu.Unlock()
-	if h.storage != nil && time.Since(h.storageAt) < storageCacheTTL && storageHasUsers(h.storage, entries) {
+	shared := h.cache
+	if shared != nil {
+		data, err := shared.Get(ctx, "sim-gui:admin:storage").Bytes()
+		if err == nil {
+			snapshot, decodeErr := decodeStorageSnapshot(data)
+			if decodeErr == nil && storageHasUsers(snapshot, entries) {
+				return snapshot
+			}
+			if decodeErr != nil {
+				log.Printf("admin storage cache decode: %v", decodeErr)
+			}
+		} else if !errors.Is(err, redis.Nil) && ctx.Err() == nil {
+			log.Printf("admin storage cache read: %v", err)
+		}
+	} else if h.storage != nil && time.Since(h.storageAt) < storageCacheTTL && storageHasUsers(h.storage, entries) {
 		return h.storage
 	}
 
@@ -177,8 +197,17 @@ func (h *Handler) storageSnapshotFor(entries []os.DirEntry) *storageSnapshot {
 		}
 		snapshot.users[entry.Name()] = storage
 	}
-	h.storage = snapshot
-	h.storageAt = time.Now()
+	if shared != nil {
+		data, err := encodeStorageSnapshot(snapshot)
+		if err != nil {
+			log.Printf("admin storage cache encode: %v", err)
+		} else if err := shared.Set(ctx, "sim-gui:admin:storage", data, storageCacheTTL).Err(); err != nil && ctx.Err() == nil {
+			log.Printf("admin storage cache write: %v", err)
+		}
+	} else {
+		h.storage = snapshot
+		h.storageAt = time.Now()
+	}
 	return snapshot
 }
 
